@@ -9,6 +9,6 @@ workspace = true
 
 [dependencies]
 bevy = { workspace = true }
-nannou_webcam = { git = "https://github.com/nannou-org/nannou", branch = "bevy-refactor" }
+nannou_webcam = { git = "https://github.com/tychedelia/nannou", branch = "bevy-020" }
 processing_core = { workspace = true }
 processing_render = { workspace = true }

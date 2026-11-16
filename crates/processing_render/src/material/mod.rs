@@ -28,8 +28,8 @@ pub struct ProcessingMaterialPlugin;
 
 impl Plugin for ProcessingMaterialPlugin {
     fn build(&self, app: &mut App) {
-        crate::internal_shader!(app, PROCESSING_VERTEX_SHADER, "vertex.wgsl");
-        crate::internal_shader!(app, PROCESSING_FRAGMENT_SHADER, "fragment.wgsl");
+        crate::internal_shader!(app, PROCESSING_VERTEX_SHADER, "vertex.wesl");
+        crate::internal_shader!(app, PROCESSING_FRAGMENT_SHADER, "fragment.wesl");
         app.add_plugins(bevy::pbr::MaterialPlugin::<
             ExtendedMaterial<StandardMaterial, ProcessingMaterial>,
         >::default());
@@ -473,6 +473,11 @@ pub(crate) fn output_missing_uvs(descriptor: &mut RenderPipelineDescriptor) {
         "VERTEX_UVS_A".into(),
         "MESH_UVS_MISSING".into(),
     ]);
+    if let Some(fragment) = &mut descriptor.fragment {
+        fragment
+            .shader_defs
+            .extend(["VERTEX_UVS".into(), "VERTEX_UVS_A".into()]);
+    }
 }
 
 /// The projection's y flip (`graphics::Y_FLIP`) mirrors triangle winding, so clockwise is the
