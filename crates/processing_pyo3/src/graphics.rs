@@ -4,7 +4,7 @@ use crate::input;
 use crate::math::{Vec3Like, extract_vec2, extract_vec3};
 use bevy::{
     color::{ColorToPacked, LinearRgba, Srgba},
-    math::{Affine3A, Mat4, Vec3, Vec4},
+    math::{Affine3A, Mat4, Vec2, Vec3, Vec4},
     prelude::{Entity, Transform},
     render::render_resource::{Extent3d, TextureFormat},
 };
@@ -1683,11 +1683,44 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn vertex(&self, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::ShapeVertex { x, y })
+    /// `vertex(x, y)`, `vertex(x, y, z)`, `vertex(x, y, u, v)` or `vertex(x, y, z, u, v)`.
+    #[pyo3(signature = (x, y, *args))]
+    pub fn vertex(&self, x: f32, y: f32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let (position, uv) = match rest[..] {
+            [] => (Vec3::new(x, y, 0.0), None),
+            [z] => (Vec3::new(x, y, z), None),
+            [u, v] => (Vec3::new(x, y, 0.0), Some(Vec2::new(u, v))),
+            [z, u, v] => (Vec3::new(x, y, z), Some(Vec2::new(u, v))),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "vertex() takes x, y or x, y, z, optionally followed by u, v",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::ShapeVertex { position, uv })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    /// The normal of the vertices that follow in the current shape.
+    #[pyo3(signature = (*args))]
+    pub fn normal(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let normal = extract_vec3(args)?;
+        graphics_record_command(self.entity, DrawCommand::ShapeNormal(normal))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// `IMAGE` reads `vertex()` texture coordinates in pixels of the texture, `NORMAL` from 0 to 1.
+    pub fn texture_mode(&self, mode: &str) -> PyResult<()> {
+        let mode = processing::prelude::TextureMode::parse(mode)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown texture mode: {mode:?}")))?;
+        graphics_record_command(self.entity, DrawCommand::TextureMode(mode))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Two control points and an end point: six numbers, or nine in 3D (`x, y, z` each).
+    #[pyo3(signature = (cx1, cy1, cx2, cy2, x, y, *args))]
+    #[allow(clippy::too_many_arguments)]
     pub fn bezier_vertex(
         &self,
         cx1: f32,
@@ -1696,32 +1729,65 @@ impl Graphics {
         cy2: f32,
         x: f32,
         y: f32,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let [c1, c2, to] = match rest[..] {
+            [] => [
+                Vec3::new(cx1, cy1, 0.0),
+                Vec3::new(cx2, cy2, 0.0),
+                Vec3::new(x, y, 0.0),
+            ],
+            // nine numbers read as three points
+            [a, b, c] => [
+                Vec3::new(cx1, cy1, cx2),
+                Vec3::new(cy2, x, y),
+                Vec3::new(a, b, c),
+            ],
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "bezier_vertex() takes 6 numbers, or 9 in 3D",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::ShapeBezierVertex { c1, c2, to })
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// A control point and an end point: four numbers, or six in 3D (`x, y, z` each).
+    #[pyo3(signature = (cx, cy, x, y, *args))]
+    pub fn quadratic_vertex(
+        &self,
+        cx: f32,
+        cy: f32,
+        x: f32,
+        y: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let [c, to] = match rest[..] {
+            [] => [Vec3::new(cx, cy, 0.0), Vec3::new(x, y, 0.0)],
+            // six numbers read as two points
+            [a, b] => [Vec3::new(cx, cy, x), Vec3::new(y, a, b)],
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "quadratic_vertex() takes 4 numbers, or 6 in 3D",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::ShapeQuadraticVertex { c, to })
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    #[pyo3(signature = (x, y, z=0.0))]
+    pub fn curve_vertex(&self, x: f32, y: f32, z: f32) -> PyResult<()> {
         graphics_record_command(
             self.entity,
-            DrawCommand::ShapeBezierVertex {
-                cx1,
-                cy1,
-                cx2,
-                cy2,
-                x,
-                y,
+            DrawCommand::ShapeCurveVertex {
+                to: Vec3::new(x, y, z),
             },
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
-    }
-
-    pub fn quadratic_vertex(&self, cx: f32, cy: f32, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(
-            self.entity,
-            DrawCommand::ShapeQuadraticVertex { cx, cy, x, y },
-        )
-        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
-    }
-
-    pub fn curve_vertex(&self, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::ShapeCurveVertex { x, y })
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn begin_contour(&self) -> PyResult<()> {

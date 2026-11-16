@@ -458,8 +458,12 @@ pub fn mode_3d(
     In(entity): In<Entity>,
     mut projections: Query<&mut Projection>,
     mut transforms: Query<&mut Transform>,
+    mut states: Query<&mut RenderState>,
     sizes: Query<&SurfaceSize>,
 ) -> Result<()> {
+    if let Ok(mut state) = states.get_mut(entity) {
+        state.three_d = true;
+    }
     let SurfaceSize(width, height) = sizes
         .get(entity)
         .map_err(|_| ProcessingError::GraphicsNotFound)?;
@@ -504,8 +508,12 @@ pub fn mode_2d(
     In(entity): In<Entity>,
     mut projections: Query<&mut Projection>,
     mut transforms: Query<&mut Transform>,
+    mut states: Query<&mut RenderState>,
     sizes: Query<&SurfaceSize>,
 ) -> Result<()> {
+    if let Ok(mut state) = states.get_mut(entity) {
+        state.three_d = false;
+    }
     let SurfaceSize(width, height) = sizes
         .get(entity)
         .map_err(|_| ProcessingError::GraphicsNotFound)?;

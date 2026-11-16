@@ -865,8 +865,8 @@ pub fn js_vertex(graphics_id: BigInt, x: f64, y: f64) -> Result<()> {
     record(
         graphics_id,
         DrawCommand::ShapeVertex {
-            x: x as f32,
-            y: y as f32,
+            position: vec3(x, y, 0.0),
+            uv: None,
         },
     )
 }
@@ -884,12 +884,9 @@ pub fn js_bezier_vertex(
     record(
         graphics_id,
         DrawCommand::ShapeBezierVertex {
-            cx1: cx1 as f32,
-            cy1: cy1 as f32,
-            cx2: cx2 as f32,
-            cy2: cy2 as f32,
-            x: x as f32,
-            y: y as f32,
+            c1: vec3(cx1, cy1, 0.0),
+            c2: vec3(cx2, cy2, 0.0),
+            to: vec3(x, y, 0.0),
         },
     )
 }
@@ -899,10 +896,8 @@ pub fn js_quadratic_vertex(graphics_id: BigInt, cx: f64, cy: f64, x: f64, y: f64
     record(
         graphics_id,
         DrawCommand::ShapeQuadraticVertex {
-            cx: cx as f32,
-            cy: cy as f32,
-            x: x as f32,
-            y: y as f32,
+            c: vec3(cx, cy, 0.0),
+            to: vec3(x, y, 0.0),
         },
     )
 }
@@ -912,8 +907,7 @@ pub fn js_curve_vertex(graphics_id: BigInt, x: f64, y: f64) -> Result<()> {
     record(
         graphics_id,
         DrawCommand::ShapeCurveVertex {
-            x: x as f32,
-            y: y as f32,
+            to: vec3(x, y, 0.0),
         },
     )
 }

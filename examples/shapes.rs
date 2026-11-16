@@ -1,6 +1,7 @@
 use processing_glfw::GlfwContext;
 use std::f32::consts::PI;
 
+use bevy::math::Vec3;
 use processing::prelude::*;
 use processing_render::render::command::DrawCommand;
 
@@ -51,8 +52,7 @@ fn sketch() -> error::Result<()> {
             graphics_record_command(
                 graphics,
                 DrawCommand::ShapeCurveVertex {
-                    x: 170.0 + r * angle.cos(),
-                    y: 200.0 + r * angle.sin(),
+                    to: Vec3::new(170.0 + r * angle.cos(), 200.0 + r * angle.sin(), 0.0),
                 },
             )?;
         }
@@ -79,27 +79,27 @@ fn sketch() -> error::Result<()> {
                 kind: ShapeKind::Polygon,
             },
         )?;
-        graphics_record_command(graphics, DrawCommand::ShapeVertex { x: pcx, y: pcy - s })?;
         graphics_record_command(
             graphics,
-            DrawCommand::ShapeBezierVertex {
-                cx1: pcx + s,
-                cy1: pcy - s,
-                cx2: pcx + s,
-                cy2: pcy + s,
-                x: pcx,
-                y: pcy + s,
+            DrawCommand::ShapeVertex {
+                position: Vec3::new(pcx, pcy - s, 0.0),
+                uv: None,
             },
         )?;
         graphics_record_command(
             graphics,
             DrawCommand::ShapeBezierVertex {
-                cx1: pcx - s,
-                cy1: pcy + s,
-                cx2: pcx - s,
-                cy2: pcy - s,
-                x: pcx,
-                y: pcy - s,
+                c1: Vec3::new(pcx + s, pcy - s, 0.0),
+                c2: Vec3::new(pcx + s, pcy + s, 0.0),
+                to: Vec3::new(pcx, pcy + s, 0.0),
+            },
+        )?;
+        graphics_record_command(
+            graphics,
+            DrawCommand::ShapeBezierVertex {
+                c1: Vec3::new(pcx - s, pcy + s, 0.0),
+                c2: Vec3::new(pcx - s, pcy - s, 0.0),
+                to: Vec3::new(pcx, pcy - s, 0.0),
             },
         )?;
         graphics_record_command(graphics, DrawCommand::EndShape { close: true })?;
@@ -116,15 +116,21 @@ fn sketch() -> error::Result<()> {
                 kind: ShapeKind::TriangleFan,
             },
         )?;
-        graphics_record_command(graphics, DrawCommand::ShapeVertex { x: 170.0, y: 450.0 })?;
+        graphics_record_command(
+            graphics,
+            DrawCommand::ShapeVertex {
+                position: Vec3::new(170.0, 450.0, 0.0),
+                uv: None,
+            },
+        )?;
         for i in 0..=16 {
             let angle = i as f32 * 2.0 * PI / 16.0;
             let r = 60.0 + 20.0 * (t * 3.0 + angle * 2.0).sin();
             graphics_record_command(
                 graphics,
                 DrawCommand::ShapeVertex {
-                    x: 170.0 + r * angle.cos(),
-                    y: 450.0 + r * angle.sin(),
+                    position: Vec3::new(170.0 + r * angle.cos(), 450.0 + r * angle.sin(), 0.0),
+                    uv: None,
                 },
             )?;
         }
@@ -149,8 +155,20 @@ fn sketch() -> error::Result<()> {
         for i in 0..16 {
             let x = 320.0 + i as f32 * 17.0;
             let wave = 30.0 * (t * 2.0 + i as f32 * 0.4).sin();
-            graphics_record_command(graphics, DrawCommand::ShapeVertex { x, y: 420.0 + wave })?;
-            graphics_record_command(graphics, DrawCommand::ShapeVertex { x, y: 480.0 + wave })?;
+            graphics_record_command(
+                graphics,
+                DrawCommand::ShapeVertex {
+                    position: Vec3::new(x, 420.0 + wave, 0.0),
+                    uv: None,
+                },
+            )?;
+            graphics_record_command(
+                graphics,
+                DrawCommand::ShapeVertex {
+                    position: Vec3::new(x, 480.0 + wave, 0.0),
+                    uv: None,
+                },
+            )?;
         }
         graphics_record_command(graphics, DrawCommand::EndShape { close: false })?;
 

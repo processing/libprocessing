@@ -1041,7 +1041,15 @@ pub extern "C" fn processing_end_shape(graphics_id: u64, close: bool) {
 pub extern "C" fn processing_vertex(graphics_id: u64, x: f32, y: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_record_command(graphics_entity, DrawCommand::ShapeVertex { x, y }));
+    error::check(|| {
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::ShapeVertex {
+                position: Vec3::new(x, y, 0.0),
+                uv: None,
+            },
+        )
+    });
 }
 
 /// Add a cubic bezier vertex to the current shape.
@@ -1061,12 +1069,9 @@ pub extern "C" fn processing_bezier_vertex(
         graphics_record_command(
             graphics_entity,
             DrawCommand::ShapeBezierVertex {
-                cx1,
-                cy1,
-                cx2,
-                cy2,
-                x,
-                y,
+                c1: Vec3::new(cx1, cy1, 0.0),
+                c2: Vec3::new(cx2, cy2, 0.0),
+                to: Vec3::new(x, y, 0.0),
             },
         )
     });
@@ -1080,7 +1085,10 @@ pub extern "C" fn processing_quadratic_vertex(graphics_id: u64, cx: f32, cy: f32
     error::check(|| {
         graphics_record_command(
             graphics_entity,
-            DrawCommand::ShapeQuadraticVertex { cx, cy, x, y },
+            DrawCommand::ShapeQuadraticVertex {
+                c: Vec3::new(cx, cy, 0.0),
+                to: Vec3::new(x, y, 0.0),
+            },
         )
     });
 }
@@ -1091,7 +1099,12 @@ pub extern "C" fn processing_curve_vertex(graphics_id: u64, x: f32, y: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
     error::check(|| {
-        graphics_record_command(graphics_entity, DrawCommand::ShapeCurveVertex { x, y })
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::ShapeCurveVertex {
+                to: Vec3::new(x, y, 0.0),
+            },
+        )
     });
 }
 

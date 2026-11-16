@@ -717,7 +717,10 @@ pub fn js_vertex(graphics_id: u64, x: f32, y: f32) -> Result<(), JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::ShapeVertex { x, y },
+        DrawCommand::ShapeVertex {
+            position: Vec3::new(x, y, 0.0),
+            uv: None,
+        },
     ))
 }
 
@@ -735,12 +738,9 @@ pub fn js_bezier_vertex(
     check(graphics_record_command(
         graphics_entity,
         DrawCommand::ShapeBezierVertex {
-            cx1,
-            cy1,
-            cx2,
-            cy2,
-            x,
-            y,
+            c1: Vec3::new(cx1, cy1, 0.0),
+            c2: Vec3::new(cx2, cy2, 0.0),
+            to: Vec3::new(x, y, 0.0),
         },
     ))
 }
@@ -756,7 +756,10 @@ pub fn js_quadratic_vertex(
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::ShapeQuadraticVertex { cx, cy, x, y },
+        DrawCommand::ShapeQuadraticVertex {
+            c: Vec3::new(cx, cy, 0.0),
+            to: Vec3::new(x, y, 0.0),
+        },
     ))
 }
 
@@ -765,7 +768,9 @@ pub fn js_curve_vertex(graphics_id: u64, x: f32, y: f32) -> Result<(), JsValue> 
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::ShapeCurveVertex { x, y },
+        DrawCommand::ShapeCurveVertex {
+            to: Vec3::new(x, y, 0.0),
+        },
     ))
 }
 

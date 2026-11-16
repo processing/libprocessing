@@ -32,7 +32,8 @@ pub const TOP: &str = "top"; // vertical text align
 pub const BOTTOM: &str = "bottom";
 pub const BASELINE: &str = "baseline";
 
-pub const NORMAL: &str = "normal"; // text style
+pub const NORMAL: &str = "normal"; // text style, texture mode
+pub const IMAGE: &str = "image"; // texture mode
 pub const ITALIC: &str = "italic";
 pub const BOLD: &str = "bold";
 pub const BOLD_ITALIC: &str = "bold_italic";

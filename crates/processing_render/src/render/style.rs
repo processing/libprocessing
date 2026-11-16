@@ -33,6 +33,8 @@ pub struct Style {
     pub blend_state: Option<BlendState>,
     pub tint_color: Option<Color>,
     pub image_mode: ShapeMode,
+    /// the size of the current texture, which `TextureMode::Image` coordinates are in
+    pub texture_size: Option<Vec2>,
     pub rect_mode: ShapeMode,
     pub ellipse_mode: ShapeMode,
     pub text_font_family: Option<String>,
@@ -72,6 +74,7 @@ impl Default for Style {
             blend_state: None,
             tint_color: None,
             image_mode: ShapeMode::Corner,
+            texture_size: None,
             rect_mode: ShapeMode::Corner,
             ellipse_mode: ShapeMode::Center,
             text_font_family: None,
