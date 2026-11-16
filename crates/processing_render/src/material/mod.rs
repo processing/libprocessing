@@ -16,10 +16,15 @@ use bevy::shader::ShaderRef;
 use bevy_naga_reflect::reflect::ParameterCategory;
 use processing_core::error::{self, ProcessingError};
 
+/// The StandardMaterial fragment shader with the per-instance fill.
+const PROCESSING_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("6f1f3c1e-2b7a-4d0e-9a53-8c2f4be7a901");
+
 pub struct ProcessingMaterialPlugin;
 
 impl Plugin for ProcessingMaterialPlugin {
     fn build(&self, app: &mut App) {
+        crate::internal_shader!(app, PROCESSING_SHADER, "processing.wgsl");
         app.add_plugins(bevy::pbr::MaterialPlugin::<
             ExtendedMaterial<StandardMaterial, ProcessingMaterial>,
         >::default());
@@ -54,6 +59,7 @@ pub fn create_pbr(
         extension: ProcessingMaterial {
             blend_state: None,
             depth_write: None,
+            instance_fill: false,
         },
     });
     commands.spawn(UntypedMaterial(handle.untyped())).id()
@@ -387,6 +393,8 @@ pub fn destroy(
 pub struct ProcessingMaterial {
     pub blend_state: Option<BlendState>,
     pub depth_write: Option<bool>,
+    /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
+    pub instance_fill: bool,
 }
 
 #[repr(C)]
@@ -394,6 +402,7 @@ pub struct ProcessingMaterial {
 pub struct ProcessingMaterialKey {
     blend_state: Option<BlendState>,
     depth_write: Option<bool>,
+    instance_fill: bool,
 }
 
 impl From<&ProcessingMaterial> for ProcessingMaterialKey {
@@ -401,6 +410,7 @@ impl From<&ProcessingMaterial> for ProcessingMaterialKey {
         ProcessingMaterialKey {
             blend_state: mat.blend_state,
             depth_write: mat.depth_write,
+            instance_fill: mat.instance_fill,
         }
     }
 }
@@ -411,7 +421,7 @@ impl MaterialExtension for ProcessingMaterial {
     }
 
     fn fragment_shader() -> ShaderRef {
-        <StandardMaterial as Material>::fragment_shader()
+        PROCESSING_SHADER.into()
     }
 
     fn specialize(
@@ -425,6 +435,11 @@ impl MaterialExtension for ProcessingMaterial {
             key.bind_group_data.blend_state,
             key.bind_group_data.depth_write,
         );
+        if key.bind_group_data.instance_fill
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("INSTANCE_FILL".into());
+        }
         Ok(())
     }
 }

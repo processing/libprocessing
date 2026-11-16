@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use lyon::{geom::Point, path::Path};
 
 use crate::render::command::ArcMode;
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode, tessellate_path};
 
 fn arc_path(
     cx: f32,
@@ -71,7 +71,7 @@ pub fn arc_fill(
 }
 
 pub fn arc_stroke(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     cx: f32,
     cy: f32,
     w: f32,
@@ -84,8 +84,7 @@ pub fn arc_stroke(
     stroke_config: &StrokeConfig,
 ) {
     let path = arc_path(cx, cy, w, h, start, stop, mode, false);
-    tessellate_path(
-        mesh,
+    sink.path(
         &path,
         color,
         TessellationMode::Stroke(weight),

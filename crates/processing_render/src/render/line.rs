@@ -1,9 +1,9 @@
 //! Strokes in 3D: line segments drawn as camera-facing capsules by one material.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::asset::embedded_asset;
 use bevy::material::descriptor::RenderPipelineDescriptor;
 use bevy::material::specialize::SpecializedMeshPipelineError;
+use bevy::math::Affine3A;
 use bevy::mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
@@ -22,30 +22,44 @@ pub const ATTRIBUTE_LINE_PARAMS: MeshVertexAttribute =
 pub const ATTRIBUTE_OTHER_COLOR: MeshVertexAttribute =
     MeshVertexAttribute::new("Line_OtherColor", 742_915_303, VertexFormat::Float32x4);
 
-const SHADER: &str = "embedded://processing_render/render/line.wgsl";
+const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("b0a4c6d2-7e19-4f38-8d65-1c9e2a7f5b43");
 
 pub struct LineMaterialPlugin;
 
 impl Plugin for LineMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "line.wgsl");
+        crate::internal_shader!(app, SHADER, "line.wgsl");
         app.add_plugins(MaterialPlugin::<LineMaterial>::default());
 
         let mut materials = app.world_mut().resource_mut::<Assets<LineMaterial>>();
+        let mut add =
+            |blended, perspective| materials.add(LineMaterial::new(blended, None, perspective));
         let handles = LineMaterials {
-            opaque: materials.add(LineMaterial::new(false, None)),
-            blended: materials.add(LineMaterial::new(true, None)),
+            screen: [add(false, false), add(true, false)],
+            perspective: [add(false, true), add(true, true)],
         };
         app.insert_resource(handles);
     }
 }
 
-/// The materials strokes share when no blend mode is set.
+/// The materials strokes share, as (opaque, translucent) pairs.
 #[derive(Resource)]
 pub struct LineMaterials {
-    pub opaque: Handle<LineMaterial>,
-    /// for strokes with a translucent color
-    pub blended: Handle<LineMaterial>,
+    /// weight in pixels
+    screen: [Handle<LineMaterial>; 2],
+    /// weight in world units, shrinking with distance
+    perspective: [Handle<LineMaterial>; 2],
+}
+
+impl LineMaterials {
+    pub fn get(&self, blended: bool, perspective: bool) -> Handle<LineMaterial> {
+        let pair = if perspective {
+            &self.perspective
+        } else {
+            &self.screen
+        };
+        pair[blended as usize].clone()
+    }
 }
 
 #[derive(Clone, Copy, Debug, ShaderType)]
@@ -82,10 +96,10 @@ impl From<&LineMaterial> for LineMaterialKey {
 }
 
 impl LineMaterial {
-    pub fn new(blended: bool, blend_state: Option<BlendState>) -> Self {
+    pub fn new(blended: bool, blend_state: Option<BlendState>, perspective: bool) -> Self {
         Self {
             uniform: LineUniform {
-                perspective: 0,
+                perspective: perspective as u32,
                 depth_bias: 1e-3,
             },
             blended,
@@ -225,17 +239,48 @@ impl Segments {
 pub struct LineMesh {
     opaque: Segments,
     blended: Segments,
-    /// physical pixels per unit of stroke weight
+    /// physical pixels per logical pixel of the graphics
+    pixel_density: f32,
+    /// weights are in world units instead of pixels
+    perspective: bool,
+    /// the matrix baked into segments as they are added
+    transform: Affine3A,
+    /// stroke weight multiplier, set by `set_transform`
     weight_scale: f32,
+    /// rough physical pixels per local unit, for flattening curves
+    pixels_per_unit: f32,
 }
 
 impl LineMesh {
-    pub fn new(weight_scale: f32) -> Self {
-        Self {
+    /// Strokes for a graphics of `pixel_density`.
+    pub fn new(pixel_density: f32, perspective: bool) -> Self {
+        let mut mesh = Self {
             opaque: Segments::default(),
             blended: Segments::default(),
-            weight_scale,
-        }
+            pixel_density,
+            perspective,
+            transform: Affine3A::IDENTITY,
+            weight_scale: 1.0,
+            pixels_per_unit: 1.0,
+        };
+        mesh.set_transform(Affine3A::IDENTITY, 1.0);
+        mesh
+    }
+
+    /// Sets the matrix for the segments that follow.
+    pub fn set_transform(&mut self, transform: Affine3A, matrix_scale: f32) {
+        self.transform = transform;
+        self.weight_scale = if self.perspective {
+            matrix_scale
+        } else {
+            matrix_scale * self.pixel_density
+        };
+        self.pixels_per_unit = matrix_scale * self.pixel_density;
+    }
+
+    /// How far a flattened curve may stray from the true one: a quarter of a physical pixel.
+    pub fn flatten_tolerance(&self) -> f32 {
+        (0.25 / self.pixels_per_unit).clamp(1e-4, 10.0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -261,7 +306,11 @@ impl LineMesh {
         } else {
             &mut self.opaque
         };
-        segments.push(start, finish, self.weight_scale);
+        let place = |end: LineEnd| LineEnd {
+            position: self.transform.transform_point3(end.position),
+            ..end
+        };
+        segments.push(place(start), place(finish), self.weight_scale);
     }
 
     /// A dot as wide as its weight.

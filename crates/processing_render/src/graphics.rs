@@ -339,7 +339,10 @@ pub fn create(
         CommandBuffer::new(),
         RenderState::default(),
         crate::image::BackgroundBlit::default(),
-        crate::color::ColorMode::default(),
+        (
+            crate::color::ColorMode::default(),
+            crate::render::pool::DrawPool::default(),
+        ),
         SurfaceSize(width, height),
         Graphics {
             readback_buffer,

@@ -2,6 +2,7 @@ use bevy::math::Affine2;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy::render::render_resource::BlendState;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 
 use crate::material::ProcessingMaterial;
@@ -37,6 +38,56 @@ pub enum MaterialKey {
         entity: Entity,
         blend_state: Option<BlendState>,
     },
+}
+
+// float fields: a NaN or -0.0 key only misses the cache
+impl Eq for MaterialKey {}
+
+impl Hash for MaterialKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            MaterialKey::Color {
+                transparent,
+                background_image,
+                uv_transform,
+                blend_state,
+            } => {
+                transparent.hash(state);
+                background_image.hash(state);
+                uv_transform.to_cols_array().map(f32::to_bits).hash(state);
+                blend_state.hash(state);
+            }
+            MaterialKey::Pbr {
+                albedo,
+                roughness,
+                metallic,
+                emissive,
+                base_color_texture,
+                uv_transform,
+                blend_state,
+                transparent,
+                two_sided,
+            } => {
+                albedo.hash(state);
+                roughness.hash(state);
+                metallic.hash(state);
+                emissive.hash(state);
+                base_color_texture.hash(state);
+                uv_transform.to_cols_array().map(f32::to_bits).hash(state);
+                blend_state.hash(state);
+                transparent.hash(state);
+                two_sided.hash(state);
+            }
+            MaterialKey::Custom {
+                entity,
+                blend_state,
+            } => {
+                entity.hash(state);
+                blend_state.hash(state);
+            }
+        }
+    }
 }
 
 pub struct PbrFields {
@@ -197,6 +248,24 @@ impl MaterialKey {
         }
     }
 
+    /// Whether the material is drawn in the blended phase.
+    pub fn is_blended(&self) -> bool {
+        match self {
+            MaterialKey::Color {
+                transparent,
+                blend_state,
+                ..
+            } => *transparent || blend_state.is_some(),
+            MaterialKey::Pbr {
+                albedo,
+                transparent,
+                blend_state,
+                ..
+            } => *transparent || albedo[3] < 255 || blend_state.is_some(),
+            MaterialKey::Custom { blend_state, .. } => blend_state.is_some(),
+        }
+    }
+
     pub fn blend_state(&self) -> Option<BlendState> {
         match self {
             MaterialKey::Color { blend_state, .. } => *blend_state,
@@ -282,26 +351,38 @@ impl MaterialKey {
             extension: ProcessingMaterial {
                 blend_state,
                 depth_write: None,
+                instance_fill: false,
             },
         };
         materials.add(extended).untyped()
     }
 }
 
-pub fn add_processing_materials(mut commands: Commands, meshes: Query<(Entity, &UntypedMaterial)>) {
+/// Syncs an entity's typed material component with its `UntypedMaterial`.
+pub fn add_processing_materials(
+    mut commands: Commands,
+    meshes: Query<(Entity, &UntypedMaterial), Changed<UntypedMaterial>>,
+) {
     for (entity, handle) in meshes.iter() {
         let handle = handle.deref().clone();
-        if let Ok(handle) = handle.try_typed::<ProcessingExtendedMaterial>() {
-            commands.entity(entity).insert(MeshMaterial3d(handle));
-        }
+        let mut entity = commands.entity(entity);
+        match handle.try_typed::<ProcessingExtendedMaterial>() {
+            Ok(handle) => entity.insert(MeshMaterial3d(handle)),
+            Err(_) => entity.remove::<MeshMaterial3d<ProcessingExtendedMaterial>>(),
+        };
     }
 }
 
-pub fn add_custom_materials(mut commands: Commands, meshes: Query<(Entity, &UntypedMaterial)>) {
+pub fn add_custom_materials(
+    mut commands: Commands,
+    meshes: Query<(Entity, &UntypedMaterial), Changed<UntypedMaterial>>,
+) {
     for (entity, handle) in meshes.iter() {
         let handle = handle.deref().clone();
-        if let Ok(handle) = handle.try_typed::<CustomMaterial>() {
-            commands.entity(entity).insert(CustomMaterial3d(handle));
-        }
+        let mut entity = commands.entity(entity);
+        match handle.try_typed::<CustomMaterial>() {
+            Ok(handle) => entity.insert(CustomMaterial3d(handle)),
+            Err(_) => entity.remove::<CustomMaterial3d>(),
+        };
     }
 }

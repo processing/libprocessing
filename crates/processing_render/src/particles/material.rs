@@ -1,6 +1,5 @@
 use std::ops::Deref;
 
-use bevy::asset::embedded_asset;
 use bevy::material::specialize::SpecializedMeshPipelineError;
 use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
@@ -16,11 +15,13 @@ use bevy::shader::ShaderRef;
 
 use crate::render::material::UntypedMaterial;
 
+const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("3d9e5a17-64c2-4b8f-a0d1-7e5c93f2b684");
+
 pub struct ParticlesMaterialPlugin;
 
 impl Plugin for ParticlesMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "particles.wgsl");
+        crate::internal_shader!(app, SHADER, "particles.wgsl");
         app.add_plugins(MaterialPlugin::<ParticlesMaterial>::default());
     }
 }
@@ -53,11 +54,11 @@ pub struct ParticlesExtension {
 
 impl MaterialExtension for ParticlesExtension {
     fn fragment_shader() -> ShaderRef {
-        "embedded://processing_render/particles/particles.wgsl".into()
+        SHADER.into()
     }
 
     fn deferred_fragment_shader() -> ShaderRef {
-        "embedded://processing_render/particles/particles.wgsl".into()
+        SHADER.into()
     }
 
     fn specialize(
@@ -79,13 +80,16 @@ impl MaterialExtension for ParticlesExtension {
     }
 }
 
-pub fn add_particles_materials(mut commands: Commands, meshes: Query<(Entity, &UntypedMaterial)>) {
+pub fn add_particles_materials(
+    mut commands: Commands,
+    meshes: Query<(Entity, &UntypedMaterial), Changed<UntypedMaterial>>,
+) {
     for (entity, handle) in meshes.iter() {
         let handle = handle.deref().clone();
-        if let Ok(handle) = handle.try_typed::<ParticlesMaterial>() {
-            commands
-                .entity(entity)
-                .insert(MeshMaterial3d::<ParticlesMaterial>(handle));
-        }
+        let mut entity = commands.entity(entity);
+        match handle.try_typed::<ParticlesMaterial>() {
+            Ok(handle) => entity.insert(MeshMaterial3d::<ParticlesMaterial>(handle)),
+            Err(_) => entity.remove::<MeshMaterial3d<ParticlesMaterial>>(),
+        };
     }
 }

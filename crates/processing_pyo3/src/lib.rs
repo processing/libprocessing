@@ -2498,9 +2498,16 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn line(module: &Bound<'_, PyModule>, x1: f32, y1: f32, x2: f32, y2: f32) -> PyResult<()> {
-        graphics!(module).line(x1, y1, x2, y2)
+    #[pyo3(pass_module, signature = (x1, y1, x2, y2, *args))]
+    fn line(
+        module: &Bound<'_, PyModule>,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        graphics!(module).line(x1, y1, x2, y2, args)
     }
 
     #[pyfunction]
@@ -2534,9 +2541,9 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn point(module: &Bound<'_, PyModule>, x: f32, y: f32) -> PyResult<()> {
-        graphics!(module).point(x, y)
+    #[pyo3(pass_module, signature = (x, y, z=0.0))]
+    fn point(module: &Bound<'_, PyModule>, x: f32, y: f32, z: f32) -> PyResult<()> {
+        graphics!(module).point(x, y, z)
     }
 
     #[pyfunction]
@@ -2619,6 +2626,12 @@ pub mod processing_py {
     #[pyo3(pass_module, signature = (*args))]
     fn normal(module: &Bound<'_, PyModule>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         graphics!(module).normal(args)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn hint(module: &Bound<'_, PyModule>, which: &str) -> PyResult<()> {
+        graphics!(module).hint(which)
     }
 
     #[pyfunction]

@@ -1,10 +1,10 @@
 use bevy::prelude::*;
 use lyon::{geom::Point, path::Path};
 
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode};
 
 pub fn line(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     x1: f32,
     y1: f32,
     x2: f32,
@@ -18,8 +18,7 @@ pub fn line(
     builder.line_to(Point::new(x2, y2));
     builder.end(false);
     let path = builder.build();
-    tessellate_path(
-        mesh,
+    sink.path(
         &path,
         color,
         TessellationMode::Stroke(weight),

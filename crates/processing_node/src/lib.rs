@@ -564,10 +564,8 @@ pub fn js_line(graphics_id: BigInt, x1: f64, y1: f64, x2: f64, y2: f64) -> Resul
     record(
         graphics_id,
         DrawCommand::Line {
-            x1: x1 as f32,
-            y1: y1 as f32,
-            x2: x2 as f32,
-            y2: y2 as f32,
+            from: vec3(x1, y1, 0.0),
+            to: vec3(x2, y2, 0.0),
         },
     )
 }
@@ -627,8 +625,7 @@ pub fn js_point(graphics_id: BigInt, x: f64, y: f64) -> Result<()> {
     record(
         graphics_id,
         DrawCommand::Point {
-            x: x as f32,
-            y: y as f32,
+            at: vec3(x, y, 0.0),
         },
     )
 }

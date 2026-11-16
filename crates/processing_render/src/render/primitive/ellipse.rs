@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use lyon::{geom::Point, path::Path};
 
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode};
 
 // magic number for cubic bezier approximation of a quarter circle.
 // kappa = 4 * (sqrt(2) - 1) / 3
@@ -47,7 +47,7 @@ fn ellipse_path(cx: f32, cy: f32, w: f32, h: f32) -> Path {
 }
 
 pub fn ellipse(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     cx: f32,
     cy: f32,
     w: f32,
@@ -57,5 +57,5 @@ pub fn ellipse(
     stroke_config: &StrokeConfig,
 ) {
     let path = ellipse_path(cx, cy, w, h);
-    tessellate_path(mesh, &path, color, mode, stroke_config);
+    sink.path(&path, color, mode, stroke_config);
 }

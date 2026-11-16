@@ -1,4 +1,3 @@
-use bevy::asset::embedded_asset;
 use bevy::camera::visibility::{self, VisibilityClass};
 use bevy::core_pipeline::core_3d::{
     CORE_3D_DEPTH_FORMAT, Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey, Transparent3d,
@@ -42,11 +41,13 @@ use crate::geometry::Topology;
 
 const SURFACE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
+const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("e27c1f90-5ab3-4d6e-b148-9f03c6d7a251");
+
 pub struct ParticlesPointRenderPlugin;
 
 impl Plugin for ParticlesPointRenderPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "point.wgsl");
+        crate::internal_shader!(app, SHADER, "point.wgsl");
         app.add_plugins(ExtractComponentPlugin::<ParticleRasterDraw>::default());
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -154,9 +155,7 @@ impl Specializer<RenderPipeline> for RasterSpecializer {
 impl FromWorld for ParticleRasterPipeline {
     fn from_world(world: &mut World) -> Self {
         let render_device = world.resource::<RenderDevice>().clone();
-        let asset_server = world.resource::<AssetServer>();
-        let shader: Handle<Shader> =
-            asset_server.load("embedded://processing_render/particles/point.wgsl");
+        let shader = SHADER;
 
         let view_entries: Vec<_> = BindGroupLayoutEntries::single(
             ShaderStages::VERTEX,

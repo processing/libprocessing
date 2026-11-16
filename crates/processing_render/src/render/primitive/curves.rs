@@ -1,11 +1,11 @@
 use bevy::prelude::*;
 use lyon::{geom::Point, path::Path};
 
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode};
 
 /// Draw a standalone cubic bezier curve.
 pub fn bezier(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     x1: f32,
     y1: f32,
     x2: f32,
@@ -23,8 +23,7 @@ pub fn bezier(
     builder.cubic_bezier_to(Point::new(x2, y2), Point::new(x3, y3), Point::new(x4, y4));
     builder.end(false);
     let path = builder.build();
-    tessellate_path(
-        mesh,
+    sink.path(
         &path,
         color,
         TessellationMode::Stroke(weight),
@@ -34,7 +33,7 @@ pub fn bezier(
 
 /// Draw a standalone Catmull-Rom curve segment.
 pub fn curve(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     x1: f32,
     y1: f32,
     x2: f32,
@@ -62,8 +61,7 @@ pub fn curve(
     );
     builder.end(false);
     let path = builder.build();
-    tessellate_path(
-        mesh,
+    sink.path(
         &path,
         color,
         TessellationMode::Stroke(weight),
