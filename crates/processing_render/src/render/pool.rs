@@ -90,7 +90,7 @@ impl DrawPool {
                 entity.insert(UntypedMaterial(material));
             }
             if let Some(tag) = draw.tag {
-                entity.insert(MeshTag(tag));
+                entity.insert(MeshTag::new(tag));
             }
             if let Some(wireframe) = draw.wireframe {
                 entity.insert((Wireframe, Mesh3dWireframe(wireframe)));
@@ -128,7 +128,7 @@ impl DrawPool {
         if slot.tag != draw.tag {
             slot.tag = draw.tag;
             match draw.tag {
-                Some(tag) => entity.insert(MeshTag(tag)),
+                Some(tag) => entity.insert(MeshTag::new(tag)),
                 None => entity.remove::<MeshTag>(),
             };
         }

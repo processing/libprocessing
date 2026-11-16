@@ -21,7 +21,7 @@ pub struct ParticlesMaterialPlugin;
 
 impl Plugin for ParticlesMaterialPlugin {
     fn build(&self, app: &mut App) {
-        crate::internal_shader!(app, SHADER, "particles.wgsl");
+        crate::internal_shader!(app, SHADER, "particles.wesl");
         app.add_plugins(MaterialPlugin::<ParticlesMaterial>::default());
     }
 }

@@ -28,7 +28,7 @@ pub struct LineMaterialPlugin;
 
 impl Plugin for LineMaterialPlugin {
     fn build(&self, app: &mut App) {
-        crate::internal_shader!(app, SHADER, "line.wgsl");
+        crate::internal_shader!(app, SHADER, "line.wesl");
         app.add_plugins(MaterialPlugin::<LineMaterial>::default());
 
         let mut materials = app.world_mut().resource_mut::<Assets<LineMaterial>>();

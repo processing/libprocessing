@@ -4,11 +4,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::platform::collections::hash_map::Entry;
-use wesl::PkgResolver;
 use wesl::syntax::{ModulePath, PathOrigin};
 
-wesl::wesl_pkg!(processing);
-wesl::wesl_pkg!(lygia);
+/// A module of a built-in WESL package.
+pub struct ShaderModule {
+    /// e.g. `processing::mesh`
+    pub path: &'static str,
+    /// its file, relative to the package root
+    pub file: &'static str,
+    pub source: &'static str,
+}
+
+include!(concat!(env!("OUT_DIR"), "/shader_modules.rs"));
 
 use bevy::{
     asset::{AsAssetId, AssetEventSystems},
@@ -26,10 +33,9 @@ use bevy::{
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
         DrawMaterial, EntitiesNeedingSpecialization, MainPassAlphaMaskDrawFunction,
-        MainPassOpaqueDrawFunction, MainPassTransparentDrawFunction, MaterialBindGroupAllocator,
-        MaterialBindGroupAllocators, MaterialFragmentShader, MaterialVertexShader, MeshPipelineKey,
-        PreparedMaterial, RenderMaterialBindings, RenderMaterialInstance, RenderMaterialInstances,
-        base_specialize,
+        MainPassOpaqueDrawFunction, MainPassTransparentDrawFunction, MaterialFragmentShader,
+        MaterialVertexShader, MeshPipelineKey, PreparedMaterial, RenderMaterialInstance,
+        RenderMaterialInstances, base_specialize,
     },
     prelude::*,
     reflect::{PartialReflect, ReflectMut, ReflectRef, structs::Struct},
@@ -37,10 +43,14 @@ use bevy::{
         Extract, RenderApp, RenderStartup,
         camera::{DirtySpecializationSystems, DirtySpecializations},
         erased_render_asset::{ErasedRenderAsset, ErasedRenderAssetPlugin, PrepareAssetError},
+        material_bind_groups::{
+            MaterialBindGroupAllocator, MaterialBindGroupAllocators, RenderMaterialBindings,
+        },
         render_asset::RenderAssets,
         render_phase::DrawFunctions,
         render_resource::{
-            BindGroupLayoutDescriptor, BindingResources, BlendState, Face, UnpreparedBindGroup,
+            BindGroupBuilder, BindGroupLayoutDescriptor, BlendState, Face, OwnedBindingResource,
+            UnpreparedBindingResource,
         },
         renderer::RenderDevice,
         storage::GpuShaderBuffer,
@@ -96,19 +106,18 @@ fn specialize(
         Some(false) => Some(Face::Back),
         _ => None,
     };
-    if crate::material::uses_processing_vertex(descriptor) {
-        if key.instance_fill {
-            descriptor.vertex.shader_defs.push("INSTANCE_FILL".into());
-        }
-        // a fragment stage reads a uv and a color whether or not the mesh has them
-        if !layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
-            crate::material::output_missing_colors(descriptor);
-        }
-        if !layout.0.contains(Mesh::ATTRIBUTE_UV_0) {
-            crate::material::output_missing_uvs(descriptor);
-        }
-    } else {
-        // the mesh must have every attribute the vertex stage reads
+    if key.instance_fill {
+        descriptor.vertex.shader_defs.push("INSTANCE_FILL".into());
+    }
+    // both stages have a uv and a color whether or not the mesh has them
+    if !layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
+        crate::material::output_missing_colors(descriptor);
+    }
+    if !layout.0.contains(Mesh::ATTRIBUTE_UV_0) {
+        crate::material::output_missing_uvs(descriptor);
+    }
+    if !crate::material::uses_processing_vertex(descriptor) {
+        // the mesh must have every attribute the vertex stage cannot do without
         let read: Vec<_> = vertex_attributes()
             .into_iter()
             .enumerate()
@@ -123,12 +132,13 @@ fn specialize(
 #[derive(Asset, TypePath, Clone)]
 pub struct CustomMaterial {
     pub shader: DynamicShader,
+    /// the source, which bevy compiles for each pipeline
     pub shader_handle: Handle<ShaderAsset>,
-    /// the shader that reads the mesh tag as a particle index
-    pub particles_shader_handle: Handle<ShaderAsset>,
+    /// the shader compiled on its own, which a file reload replaces
+    pub compiled: AssetId<ShaderAsset>,
     pub has_vertex: bool,
     pub has_fragment: bool,
-    /// the vertex input locations the vertex stage reads, as bits
+    /// the vertex input locations the vertex stage cannot do without, as bits
     pub vertex_inputs: u32,
     pub blend_state: Option<BlendState>,
     pub alpha_mode: AlphaMode,
@@ -224,8 +234,10 @@ impl CustomMaterial {
 pub struct Shader {
     pub module: naga::Module,
     pub shader_handle: Handle<ShaderAsset>,
-    /// the shader that reads the mesh tag as a particle index
-    pub particles_handle: Handle<ShaderAsset>,
+    /// the source, which bevy compiles for each pipeline a material needs
+    pub material_handle: Handle<ShaderAsset>,
+    /// the vertex input locations the vertex stage cannot do without, as bits
+    pub vertex_inputs: u32,
 }
 
 /// A compiled shader and the file it was loaded from, kept so edits to the file reload it.
@@ -248,35 +260,75 @@ impl AsAssetId for CustomMaterial3d {
     }
 }
 
+/// The module a shader being compiled is.
+const ENTRY: &str = "sketch::shader";
+
+/// The modules a shader can import, by path (`processing::mesh`).
+pub(crate) type ModuleSources = HashMap<String, Cow<'static, str>>;
+
+/// The built-in packages' modules.
+fn package_modules() -> impl Iterator<Item = &'static ShaderModule> {
+    PROCESSING.iter().chain(LYGIA)
+}
+
+/// Resolves the shader being compiled, the built-in packages and bevy's own modules.
 struct ProcessingResolver<'a> {
     entry_source: &'a str,
-    pkg_resolver: PkgResolver,
+    /// bevy's shader modules
+    engine: &'a ModuleSources,
+    /// the virtual `constants` module
+    constants: &'a str,
+}
+
+/// `package::module::item` for a module path, naming the package wesl imported it into.
+fn module_name(path: &ModulePath) -> Option<String> {
+    let PathOrigin::Package(package) = &path.origin else {
+        return None;
+    };
+    // a cross-package import arrives as a synthetic "parent/child" origin
+    let package = package.rsplit('/').next().unwrap();
+    Some(
+        std::iter::once(package)
+            .chain(path.components.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("::"),
+    )
 }
 
 impl wesl::Resolver for ProcessingResolver<'_> {
     fn resolve_source<'a>(
         &'a self,
         path: &ModulePath,
-    ) -> std::result::Result<Cow<'a, str>, wesl::ResolveError> {
-        // check for the entry module first (its parsed path has Package origin)
-        if path.to_string() == "entry" {
+    ) -> std::result::Result<Cow<'a, str>, wesl::error::ResolveError> {
+        let not_found = || {
+            wesl::error::ResolveError::ModuleNotFound(
+                path.clone(),
+                format!("unknown module: {path}"),
+            )
+        };
+        let name = module_name(path).ok_or_else(not_found)?;
+        if name == ENTRY {
             return Ok(Cow::Borrowed(self.entry_source));
         }
+        if name == "constants" {
+            return Ok(Cow::Borrowed(self.constants));
+        }
+        if let Some(module) = package_modules().find(|module| module.path == name) {
+            return Ok(Cow::Borrowed(module.source));
+        }
+        self.engine
+            .get(&name)
+            .map(|source| Cow::Borrowed(source.as_ref()))
+            .ok_or_else(not_found)
+    }
 
+    fn canonical_path(&self, path: &ModulePath) -> ModulePath {
         match &path.origin {
-            PathOrigin::Package(pkg) => {
-                // wesl encodes a cross-package import as a synthetic "parent/child"
-                // origin (e.g. importing processing from the entry module yields
-                // "entry/processing"). The real package is the leaf.
-                let leaf = pkg.rsplit('/').next().unwrap();
-                let mut fixed = path.clone();
-                fixed.origin = PathOrigin::Package(leaf.to_string());
-                self.pkg_resolver.resolve_source(&fixed)
-            }
-            _ => Err(wesl::ResolveError::ModuleNotFound(
-                path.clone(),
-                format!("unknown module: {}", path),
-            )),
+            PathOrigin::Package(package) if package.contains('/') => ModulePath {
+                origin: PathOrigin::Package(package.rsplit('/').next().unwrap().to_string()),
+                components: path.components.clone(),
+            },
+            _ => path.clone(),
         }
     }
 }
@@ -288,75 +340,100 @@ const PACKAGE_MANIFEST: &str = "edition = \"2026_pre\"\nroot = \".\"\n";
 pub struct ShaderPackage {
     pub name: &'static str,
     /// `(path relative to the package root, contents)`
-    pub files: Vec<(String, &'static str)>,
+    pub files: Vec<(String, Cow<'static, str>)>,
 }
 
-fn package_files(pkg: &'static wesl::CodegenPkg, extra: &[(&str, &'static str)]) -> ShaderPackage {
-    fn walk(
-        module: &'static wesl::CodegenModule,
-        dir: &str,
-        files: &mut Vec<(String, &'static str)>,
-    ) {
-        for sub in module.submodules {
-            // a directory module has no source of its own
-            if !sub.source.is_empty() || sub.submodules.is_empty() {
-                files.push((format!("{dir}{}.wesl", sub.name), sub.source));
-            }
-            walk(sub, &format!("{dir}{}/", sub.name), files);
+/// The package a module belongs to.
+fn package_of(module: &ShaderModule) -> &'static str {
+    module.path.split("::").next().unwrap()
+}
+
+/// The WESL packages every shader can import, exactly as the runtime resolves them: ours,
+/// and the bevy ones ours import.
+pub fn shader_packages() -> Vec<ShaderPackage> {
+    let modules = || package_modules().chain(ENGINE);
+    let mut names: Vec<&'static str> = Vec::new();
+    for module in modules() {
+        if !names.contains(&package_of(module)) {
+            names.push(package_of(module));
         }
     }
-    let mut files = vec![
-        ("wesl.toml".to_string(), PACKAGE_MANIFEST),
-        ("package.wesl".to_string(), pkg.root.source),
-    ];
-    files.extend(
-        extra
-            .iter()
-            .map(|(path, contents)| (path.to_string(), *contents)),
-    );
-    walk(pkg.root, "", &mut files);
-    ShaderPackage {
-        name: pkg.root.name,
-        files,
-    }
+    names
+        .iter()
+        .map(|&name| {
+            let own = || modules().filter(move |module| package_of(module) == name);
+            // the sibling packages this one imports
+            let dependencies: String = names
+                .iter()
+                .filter(|&&other| {
+                    other != name && own().any(|m| m.source.contains(&format!("{other}::")))
+                })
+                .map(|other| format!("{other} = {{ path = \"../{other}\" }}\n"))
+                .collect();
+            let mut manifest = PACKAGE_MANIFEST.to_string();
+            if !dependencies.is_empty() {
+                manifest += "\n[dependencies]\n";
+                manifest += &dependencies;
+            }
+            let mut files = vec![("wesl.toml".to_string(), Cow::Owned(manifest))];
+            // a package with no root module still has the file
+            if own().all(|module| module.file != "package.wesl") {
+                files.push(("package.wesl".to_string(), Cow::Borrowed("")));
+            }
+            if name == "lygia" {
+                let license = include_str!("../../../../lygia/LICENSE.md");
+                files.push(("LICENSE.md".to_string(), Cow::Borrowed(license)));
+            }
+            files.extend(own().map(|m| (m.file.to_string(), Cow::Borrowed(m.source))));
+            ShaderPackage { name, files }
+        })
+        .collect()
 }
 
-/// The WESL packages every shader can import, exactly as the runtime resolves them.
-pub fn shader_packages() -> Vec<ShaderPackage> {
-    vec![
-        package_files(&processing::PACKAGE, &[]),
-        package_files(
-            &lygia::PACKAGE,
-            &[("LICENSE.md", include_str!("../../../../lygia/LICENSE.md"))],
-        ),
-    ]
-}
+/// The shader defs a mesh draw has, for compiling a shader outside a pipeline.
+const MESH_FEATURES: [&str; 7] = [
+    "VERTEX_POSITIONS",
+    "VERTEX_NORMALS",
+    "VERTEX_UVS",
+    "VERTEX_UVS_A",
+    "VERTEX_COLORS",
+    "VERTEX_OUTPUT_INSTANCE_INDEX",
+    "INSTANCE_FILL",
+];
 
+/// Compiles a shader to WGSL on its own, as its uniforms are reflected from.
 pub(crate) fn compile_shader_with_features(
     source: &str,
     features: &[(&str, bool)],
+    engine: &ModuleSources,
 ) -> Result<(String, naga::Module)> {
-    let mut pkg_resolver = PkgResolver::new();
-    pkg_resolver.add_package(&processing::PACKAGE);
-    pkg_resolver.add_package(&lygia::PACKAGE);
-
     let resolver = ProcessingResolver {
         entry_source: source,
-        pkg_resolver,
+        engine,
+        constants: "const MATERIAL_BIND_GROUP = 3;\n",
     };
-    let module_path: ModulePath = "entry".parse().unwrap();
+    let (package, module) = ENTRY.split_once("::").unwrap();
+    let module_path = ModulePath::new(
+        PathOrigin::Package(package.to_string()),
+        vec![module.to_string()],
+    );
     let mut options = wesl::CompileOptions {
-        imports: true,
-        strip: false,
+        // only what the shader reaches is loaded, but its own uniforms are all kept
+        strip: true,
+        keep_main: true,
+        // naga validates the result
+        validate: false,
+        visibility: false,
         ..Default::default()
     };
-    for (name, enabled) in [(TAG_IS_FILL, true)].iter().chain(features) {
+    let defaults = MESH_FEATURES.iter().map(|name| (*name, true));
+    for (name, enabled) in defaults.chain(features.iter().copied()) {
         options
             .features
             .flags
-            .insert((*name).to_string(), (*enabled).into());
+            .insert(name.to_string(), enabled.into());
     }
-    let compiled = wesl::compile(&module_path, &resolver, &wesl::EscapeMangler, &options)
+    let compiled = wesl::compile(&module_path, &options, &resolver)
         .map_err(|e| ProcessingError::ShaderCompilationError(e.to_string()))?;
     let wgsl = compiled.to_string();
     let module = naga::front::wgsl::parse_str(&wgsl)
@@ -364,46 +441,92 @@ pub(crate) fn compile_shader_with_features(
     Ok((wgsl, module))
 }
 
-/// The feature `processing::mesh` reads the mesh tag as a fill under.
-const TAG_IS_FILL: &str = "tag_is_fill";
-
-/// A compiled shader, and the variant for particles when it differs.
-struct Compiled {
-    wgsl: String,
-    module: naga::Module,
-    particles_wgsl: Option<String>,
+/// The modules bevy has registered, for compiling a shader outside a pipeline.
+pub(crate) fn engine_modules(shaders: &Assets<ShaderAsset>) -> ModuleSources {
+    shaders
+        .iter()
+        .filter_map(|(_, shader)| match (&shader.import_path, &shader.source) {
+            (bevy::shader::ShaderImport::Custom(name), bevy::shader::Source::Wesl(source)) => {
+                Some((name.clone(), source.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
+/// Registers the built-in packages with bevy, so any shader it compiles can import them.
+fn register_packages(shaders: &mut Assets<ShaderAsset>) -> Vec<Handle<ShaderAsset>> {
+    package_modules()
+        .map(|module| {
+            // an embedded path makes the module importable as `package::module`
+            let path = format!("embedded://{}.wesl", module.path.replace("::", "/"));
+            shaders.add(ShaderAsset::from_wesl(module.source, path))
+        })
+        .collect()
+}
+
+/// Keeps the built-in packages registered.
+#[derive(Resource)]
+struct PackageShaders(
+    #[expect(dead_code, reason = "held to keep the assets alive")] Vec<Handle<ShaderAsset>>,
+);
+
+/// A shader compiled on its own, with the source bevy compiles per pipeline.
+struct Compiled {
+    source: String,
+    features: Vec<(String, bool)>,
+    wgsl: String,
+    module: naga::Module,
+    vertex_inputs: u32,
+}
+
+/// The features a mesh with no uv or color attribute is drawn under.
+const MISSING_FEATURES: [(&str, bool); 2] =
+    [("MESH_UVS_MISSING", true), ("MESH_COLORS_MISSING", true)];
+
 impl Compiled {
-    fn new(source: &str, features: &[(&str, bool)]) -> Result<Self> {
-        let (wgsl, module) = compile_shader_with_features(source, features)?;
+    fn new(source: &str, features: &[(&str, bool)], shaders: &Assets<ShaderAsset>) -> Result<Self> {
+        let engine = engine_modules(shaders);
+        let (wgsl, module) = compile_shader_with_features(source, features, &engine)?;
         check_stages(&module)?;
-        // only a vertex stage can read the tag
-        let particles_wgsl = if has_stage(&module, naga::ShaderStage::Vertex) {
-            let mut features = features.to_vec();
-            features.push((TAG_IS_FILL, false));
-            let (particles_wgsl, _) = compile_shader_with_features(source, &features)?;
-            (particles_wgsl != wgsl).then_some(particles_wgsl)
+        // what the vertex stage still reads when `processing::mesh` defaults all it can
+        let vertex_inputs = if has_stage(&module, naga::ShaderStage::Vertex) {
+            let features: Vec<_> = features.iter().copied().chain(MISSING_FEATURES).collect();
+            let (_, module) = compile_shader_with_features(source, &features, &engine)?;
+            stage_locations(&module, naga::ShaderStage::Vertex, false)
         } else {
-            None
+            0
         };
         Ok(Self {
+            vertex_inputs,
+            source: source.to_string(),
+            features: features
+                .iter()
+                .map(|(name, enabled)| (name.to_string(), *enabled))
+                .collect(),
             wgsl,
             module,
-            particles_wgsl,
         })
     }
 
     fn add(self, shaders: &mut Assets<ShaderAsset>) -> Shader {
         let shader_handle = shaders.add(ShaderAsset::from_wgsl(self.wgsl, "custom_material"));
-        let particles_handle = match self.particles_wgsl {
-            Some(wgsl) => shaders.add(ShaderAsset::from_wgsl(wgsl, "custom_material")),
-            None => shader_handle.clone(),
+        // a module of its own, named after the asset
+        let AssetId::Index { index, .. } = shader_handle.id() else {
+            unreachable!("an added asset has an index id");
         };
+        let path = format!("embedded://sketch/shader_{}.wesl", index.to_bits());
+        let mut material = ShaderAsset::from_wesl(self.source, path);
+        material.shader_defs = self
+            .features
+            .into_iter()
+            .map(|(name, enabled)| bevy::shader::ShaderDefVal::Bool(name.into(), enabled))
+            .collect();
         Shader {
             module: self.module,
             shader_handle,
-            particles_handle,
+            material_handle: shaders.add(material),
+            vertex_inputs: self.vertex_inputs,
         }
     }
 }
@@ -459,7 +582,7 @@ pub fn create_shader(
     mut commands: Commands,
     mut shaders: ResMut<Assets<ShaderAsset>>,
 ) -> Result<Entity> {
-    let shader = Compiled::new(&source, &[])?.add(&mut shaders);
+    let shader = Compiled::new(&source, &[], &shaders)?.add(&mut shaders);
     Ok(commands.spawn(shader).id())
 }
 
@@ -469,7 +592,7 @@ pub fn create_shader_with_features(
     mut shaders: ResMut<Assets<ShaderAsset>>,
 ) -> Result<Entity> {
     let feats: Vec<(&str, bool)> = features.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    let shader = Compiled::new(&source, &feats)?.add(&mut shaders);
+    let shader = Compiled::new(&source, &feats, &shaders)?.add(&mut shaders);
     Ok(commands.spawn(shader).id())
 }
 
@@ -502,7 +625,8 @@ pub fn load_shader(In(path): In<String>, world: &mut World) -> Result<Entity> {
     }
 
     let source = shader_file_source(world.resource::<Assets<ShaderAsset>>(), handle.id())?;
-    let shader = Compiled::new(&source, &[])?.add(&mut world.resource_mut::<Assets<ShaderAsset>>());
+    let mut shaders = world.resource_mut::<Assets<ShaderAsset>>();
+    let shader = Compiled::new(&source, &[], &shaders)?.add(&mut shaders);
 
     world
         .get_resource_or_insert_with(ShaderFiles::default)
@@ -554,7 +678,7 @@ fn reload_shaders(
             if source == entry.source {
                 continue;
             }
-            let compiled = Compiled::new(&source, &[]);
+            let compiled = Compiled::new(&source, &[], &shaders);
             entry.source = source;
             let compiled = match compiled {
                 Ok(compiled) => compiled,
@@ -568,19 +692,21 @@ fn reload_shaders(
             // bindings would otherwise be recompiled against the new shader
             let new = compiled.add(&mut shaders);
             let module = new.module.clone();
-            let old = std::mem::replace(&mut entry.compiled, new.shader_handle.id());
+            let compiled = new.shader_handle.id();
+            let old = std::mem::replace(&mut entry.compiled, compiled);
 
             for mut program in &mut programs {
                 if program.shader_handle.id() == old {
                     program.module = module.clone();
                     program.shader_handle = new.shader_handle.clone();
-                    program.particles_handle = new.particles_handle.clone();
+                    program.material_handle = new.material_handle.clone();
+                    program.vertex_inputs = new.vertex_inputs;
                 }
             }
 
             let using: Vec<_> = materials
                 .iter()
-                .filter(|(_, m)| m.shader_handle.id() == old)
+                .filter(|(_, m)| m.compiled == old)
                 .map(|(id, _)| id)
                 .collect();
             for material_id in using {
@@ -601,11 +727,11 @@ fn reload_shaders(
                     }
                 }
                 material.shader = shader;
-                material.shader_handle = new.shader_handle.clone();
-                material.particles_shader_handle = new.particles_handle.clone();
+                material.shader_handle = new.material_handle.clone();
+                material.compiled = compiled;
                 material.has_vertex = has_stage(&module, naga::ShaderStage::Vertex);
                 material.has_fragment = has_stage(&module, naga::ShaderStage::Fragment);
-                material.vertex_inputs = stage_locations(&module, naga::ShaderStage::Vertex, false);
+                material.vertex_inputs = new.vertex_inputs;
             }
         }
     }
@@ -651,11 +777,11 @@ pub fn create_custom(
 
     let material = CustomMaterial {
         shader,
-        shader_handle: program.shader_handle.clone(),
-        particles_shader_handle: program.particles_handle.clone(),
+        shader_handle: program.material_handle.clone(),
+        compiled: program.shader_handle.id(),
         has_vertex,
         has_fragment,
-        vertex_inputs: stage_locations(&program.module, naga::ShaderStage::Vertex, false),
+        vertex_inputs: program.vertex_inputs,
         blend_state: None,
         alpha_mode: AlphaMode::Opaque,
         double_sided: None,
@@ -905,6 +1031,9 @@ pub struct CustomMaterialPlugin;
 
 impl Plugin for CustomMaterialPlugin {
     fn build(&self, app: &mut App) {
+        let packages =
+            register_packages(&mut app.world_mut().resource_mut::<Assets<ShaderAsset>>());
+        app.insert_resource(PackageShaders(packages));
         app.init_asset::<CustomMaterial>()
             .add_plugins(ErasedRenderAssetPlugin::<CustomMaterial>::default())
             .init_resource::<ShaderFiles>()
@@ -1000,9 +1129,27 @@ impl ErasedRenderAsset for CustomMaterial {
             gpu_buffers,
         );
 
-        let unprepared = UnpreparedBindGroup {
-            bindings: BindingResources(bindings),
-        };
+        let mut unprepared = BindGroupBuilder::default();
+        for (index, resource) in bindings {
+            let resource = match resource {
+                OwnedBindingResource::Buffer(buffer) => UnpreparedBindingResource::Buffer(buffer),
+                OwnedBindingResource::ShaderBuffer(handle) => {
+                    UnpreparedBindingResource::ShaderBuffer(handle)
+                }
+                OwnedBindingResource::TextureView(dimension, view) => {
+                    UnpreparedBindingResource::TextureView(dimension, view)
+                }
+                OwnedBindingResource::Sampler(kind, sampler) => {
+                    UnpreparedBindingResource::Sampler(kind, sampler)
+                }
+                OwnedBindingResource::Data(data) => {
+                    let start = unprepared.data_buffer.len() as u32;
+                    unprepared.data_buffer.extend_from_slice(&data.0);
+                    UnpreparedBindingResource::Data(start..unprepared.data_buffer.len() as u32)
+                }
+            };
+            unprepared.binding_resources.push((index, resource));
+        }
 
         let bind_group_allocator = bind_group_allocators
             .get_mut(&TypeId::of::<CustomMaterial>())
@@ -1012,12 +1159,13 @@ impl ErasedRenderAsset for CustomMaterial {
             Entry::Occupied(mut occupied_entry) => {
                 bind_group_allocator.free(*occupied_entry.get());
                 let new_binding =
-                    bind_group_allocator.allocate_unprepared(unprepared, &bind_group_layout);
+                    bind_group_allocator.allocate_unprepared(&mut unprepared, &bind_group_layout);
                 *occupied_entry.get_mut() = new_binding;
                 new_binding
             }
-            Entry::Vacant(vacant_entry) => *vacant_entry
-                .insert(bind_group_allocator.allocate_unprepared(unprepared, &bind_group_layout)),
+            Entry::Vacant(vacant_entry) => *vacant_entry.insert(
+                bind_group_allocator.allocate_unprepared(&mut unprepared, &bind_group_layout),
+            ),
         };
 
         // a draw function id only means something in its own phase
@@ -1026,11 +1174,7 @@ impl ErasedRenderAsset for CustomMaterial {
         let transparent_draw = transparent_draw_functions.read().id::<DrawMaterial>();
 
         let blend_state = source_asset.blend_state;
-        let shader_handle = if source_asset.instance_fill {
-            &source_asset.shader_handle
-        } else {
-            &source_asset.particles_shader_handle
-        };
+        let shader_handle = &source_asset.shader_handle;
         // A custom blend forces the sorted transparent phase (an arbitrary
         // blend equation can't be assumed commutative); otherwise honor the
         // explicitly-set alpha mode.
@@ -1181,13 +1325,13 @@ mod tests {
     ";
 
     fn material() -> CustomMaterial {
-        let (_, module) = compile_shader_with_features(SOURCE, &[]).unwrap();
+        let (_, module) = compile_shader_with_features(SOURCE, &[], &ModuleSources::new()).unwrap();
         let mut shader = DynamicShader::new(module).unwrap();
         init_material_fields(&mut shader);
         CustomMaterial {
             shader,
             shader_handle: Handle::default(),
-            particles_shader_handle: Handle::default(),
+            compiled: AssetId::default(),
             has_vertex: false,
             has_fragment: true,
             vertex_inputs: 0,
@@ -1203,6 +1347,72 @@ mod tests {
         blend_state: None,
         instance_fill: false,
     };
+
+    /// Bevy's modules as shipped to editors, which is all an import can reach.
+    fn exported_engine() -> ModuleSources {
+        ENGINE
+            .iter()
+            .map(|module| (module.path.to_string(), Cow::Borrowed(module.source)))
+            .collect()
+    }
+
+    #[test]
+    fn the_example_shaders_resolve_against_the_exported_packages() {
+        let engine = exported_engine();
+        for source in [
+            include_str!("../../../../assets/shaders/custom_material.wesl"),
+            include_str!("../../../../assets/shaders/custom_vertex.wesl"),
+        ] {
+            let (_, module) = compile_shader_with_features(source, &[], &engine).unwrap();
+            assert!(has_stage(&module, naga::ShaderStage::Fragment));
+        }
+    }
+
+    #[test]
+    fn only_a_hand_declared_vertex_struct_needs_the_color_attribute() {
+        let engine = exported_engine();
+        let needs_color = |source: &str| {
+            let (_, module) =
+                compile_shader_with_features(source, &MISSING_FEATURES, &engine).unwrap();
+            let inputs = stage_locations(&module, naga::ShaderStage::Vertex, false);
+            inputs & (1 << COLOR_LOCATION) != 0
+        };
+        let ours = include_str!("../../../../assets/shaders/custom_vertex.wesl");
+        assert!(!needs_color(ours), "`processing::mesh::Vertex` defaults it");
+
+        let hand_declared = "
+            import processing::mesh::VertexOutput;
+            struct MyVertex {
+                @location(0) position: vec3<f32>,
+                @location(5) color: vec4<f32>,
+            }
+            @vertex
+            fn vertex(vertex: MyVertex) -> VertexOutput {
+                var out: VertexOutput;
+                out.position = vec4(vertex.position, 1.0);
+                out.color = vertex.color;
+                return out;
+            }
+        ";
+        assert!(needs_color(hand_declared));
+    }
+
+    #[test]
+    fn an_exported_package_declares_what_it_imports() {
+        let packages = shader_packages();
+        let manifest = |name: &str| {
+            let package = packages.iter().find(|p| p.name == name).unwrap();
+            let (_, manifest) = package
+                .files
+                .iter()
+                .find(|(f, _)| f == "wesl.toml")
+                .unwrap();
+            manifest.to_string()
+        };
+        assert!(manifest("processing").contains("bevy_pbr = { path = \"../bevy_pbr\" }"));
+        assert!(manifest("bevy_pbr").contains("bevy_render"));
+        assert!(!manifest("lygia").contains("[dependencies]"));
+    }
 
     #[test]
     fn a_variant_is_reused_until_a_material_changes() {

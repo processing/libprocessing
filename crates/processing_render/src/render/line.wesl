@@ -1,6 +1,8 @@
 // stroke segments drawn as camera-facing capsules, widened in screen space with round ends
-#import bevy_pbr::mesh_functions::get_world_from_local
-#import bevy_pbr::mesh_view_bindings::view
+import bevy_pbr::render::{
+    mesh_functions::get_world_from_local,
+    mesh_view_bindings::view,
+};
 
 struct LineMaterial {
     // 0 keeps the weight in pixels; 1 scales it with distance
@@ -8,7 +10,7 @@ struct LineMaterial {
     // the fraction of its distance a stroke is pulled toward the camera
     depth_bias: f32,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> material: LineMaterial;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: LineMaterial;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -125,9 +127,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 struct FragmentOutput {
     @location(0) color: vec4<f32>,
-#ifndef LINE_BLENDED
+    @if(!LINE_BLENDED)
     @builtin(sample_mask) sample_mask: u32,
-#endif
 };
 
 @fragment
@@ -146,19 +147,19 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let coverage = 1.0 - smoothstep(half_width - 0.5, half_width + 0.5, distance);
 
     var out: FragmentOutput;
-#ifdef LINE_BLENDED
+    @if(LINE_BLENDED) {
     if coverage <= 0.0 {
         discard;
     }
     out.color = vec4(in.color.rgb, in.color.a * coverage);
-#else
+    } @else {
     // coverage becomes an MSAA sample mask
-    let samples = u32(round(coverage * f32(#{MSAA_SAMPLES})));
+    let samples = u32(round(coverage * f32(constants::MSAA_SAMPLES)));
     if samples == 0u {
         discard;
     }
     out.color = in.color;
     out.sample_mask = (1u << samples) - 1u;
-#endif
+    }
     return out;
 }
