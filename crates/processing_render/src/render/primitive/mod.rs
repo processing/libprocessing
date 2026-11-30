@@ -255,7 +255,7 @@ pub fn bake_transform(
         && let Some(Indices::U32(indices)) = mesh.indices_mut()
     {
         let first_index = first_index.min(indices.len());
-        for triangle in indices[first_index..].chunks_exact_mut(3) {
+        for triangle in indices[first_index..].as_chunks_mut::<3>().0 {
             triangle.swap(1, 2);
         }
     }
