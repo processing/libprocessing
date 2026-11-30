@@ -25,7 +25,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         QUAD_STRIP,
         LINE_STRIP
     );
-    add!(m, CORNER, CORNERS, CENTER, RADIUS);
+    add!(m, CORNER, CORNERS, CENTER, RADIUS, DIAMETER);
     add!(m, OPEN, CHORD, PIE, CLOSE);
 
     m.add("INVERT", crate::filter::INVERT_U8)?;
@@ -44,6 +44,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add!(m, WORD, CHAR);
     add!(m, NEAREST, CLAMP, REPEAT, MIRROR);
     add!(m, SRGB, LINEAR, HSL, HSV, HWB, OKLAB, OKLCH, LAB, LCH, XYZ);
+    add!(m, RGB, HSB);
+    add!(m, ARROW, CROSS, HAND, MOVE, TEXT, WAIT);
     add!(
         m,
         PBR_NEUTRAL,
@@ -56,8 +58,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         SOMEWHAT_BORING_DISPLAY_TRANSFORM
     );
     add!(
-        m, PI, TWO_PI, HALF_PI, QUARTER_PI, TAU, DEG_TO_RAD, RAD_TO_DEG
+        m, PI, TWO_PI, HALF_PI, QUARTER_PI, THIRD_PI, TAU, DEG_TO_RAD, RAD_TO_DEG
     );
+    add!(m, EPSILON, MAX_FLOAT, MIN_FLOAT, MAX_INT, MIN_INT);
 
     add!(
         m, MAP, COMBINE, MIX, LOOKUP, REDUCE, EXTRACT, PACK, GENERATE
@@ -121,7 +124,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add!(
         m,
         ESCAPE,
+        ESC,
         ENTER,
+        RETURN,
         TAB,
         BACKSPACE,
         INSERT,
@@ -135,8 +140,41 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         HOME,
         END
     );
+    add!(
+        m,
+        CAPS_LOCK,
+        SCROLL_LOCK,
+        NUM_LOCK,
+        PRINT_SCREEN,
+        PAUSE,
+        CONTEXT_MENU
+    );
     add!(m, SHIFT, CONTROL, ALT, SUPER);
-    add!(m, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12);
+    add!(m, SHIFT_RIGHT, CONTROL_RIGHT, ALT_RIGHT, SUPER_RIGHT);
+    add!(
+        m, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19,
+        F20, F21, F22, F23, F24, F25
+    );
+    add!(
+        m,
+        NUMPAD_0,
+        NUMPAD_1,
+        NUMPAD_2,
+        NUMPAD_3,
+        NUMPAD_4,
+        NUMPAD_5,
+        NUMPAD_6,
+        NUMPAD_7,
+        NUMPAD_8,
+        NUMPAD_9,
+        NUMPAD_DECIMAL,
+        NUMPAD_DIVIDE,
+        NUMPAD_MULTIPLY,
+        NUMPAD_SUBTRACT,
+        NUMPAD_ADD,
+        NUMPAD_ENTER,
+        NUMPAD_EQUAL
+    );
 
     // Objects rather than strings, passed straight to blend_mode().
     m.add("BLEND", PyBlendMode::from_preset(BlendMode::Blend))?;

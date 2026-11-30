@@ -15,7 +15,6 @@ pub mod particles;
 pub mod render;
 pub mod shader_property;
 pub mod shader_value;
-pub mod sketch;
 pub mod surface;
 pub mod text;
 pub mod time;
@@ -60,7 +59,6 @@ use bevy::{
     render::render_resource::{Extent3d, TextureFormat},
 };
 use processing_core::app_mut;
-use processing_core::config::*;
 use processing_core::error;
 
 use crate::geometry::{AttributeFormat, AttributeValue};
@@ -77,16 +75,11 @@ impl Plugin for ProcessingRenderPlugin {
         use render::material::{add_custom_materials, add_processing_materials};
         use render::{activate_cameras, clear_flush_transients, flush_draw_commands};
 
-        let config = app.world().resource::<Config>().clone();
-
         app.init_resource::<time::ProcessingFrame>();
-
-        let has_sketch_file = config
-            .get(ConfigKey::SketchFileName)
-            .is_some_and(|f| !f.is_empty());
-        if has_sketch_file {
-            app.add_plugins(sketch::LivecodePlugin);
-        }
+        app.init_resource::<time::ProcessingFrameRate>();
+        app.init_resource::<time::ProcessingFrameTime>();
+        // sketch time is wall time: no 250ms cap on a slow or paused frame
+        app.insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::MAX));
 
         app.add_plugins((
             image::ImagePlugin,
@@ -559,6 +552,11 @@ pub fn graphics_flush(graphics_entity: Entity) -> error::Result<()> {
     app_mut(|app| graphics::flush(app, graphics_entity))
 }
 
+/// Flush only if draws or `set` pixels are pending, for sampling the graphics as an image.
+pub fn graphics_flush_pending(graphics_entity: Entity) -> error::Result<()> {
+    app_mut(|app| graphics::flush_pending(app, graphics_entity))
+}
+
 /// Present the current frame to the surface.
 pub fn graphics_present(graphics_entity: Entity) -> error::Result<()> {
     app_mut(|app| graphics::present(app, graphics_entity))
@@ -860,16 +858,31 @@ pub fn camera_reset(entity: Entity) -> error::Result<()> {
     })
 }
 
+/// The `mode_3d()` view of this graphics at its current size.
+pub fn graphics_view_defaults(graphics_entity: Entity) -> error::Result<graphics::ViewDefaults> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(graphics::view_defaults, graphics_entity)
+            .unwrap()
+    })
+}
+
+/// `aspect_ratio: None` follows the canvas, including later resizes.
 pub fn graphics_perspective(
     graphics_entity: Entity,
     fov: f32,
-    aspect_ratio: f32,
+    aspect_ratio: Option<f32>,
     near: f32,
     far: f32,
     near_clip_plane: Vec4,
 ) -> error::Result<()> {
     app_mut(|app| {
         flush(app, graphics_entity)?;
+        let canvas_aspect = app
+            .world_mut()
+            .run_system_cached_with(graphics::view_defaults, graphics_entity)
+            .unwrap()?
+            .aspect;
         app.world_mut()
             .run_system_cached_with(
                 graphics::perspective,
@@ -877,11 +890,12 @@ pub fn graphics_perspective(
                     graphics_entity,
                     PerspectiveProjection {
                         fov,
-                        aspect_ratio,
+                        aspect_ratio: aspect_ratio.unwrap_or(canvas_aspect),
                         near,
                         far,
                         near_clip_plane,
                     },
+                    aspect_ratio.is_none(),
                 ),
             )
             .unwrap()
@@ -1056,6 +1070,8 @@ pub fn transform_look_at(entity: Entity, target: Vec3) -> error::Result<()> {
 /// Position the camera at `eye`, looking at `center` with the given `up`.
 pub fn graphics_camera(entity: Entity, eye: Vec3, center: Vec3, up: Vec3) -> error::Result<()> {
     app_mut(|app| {
+        // draws queued so far keep the view they were issued under
+        flush(app, entity)?;
         app.world_mut()
             .run_system_cached_with(transform::camera, (entity, eye, center, up))
             .unwrap()
@@ -1166,12 +1182,7 @@ pub async fn image_load(path: &str) -> error::Result<Entity> {
 
 /// Resize an existing image to new size.
 pub fn image_resize(entity: Entity, new_size: Extent3d) -> error::Result<()> {
-    app_mut(|app| {
-        image::sync_cpu(app, entity)?;
-        app.world_mut()
-            .run_system_cached_with(image::resize, (entity, new_size))
-            .unwrap()
-    })
+    app_mut(|app| image::resize(app, entity, new_size))
 }
 
 /// Get the pixel dimensions `(width, height)` of an image.
@@ -1582,7 +1593,7 @@ pub fn geometry_normal(entity: Entity, normal: Vec3) -> error::Result<()> {
     app_mut(|app| geometry::normal(app.world_mut(), entity, normal))
 }
 
-pub fn geometry_color(entity: Entity, color: Vec4) -> error::Result<()> {
+pub fn geometry_color(entity: Entity, color: Color) -> error::Result<()> {
     app_mut(|app| geometry::color(app.world_mut(), entity, color))
 }
 
@@ -1856,16 +1867,6 @@ pub fn geometry_grid(nx: u32, ny: u32, nz: u32, spacing: f32) -> error::Result<E
     })
 }
 
-pub fn poll_for_sketch_updates() -> error::Result<Option<sketch::Sketch>> {
-    app_mut(|app| {
-        Ok(app
-            .world_mut()
-            .run_system_cached(sketch::sketch_update_handler)
-            .ok()
-            .flatten())
-    })
-}
-
 pub fn shader_create(source: &str) -> error::Result<Entity> {
     app_mut(|app| {
         app.world_mut()
@@ -2111,6 +2112,15 @@ pub fn surface_focused(entity: Entity) -> error::Result<bool> {
     })
 }
 
+pub fn surface_transparent(entity: Entity) -> error::Result<bool> {
+    app_mut(|app| {
+        Ok(app
+            .world_mut()
+            .run_system_cached_with(surface::transparent, entity)
+            .unwrap())
+    })
+}
+
 pub fn surface_scale_factor(entity: Entity) -> error::Result<f32> {
     app_mut(|app| {
         Ok(app
@@ -2245,6 +2255,24 @@ pub fn set_frame_count(n: u32) -> error::Result<()> {
     })
 }
 
+pub fn frame_timing() -> error::Result<time::FrameTiming> {
+    app_mut(|app| {
+        Ok(app
+            .world_mut()
+            .run_system_cached(time::frame_timing)
+            .unwrap())
+    })
+}
+
+pub fn set_frame_timing(timing: time::FrameTiming) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(time::set_frame_timing, timing)
+            .unwrap();
+        Ok(())
+    })
+}
+
 pub fn advance_frame_count() -> error::Result<()> {
     app_mut(|app| {
         app.world_mut()
@@ -2252,6 +2280,10 @@ pub fn advance_frame_count() -> error::Result<()> {
             .unwrap();
         Ok(())
     })
+}
+
+pub fn frame_rate() -> error::Result<f32> {
+    app_mut(|app| Ok(app.world_mut().run_system_cached(time::frame_rate).unwrap()))
 }
 
 pub fn delta_time() -> error::Result<f32> {
@@ -2290,6 +2322,15 @@ pub fn gltf_material(gltf_entity: Entity, name: &str) -> error::Result<Entity> {
     app_mut(|app| {
         app.world_mut()
             .run_system_cached_with(gltf::material, (gltf_entity, name.to_string()))
+            .unwrap()
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn gltf_texture(gltf_entity: Entity, name: &str) -> error::Result<Entity> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(gltf::texture, (gltf_entity, name.to_string()))
             .unwrap()
     })
 }
@@ -2821,12 +2862,27 @@ fn text_query_state(
     render::primitive::text::OwnedTextParams,
     text::font::TextContext,
 )> {
-    let state = app
-        .world()
+    let world = app.world();
+    let state = world
         .get::<render::RenderState>(graphics_entity)
         .ok_or(error::ProcessingError::GraphicsNotFound)?;
-    let params = render::primitive::text::OwnedTextParams::from_render_state(state, max_w, max_h);
-    let text_cx = app.world().resource::<text::font::TextContext>().clone();
+    // text style commands are queued until the next flush
+    let mut style = state.style.clone();
+    if let Some(buffer) = world.get::<render::command::CommandBuffer>(graphics_entity) {
+        for cmd in &buffer.commands {
+            match cmd {
+                DrawCommand::PushStyle => style.push(),
+                DrawCommand::PopStyle => style.pop(),
+                cmd => render::apply_text_style_command(&mut style, cmd.clone(), |entity| {
+                    world
+                        .get::<text::font::Font>(entity)
+                        .map(|f| f.family_name.clone())
+                }),
+            }
+        }
+    }
+    let params = render::primitive::text::OwnedTextParams::from_style(&style, max_w, max_h);
+    let text_cx = world.resource::<text::font::TextContext>().clone();
     Ok((params, text_cx))
 }
 

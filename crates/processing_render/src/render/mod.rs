@@ -9,15 +9,18 @@ pub mod transform;
 use bevy::{
     camera::Camera3dDepthLoadOp,
     camera::{
-        CameraOutputMode, ClearColorConfig,
+        CameraOutputMode, ClearColorConfig, RenderTarget,
         primitives::Aabb,
         visibility::{NoFrustumCulling, RenderLayers},
     },
     ecs::{query::Has, system::SystemParam},
     math::{Affine2, Affine3A, Vec3A},
+    mesh::PrimitiveTopology,
     pbr::gpu_instance_batch::GpuBatchedMesh3d,
+    pbr::wireframe::{Wireframe, WireframeColor, WireframeLineWidth, WireframeTopology},
     prelude::*,
     render::render_resource::BlendState,
+    window::WindowRef,
 };
 use command::{CommandBuffer, DrawCommand, ShapeMode};
 use material::{MaterialKey, ProcessingExtendedMaterial};
@@ -32,7 +35,7 @@ use transform::TransformStack;
 
 use crate::{
     Flush,
-    geometry::Geometry,
+    geometry::{Edges, Geometry},
     gltf::GltfNodeTransform,
     image::Image,
     light::ProcessingLight,
@@ -92,6 +95,56 @@ impl BatchState {
             render_layers,
             graphics_entity,
         }
+    }
+}
+
+/// Applies a text-style command to `style`.
+pub(crate) fn apply_text_style_command(
+    style: &mut StyleStack,
+    cmd: DrawCommand,
+    font_family: impl Fn(Entity) -> Option<String>,
+) {
+    match cmd {
+        DrawCommand::TextFont(font_entity) => {
+            if let Some(entity) = font_entity {
+                if let Some(family) = font_family(entity) {
+                    style.text_font_family = Some(family);
+                }
+            } else {
+                style.text_font_family = None;
+            }
+        }
+        DrawCommand::TextStyle(text_style) => style.text_style = text_style,
+        DrawCommand::TextWeight(weight) => style.text_weight = Some(weight),
+        DrawCommand::TextVariation { tag, value } => {
+            if let Some(existing) = style.text_variations.iter_mut().find(|(t, _)| *t == tag) {
+                existing.1 = value;
+            } else {
+                style.text_variations.push((tag, value));
+            }
+        }
+        DrawCommand::ClearTextVariations => style.text_variations.clear(),
+        DrawCommand::TextFeature { tag, value } => {
+            if let Some(existing) = style.text_features.iter_mut().find(|(t, _)| *t == tag) {
+                existing.1 = value;
+            } else {
+                style.text_features.push((tag, value));
+            }
+        }
+        DrawCommand::NoTextFeature { tag } => style.text_features.retain(|(t, _)| *t != tag),
+        DrawCommand::ClearTextFeatures => style.text_features.clear(),
+        DrawCommand::TextSize(size) => {
+            style.text_size = size;
+            style.text_leading = None;
+        }
+        DrawCommand::TextAlign { h, v } => {
+            style.text_align_h = h;
+            style.text_align_v = v;
+        }
+        DrawCommand::TextLeading(leading) => style.text_leading = Some(leading),
+        DrawCommand::TextWrap(mode) => style.text_wrap = mode,
+        DrawCommand::TextGlyphColors(colors) => style.text_glyph_colors = Some(colors),
+        _ => {}
     }
 }
 
@@ -161,9 +214,11 @@ pub fn flush_draw_commands(
             &mut Camera3d,
             &mut crate::image::BackgroundBlit,
             Has<crate::graphics::Present>,
+            Option<&RenderTarget>,
         ),
         With<Flush>,
     >,
+    p_windows: Query<&Window>,
     p_images: Query<&Image>,
     p_geometries: Query<(&Geometry, Option<&GltfNodeTransform>)>,
     p_material_handles: Query<&UntypedMaterial>,
@@ -190,8 +245,16 @@ pub fn flush_draw_commands(
         mut camera_3d,
         mut background_blit,
         presents,
+        target,
     ) in graphics.iter_mut()
     {
+        // an opaque window ignores background alpha
+        let opaque_window = matches!(
+            target,
+            Some(RenderTarget::Window(WindowRef::Entity(window)))
+                if p_windows.get(*window).is_ok_and(|w| !w.transparent)
+        );
+
         // color is kept unless `background()` opens the pass; depth is kept only within a frame
         camera.clear_color = ClearColorConfig::None;
         camera_3d.depth_load_op = if std::mem::take(&mut state.clear_depth) {
@@ -274,32 +337,54 @@ pub fn flush_draw_commands(
                 }
                 DrawCommand::Texture(entity) => {
                     if let Ok(img) = p_images.get(entity) {
-                        let mut pbr = state.style.material_key.as_pbr();
-                        pbr.base_color_texture = Some(img.handle.clone());
-                        pbr.transparent = img.translucent;
-                        state.style.material_key = pbr.into();
+                        // a texture leaves the material lit or unlit as it was
+                        match &mut state.style.material_key {
+                            MaterialKey::Color {
+                                transparent,
+                                background_image,
+                                ..
+                            } => {
+                                *background_image = Some(img.handle.clone());
+                                *transparent = img.translucent;
+                            }
+                            key => {
+                                let mut pbr = key.as_pbr();
+                                pbr.base_color_texture = Some(img.handle.clone());
+                                pbr.transparent = img.translucent;
+                                *key = pbr.into();
+                            }
+                        }
                     }
                 }
-                DrawCommand::NoTexture => {
-                    if let MaterialKey::Pbr { .. } = &state.style.material_key {
-                        let mut pbr = state.style.material_key.as_pbr();
-                        pbr.base_color_texture = None;
-                        pbr.transparent = false;
-                        state.style.material_key = pbr.into();
+                DrawCommand::NoTexture => match &mut state.style.material_key {
+                    MaterialKey::Color {
+                        transparent,
+                        background_image,
+                        ..
+                    } => {
+                        *background_image = None;
+                        *transparent = false;
                     }
-                }
-                DrawCommand::TextureTransform(transform) => {
-                    let mut pbr = state.style.material_key.as_pbr();
-                    pbr.uv_transform = transform;
-                    state.style.material_key = pbr.into();
-                }
+                    MaterialKey::Pbr {
+                        base_color_texture,
+                        transparent,
+                        ..
+                    } => {
+                        *base_color_texture = None;
+                        *transparent = false;
+                    }
+                    MaterialKey::Custom { .. } => {}
+                },
+                DrawCommand::TextureTransform(transform) => match &mut state.style.material_key {
+                    MaterialKey::Color { uv_transform, .. } => *uv_transform = transform,
+                    key => {
+                        let mut pbr = key.as_pbr();
+                        pbr.uv_transform = transform;
+                        *key = pbr.into();
+                    }
+                },
                 DrawCommand::Unlit => {
-                    state.style.material_key = MaterialKey::Color {
-                        transparent: state.fill_is_transparent(),
-                        background_image: None,
-                        uv_transform: Affine2::IDENTITY,
-                        blend_state: None,
-                    };
+                    state.style.material_key = state.style.material_key.as_unlit();
                 }
                 DrawCommand::RectMode(mode) => {
                     state.style.rect_mode = mode;
@@ -516,8 +601,7 @@ pub fn flush_draw_commands(
                     );
                 }
                 DrawCommand::Point { x, y } => {
-                    if let Some(color) = state.style.stroke_color {
-                        let d = state.style.stroke_weight;
+                    if let Some((color, d)) = state.style.stroke() {
                         let material_key = material_key_with_color(
                             &state.style.material_key,
                             color,
@@ -743,8 +827,7 @@ pub fn flush_draw_commands(
                                 );
                             }
                             ShapeKind::Points => {
-                                if let Some(color) = state.style.stroke_color {
-                                    let d = state.style.stroke_weight;
+                                if let Some((color, d)) = state.style.stroke() {
                                     let material_key = material_key_with_color(
                                         &state.style.material_key,
                                         color,
@@ -904,6 +987,11 @@ pub fn flush_draw_commands(
                         drained = false;
                         break;
                     }
+                    let color = if opaque_window {
+                        color.with_alpha(1.0)
+                    } else {
+                        color
+                    };
                     camera.clear_color = ClearColorConfig::Custom(color);
                     camera_3d.depth_load_op = Camera3dDepthLoadOp::Clear(0.0);
                 }
@@ -940,52 +1028,39 @@ pub fn flush_draw_commands(
                         continue;
                     };
 
-                    let mut material_key = material_key_with_fill(&state);
-                    if geometry.translucent {
-                        material_key = material_key.transparent();
-                    }
-                    let material_handle = match &material_key {
-                        MaterialKey::Custom {
-                            entity: mat_entity,
-                            blend_state,
-                        } => {
-                            let Some(untyped) = p_material_handles.get(*mat_entity).ok() else {
-                                warn!("Could not find material for entity {:?}", mat_entity);
-                                continue;
-                            };
-                            clone_custom_material_with_blend(
-                                &mut res.custom_materials,
-                                &untyped.0,
-                                *blend_state,
-                            )
+                    let topology = res
+                        .meshes
+                        .get(&geometry.handle)
+                        .map(|mesh| mesh.primitive_topology())
+                        .unwrap_or_default();
+                    let triangles = topology.is_triangles();
+                    let paint = if triangles {
+                        MeshPaint::Surface {
+                            edges: match geometry.edges {
+                                Edges::Triangles => Some(WireframeTopology::Triangles),
+                                Edges::Quads => Some(WireframeTopology::Quads),
+                                Edges::None => None,
+                            },
                         }
-                        _ => material_key
-                            .to_material(&mut res.materials, sort_bias(batch.draw_index)),
+                    } else {
+                        MeshPaint::Lines
                     };
 
-                    flush_batch(&mut res, &mut batch, &p_material_handles);
-
-                    let z_offset = layer_z(batch.draw_index);
-                    let mut transform = state.transform.to_bevy_transform();
-
-                    // if the "source" geometry was parented in a gltf scene, we need to make sure that
-                    // we apply the parent transform here to ensure the correct final transform
-                    // TODO: think about how hierarchies should work, especially for retained
-                    if let Some(nt) = node_transform {
-                        transform =
-                            Transform::from_matrix(transform.to_matrix() * nt.0.to_matrix());
-                    }
-                    transform.translation.z += z_offset;
-
-                    res.commands.spawn((
-                        Mesh3d(geometry.handle.clone()),
-                        UntypedMaterial(material_handle),
-                        FlushTransient(batch.graphics_entity),
-                        transform,
-                        batch.render_layers.clone(),
-                    ));
-
-                    batch.draw_index += 1;
+                    draw_mesh3d(
+                        &mut res,
+                        &mut batch,
+                        &state,
+                        Mesh3dDraw {
+                            mesh: geometry.handle.clone(),
+                            translucent: geometry.translucent,
+                            // a geometry parented in a gltf scene keeps its node transform
+                            // TODO: think about how hierarchies should work, especially for retained
+                            local: node_transform.map(|nt| nt.0),
+                            paint,
+                            hairline: topology == PrimitiveTopology::TriangleStrip,
+                        },
+                        &p_material_handles,
+                    );
                 }
                 DrawCommand::Particles {
                     particles,
@@ -1092,7 +1167,11 @@ pub fn flush_draw_commands(
                     };
 
                     let material_handle = if let Fill::Buffer(buf_entity) = state.style.fill {
-                        match particles_fill_material(&mut res, buf_entity) {
+                        match particles_fill_material(
+                            &mut res,
+                            buf_entity,
+                            &state.style.material_key,
+                        ) {
                             Some(h) => h,
                             None => {
                                 warn!("fill(buffer) entity {:?} not found", buf_entity);
@@ -1282,70 +1361,22 @@ pub fn flush_draw_commands(
                         &p_material_handles,
                     );
                 }
-                DrawCommand::TextFont(font_entity) => {
-                    if let Some(entity) = font_entity {
-                        if let Ok(font) = p_fonts.get(entity) {
-                            state.style.text_font_family = Some(font.family_name.clone());
-                        }
-                    } else {
-                        state.style.text_font_family = None;
-                    }
-                }
-                DrawCommand::TextStyle(style) => {
-                    state.style.text_style = style;
-                }
-                DrawCommand::TextWeight(weight) => {
-                    state.style.text_weight = Some(weight);
-                }
-                DrawCommand::TextVariation { tag, value } => {
-                    if let Some(existing) = state
-                        .style
-                        .text_variations
-                        .iter_mut()
-                        .find(|(t, _)| *t == tag)
-                    {
-                        existing.1 = value;
-                    } else {
-                        state.style.text_variations.push((tag, value));
-                    }
-                }
-                DrawCommand::ClearTextVariations => {
-                    state.style.text_variations.clear();
-                }
-                DrawCommand::TextFeature { tag, value } => {
-                    if let Some(existing) = state
-                        .style
-                        .text_features
-                        .iter_mut()
-                        .find(|(t, _)| *t == tag)
-                    {
-                        existing.1 = value;
-                    } else {
-                        state.style.text_features.push((tag, value));
-                    }
-                }
-                DrawCommand::NoTextFeature { tag } => {
-                    state.style.text_features.retain(|(t, _)| *t != tag);
-                }
-                DrawCommand::ClearTextFeatures => {
-                    state.style.text_features.clear();
-                }
-                DrawCommand::TextSize(size) => {
-                    state.style.text_size = size;
-                    state.style.text_leading = None;
-                }
-                DrawCommand::TextAlign { h, v } => {
-                    state.style.text_align_h = h;
-                    state.style.text_align_v = v;
-                }
-                DrawCommand::TextLeading(leading) => {
-                    state.style.text_leading = Some(leading);
-                }
-                DrawCommand::TextWrap(mode) => {
-                    state.style.text_wrap = mode;
-                }
-                DrawCommand::TextGlyphColors(colors) => {
-                    state.style.text_glyph_colors = Some(colors);
+                cmd @ (DrawCommand::TextFont(_)
+                | DrawCommand::TextStyle(_)
+                | DrawCommand::TextWeight(_)
+                | DrawCommand::TextVariation { .. }
+                | DrawCommand::ClearTextVariations
+                | DrawCommand::TextFeature { .. }
+                | DrawCommand::NoTextFeature { .. }
+                | DrawCommand::ClearTextFeatures
+                | DrawCommand::TextSize(_)
+                | DrawCommand::TextAlign { .. }
+                | DrawCommand::TextLeading(_)
+                | DrawCommand::TextWrap(_)
+                | DrawCommand::TextGlyphColors(_)) => {
+                    apply_text_style_command(&mut state.style, cmd, |entity| {
+                        p_fonts.get(entity).ok().map(|f| f.family_name.clone())
+                    });
                 }
                 DrawCommand::Text {
                     content,
@@ -1354,6 +1385,7 @@ pub fn flush_draw_commands(
                     z,
                     max_w,
                     max_h,
+                    stroke_weight,
                 } => {
                     // rectMode applies to the bounding-box form
                     let (x, y, max_w, max_h) = if let (Some(w), Some(h)) = (max_w, max_h) {
@@ -1393,20 +1425,23 @@ pub fn flush_draw_commands(
                         &p_material_handles,
                     );
 
-                    add_stroke(
-                        &mut res,
-                        &mut batch,
-                        &state,
-                        |mesh, color, weight| {
-                            // per-glyph fill colors don't apply to the stroke
-                            let mut params = text_params.as_params();
-                            params.glyph_colors = None;
-                            primitive::text::text_stroke(
-                                mesh, &content, x, y, color, weight, &params, &text_cx,
-                            );
-                        },
-                        &p_material_handles,
-                    );
+                    if let Some(weight) = stroke_weight {
+                        add_stroke_weighted(
+                            &mut res,
+                            &mut batch,
+                            &state,
+                            weight,
+                            |mesh, color, weight| {
+                                // per-glyph fill colors don't apply to the stroke
+                                let mut params = text_params.as_params();
+                                params.glyph_colors = None;
+                                primitive::text::text_stroke(
+                                    mesh, &content, x, y, color, weight, &params, &text_cx,
+                                );
+                            },
+                            &p_material_handles,
+                        );
+                    }
 
                     if z != 0.0 {
                         state
@@ -1576,18 +1611,24 @@ fn material_key_with_color(
 fn particles_fill_material(
     res: &mut RenderResources,
     buf_entity: Entity,
+    key: &MaterialKey,
 ) -> Option<bevy::asset::UntypedHandle> {
     use crate::particles::material::{ParticlesExtension, ParticlesMaterial};
 
     let buf = res.particle_buffers.get(buf_entity).ok()?;
-    let handle = res.particles_materials.add(ParticlesMaterial {
-        base: StandardMaterial {
+    // lit or unlit like any other draw; the buffer supplies the per-particle color
+    let base = match key {
+        MaterialKey::Custom { .. } => StandardMaterial {
             base_color: Color::WHITE,
             perceptual_roughness: 0.4,
             metallic: 0.0,
             cull_mode: None,
             ..Default::default()
         },
+        key => key.to_standard_material(),
+    };
+    let handle = res.particles_materials.add(ParticlesMaterial {
+        base,
         extension: ParticlesExtension {
             colors: Some(buf.handle.clone()),
             emissive_colors: None,
@@ -1630,10 +1671,26 @@ fn add_stroke(
     tessellate: impl FnOnce(&mut Mesh, Color, f32),
     material_handles: &Query<&UntypedMaterial>,
 ) {
+    let weight = state.style.stroke_weight;
+    add_stroke_weighted(res, batch, state, weight, tessellate, material_handles);
+}
+
+/// A stroke in the current stroke color at `stroke_weight`; a weight of zero draws nothing.
+fn add_stroke_weighted(
+    res: &mut RenderResources,
+    batch: &mut BatchState,
+    state: &RenderState,
+    stroke_weight: f32,
+    tessellate: impl FnOnce(&mut Mesh, Color, f32),
+    material_handles: &Query<&UntypedMaterial>,
+) {
     let Some(color) = state.style.stroke_color else {
         return;
     };
-    let stroke_weight = state.style.stroke_weight;
+    // a zero-width stroke tessellates to NaN vertices, which cull the whole batch
+    if stroke_weight <= 0.0 || stroke_weight.is_nan() {
+        return;
+    }
     let material_key =
         material_key_with_color(&state.style.material_key, color, state.style.blend_state);
 
@@ -1646,12 +1703,19 @@ fn add_stroke(
     }
 }
 
+/// Nothing to draw; the mesh allocator also rejects a zero-size mesh.
+fn mesh_is_empty(mesh: &Mesh) -> bool {
+    mesh.count_vertices() == 0 || mesh.indices().is_some_and(|indices| indices.is_empty())
+}
+
 fn flush_batch(
     res: &mut RenderResources,
     batch: &mut BatchState,
     material_handles: &Query<&UntypedMaterial>,
 ) {
-    if let Some(mesh) = batch.current_mesh.take() {
+    if let Some(mesh) = batch.current_mesh.take()
+        && !mesh_is_empty(&mesh)
+    {
         let z_offset = layer_z(batch.draw_index);
         spawn_mesh(res, batch, mesh, z_offset, material_handles);
         batch.draw_index += 1;
@@ -1666,77 +1730,155 @@ fn add_shape3d(
     mesh: Mesh,
     material_handles: &Query<&UntypedMaterial>,
 ) {
-    use bevy::pbr::wireframe::{Wireframe, WireframeColor, WireframeLineWidth, WireframeTopology};
+    let mesh = res.meshes.add(mesh);
+    draw_mesh3d(
+        res,
+        batch,
+        state,
+        Mesh3dDraw {
+            mesh,
+            translucent: false,
+            local: None,
+            paint: MeshPaint::Surface {
+                edges: Some(WireframeTopology::Quads),
+            },
+            hairline: false,
+        },
+        material_handles,
+    );
+}
 
+struct Mesh3dDraw {
+    mesh: Handle<Mesh>,
+    /// blend even with an opaque fill (translucent vertex colors)
+    translucent: bool,
+    /// applied under the current matrix
+    local: Option<Transform>,
+    paint: MeshPaint,
+    /// the wide wireframe pass only draws triangle lists, so a strip is stroked one pixel wide
+    hairline: bool,
+}
+
+/// How the current style colors a mesh.
+enum MeshPaint {
+    /// fill colors the surface, stroke draws these edges
+    Surface { edges: Option<WireframeTopology> },
+    /// lines and points take the stroke color
+    Lines,
+}
+
+/// Draws a mesh colored by the current fill and stroke.
+fn draw_mesh3d(
+    res: &mut RenderResources,
+    batch: &mut BatchState,
+    state: &RenderState,
+    draw: Mesh3dDraw,
+    material_handles: &Query<&UntypedMaterial>,
+) {
     flush_batch(res, batch, material_handles);
 
-    let mesh_handle = res.meshes.add(mesh);
-    let fill_color = state.style.fill.color().unwrap_or(Color::WHITE);
-    let material_handle = match &state.style.material_key {
-        MaterialKey::Custom { entity, .. } => {
-            let Some(untyped) = material_handles.get(*entity).ok() else {
-                warn!("Custom material entity {:?} not found", entity);
-                return;
+    if res.meshes.get(&draw.mesh).is_some_and(mesh_is_empty) {
+        return;
+    }
+
+    let (color, stroke) = match draw.paint {
+        MeshPaint::Surface { edges } => {
+            let color = match state.style.fill {
+                Fill::None => None,
+                Fill::Color(color) => Some(color),
+                Fill::Buffer(_) => Some(Color::WHITE),
             };
-            clone_custom_material_with_blend(
-                &mut res.custom_materials,
-                &untyped.0,
-                state.style.blend_state,
-            )
+            (color, edges.zip(state.style.stroke()))
         }
-        // TODO: in 2d, we use vertex colors. `to_material` becomes complicated if we also encode
-        // a base color in the material, so for simplicity we just create a new material here
-        // that is unlit and uses the fill color as the base color
-        MaterialKey::Color { .. } => {
-            let base = StandardMaterial {
-                base_color: fill_color,
-                unlit: true,
-                cull_mode: None,
-                alpha_mode: if state.style.blend_state.is_some() || state.fill_is_transparent() {
-                    AlphaMode::Blend
-                } else {
-                    AlphaMode::Opaque
-                },
-                depth_bias: sort_bias(batch.draw_index),
-                ..default()
-            };
-            let extended = ProcessingExtendedMaterial {
-                base,
-                extension: ProcessingMaterial {
-                    blend_state: state.style.blend_state,
-                    depth_write: None,
-                },
-            };
-            res.materials.add(extended).untyped()
-        }
-        _ => {
-            let key = material_key_with_fill(state);
-            key.to_material(&mut res.materials, sort_bias(batch.draw_index))
-        }
+        MeshPaint::Lines => (state.style.stroke().map(|(color, _)| color), None),
+    };
+    if color.is_none() && stroke.is_none() {
+        return;
+    }
+
+    let material_handle = match color {
+        None => None,
+        Some(color) => Some(match &state.style.material_key {
+            MaterialKey::Custom { entity, .. } => {
+                let Some(untyped) = material_handles.get(*entity).ok() else {
+                    warn!("Custom material entity {:?} not found", entity);
+                    return;
+                };
+                clone_custom_material_with_blend(
+                    &mut res.custom_materials,
+                    &untyped.0,
+                    state.style.blend_state,
+                )
+            }
+            // TODO: in 2d, we use vertex colors. `to_material` becomes complicated if we also encode
+            // a base color in the material, so for simplicity we just create a new material here
+            // that is unlit and uses the fill color as the base color
+            MaterialKey::Color {
+                transparent,
+                background_image,
+                uv_transform,
+                ..
+            } => {
+                let blended = state.style.blend_state.is_some()
+                    || color.alpha() < 1.0
+                    || draw.translucent
+                    || *transparent;
+                let base = StandardMaterial {
+                    base_color: color,
+                    base_color_texture: background_image.clone(),
+                    uv_transform: *uv_transform,
+                    unlit: true,
+                    cull_mode: None,
+                    alpha_mode: if blended {
+                        AlphaMode::Blend
+                    } else {
+                        AlphaMode::Opaque
+                    },
+                    depth_bias: sort_bias(batch.draw_index),
+                    ..default()
+                };
+                let extended = ProcessingExtendedMaterial {
+                    base,
+                    extension: ProcessingMaterial {
+                        blend_state: state.style.blend_state,
+                        depth_write: None,
+                    },
+                };
+                res.materials.add(extended).untyped()
+            }
+            key @ MaterialKey::Pbr { .. } => {
+                let mut key = material_key_with_color(key, color, state.style.blend_state);
+                if draw.translucent {
+                    key = key.transparent();
+                }
+                key.to_material(&mut res.materials, sort_bias(batch.draw_index))
+            }
+        }),
     };
 
-    let z_offset = layer_z(batch.draw_index);
     let mut transform = state.transform.to_bevy_transform();
-    transform.translation.z += z_offset;
+    if let Some(local) = draw.local {
+        transform = Transform::from_matrix(transform.to_matrix() * local.to_matrix());
+    }
+    transform.translation.z += layer_z(batch.draw_index);
 
     let mut entity = res.commands.spawn((
-        Mesh3d(mesh_handle),
-        UntypedMaterial(material_handle),
+        Mesh3d(draw.mesh),
         FlushTransient(batch.graphics_entity),
         transform,
         batch.render_layers.clone(),
     ));
-
-    if let Some(stroke_color) = state.style.stroke_color {
+    if let Some(material_handle) = material_handle {
+        entity.insert(UntypedMaterial(material_handle));
+    }
+    if let Some((edges, (color, weight))) = stroke {
         entity.insert((
             Wireframe,
-            WireframeColor {
-                color: stroke_color,
-            },
+            WireframeColor { color },
             WireframeLineWidth {
-                width: state.style.stroke_weight,
+                width: if draw.hairline { 1.0 } else { weight },
             },
-            WireframeTopology::Quads,
+            edges,
         ));
     }
 

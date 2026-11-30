@@ -104,8 +104,6 @@ thread_local! {
 #[napi(object)]
 pub struct InitConfig {
     pub asset_root_path: Option<String>,
-    pub sketch_root_path: Option<String>,
-    pub sketch_file_name: Option<String>,
     pub log_level: Option<String>,
 }
 
@@ -141,8 +139,6 @@ pub fn js_init(env: Env, config: Option<InitConfig>) -> Result<()> {
     if let Some(c) = config {
         for (key, value) in [
             (ConfigKey::AssetRootPath, c.asset_root_path),
-            (ConfigKey::SketchRootPath, c.sketch_root_path),
-            (ConfigKey::SketchFileName, c.sketch_file_name),
             (ConfigKey::LogLevel, c.log_level),
         ] {
             if let Some(value) = value {
@@ -980,6 +976,7 @@ fn text_command(content: String, x: f64, y: f64, z: f64, max: Option<(f64, f64)>
         z: z as f32,
         max_w: max.map(|(w, _)| w as f32),
         max_h: max.map(|(_, h)| h as f32),
+        stroke_weight: None,
     }
 }
 
@@ -1345,7 +1342,7 @@ pub fn js_perspective(
     check(graphics_perspective(
         ent(graphics_id),
         fov as f32,
-        aspect as f32,
+        Some(aspect as f32),
         near as f32,
         far as f32,
         Vec4::new(0.0, 0.0, -1.0, -near as f32),
@@ -1719,7 +1716,7 @@ pub fn js_geometry_normal(geo_id: BigInt, nx: f64, ny: f64, nz: f64) -> Result<(
 pub fn js_geometry_color(geo_id: BigInt, r: f64, g: f64, b: f64, a: f64) -> Result<()> {
     check(geometry_color(
         ent(geo_id),
-        Vec4::new(r as f32, g as f32, b as f32, a as f32),
+        bevy::color::Color::srgba(r as f32, g as f32, b as f32, a as f32),
     ))
 }
 

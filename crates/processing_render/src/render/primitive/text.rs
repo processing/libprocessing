@@ -28,6 +28,7 @@ use crate::render::{
     RenderState,
     command::{TextAlignH, TextAlignV, TextStyle, TextWrapMode},
     mesh_builder::MeshBuilder,
+    style::Style,
 };
 use crate::text::font::{DEFAULT_FONT_FAMILY, TextContext};
 
@@ -91,19 +92,23 @@ impl OwnedTextParams {
     /// Snapshot a `RenderState`'s text state. `glyph_colors` is left unset; the
     /// draw path fills it in, measurement queries don't need it.
     pub fn from_render_state(state: &RenderState, max_w: Option<f32>, max_h: Option<f32>) -> Self {
+        Self::from_style(&state.style, max_w, max_h)
+    }
+
+    pub fn from_style(style: &Style, max_w: Option<f32>, max_h: Option<f32>) -> Self {
         Self {
-            text_size: state.style.text_size,
-            align_h: state.style.text_align_h,
-            align_v: state.style.text_align_v,
-            leading: state.style.text_leading,
+            text_size: style.text_size,
+            align_h: style.text_align_h,
+            align_v: style.text_align_v,
+            leading: style.text_leading,
             max_w,
             max_h,
-            wrap: state.style.text_wrap,
-            font_family: state.style.text_font_family.clone(),
-            text_style: state.style.text_style,
-            text_weight: state.style.text_weight,
-            text_variations: state.style.text_variations.clone(),
-            text_features: state.style.text_features.clone(),
+            wrap: style.text_wrap,
+            font_family: style.text_font_family.clone(),
+            text_style: style.text_style,
+            text_weight: style.text_weight,
+            text_variations: style.text_variations.clone(),
+            text_features: style.text_features.clone(),
             glyph_colors: None,
         }
     }
@@ -144,7 +149,7 @@ pub fn text(
 
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, color, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         tessellate_layout(
             mesh,
             &layout,
@@ -173,7 +178,7 @@ pub fn text_stroke(
 
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, color, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         stroke_layout(
             mesh,
             &layout,
@@ -243,7 +248,7 @@ pub fn text_bounds(
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
 
         // the text origin is the layout's top-left corner
-        let (box_x, box_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (box_x, box_y) = compute_text_origin(&layout, x, y, params);
         let width = layout.width();
         let height = match params.max_h {
             Some(h) => layout.height().min(h),
@@ -293,7 +298,7 @@ pub fn text_lines(
     }
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         let mut result = Vec::new();
 
         for line_idx in 0..layout.len() {
@@ -338,7 +343,7 @@ pub fn text_glyph_rects(
     }
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         let mut result = Vec::new();
 
         for line_idx in 0..layout.len() {
@@ -386,13 +391,34 @@ pub fn text_to_paths(
 
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         extract_glyph_path_commands(&layout, base_x, base_y, params.max_h)
     })
 }
 
 /// Default `sample_factor` for [`text_to_points`].
 pub const DEFAULT_SAMPLE_FACTOR: f32 = 0.1;
+
+/// Samples a segment at `step` points per unit of length.
+fn sample_outline(
+    points: &mut Vec<[f32; 2]>,
+    step: f32,
+    point: &dyn Fn(f32) -> [f32; 2],
+    include_end: bool,
+) {
+    let mut len = 0.0;
+    let mut prev = point(0.0);
+    for i in 1..=16 {
+        let p = point(i as f32 / 16.0);
+        len += ((p[0] - prev[0]).powi(2) + (p[1] - prev[1]).powi(2)).sqrt();
+        prev = p;
+    }
+    let steps = (len * step).ceil().max(1.0) as usize;
+    let last = if include_end { steps } else { steps - 1 };
+    for i in 1..=last {
+        points.push(point(i as f32 / steps as f32));
+    }
+}
 
 /// Sample points along text outlines. Higher `sample_factor` = more points;
 /// see [`DEFAULT_SAMPLE_FACTOR`].
@@ -410,11 +436,15 @@ pub fn text_to_points(
 
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         let glyph_paths = extract_glyph_lyon_paths(&layout, base_x, base_y, params.max_h);
 
         let step = sample_factor.max(0.001);
         let mut points = Vec::new();
+
+        let lerp = |a: lyon::math::Point, b: lyon::math::Point| {
+            move |t: f32| [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t]
+        };
 
         for path in &glyph_paths {
             for event in path.iter() {
@@ -424,47 +454,49 @@ pub fn text_to_points(
                         points.push([at.x, at.y]);
                     }
                     Event::Line { from, to } => {
-                        let dx = to.x - from.x;
-                        let dy = to.y - from.y;
-                        let len = (dx * dx + dy * dy).sqrt();
-                        let steps = (len * step).max(1.0) as usize;
-                        for i in 1..=steps {
-                            let t = i as f32 / steps as f32;
-                            points.push([from.x + dx * t, from.y + dy * t]);
-                        }
+                        sample_outline(&mut points, step, &lerp(from, to), true)
                     }
-                    Event::Quadratic { from, ctrl, to } => {
-                        let steps = (20.0 * step).max(2.0) as usize;
-                        for i in 1..=steps {
-                            let t = i as f32 / steps as f32;
+                    Event::Quadratic { from, ctrl, to } => sample_outline(
+                        &mut points,
+                        step,
+                        &|t| {
                             let inv = 1.0 - t;
-                            let px = inv * inv * from.x + 2.0 * inv * t * ctrl.x + t * t * to.x;
-                            let py = inv * inv * from.y + 2.0 * inv * t * ctrl.y + t * t * to.y;
-                            points.push([px, py]);
-                        }
-                    }
+                            [
+                                inv * inv * from.x + 2.0 * inv * t * ctrl.x + t * t * to.x,
+                                inv * inv * from.y + 2.0 * inv * t * ctrl.y + t * t * to.y,
+                            ]
+                        },
+                        true,
+                    ),
                     Event::Cubic {
                         from,
                         ctrl1,
                         ctrl2,
                         to,
-                    } => {
-                        let steps = (30.0 * step).max(2.0) as usize;
-                        for i in 1..=steps {
-                            let t = i as f32 / steps as f32;
+                    } => sample_outline(
+                        &mut points,
+                        step,
+                        &|t| {
                             let inv = 1.0 - t;
-                            let px = inv * inv * inv * from.x
-                                + 3.0 * inv * inv * t * ctrl1.x
-                                + 3.0 * inv * t * t * ctrl2.x
-                                + t * t * t * to.x;
-                            let py = inv * inv * inv * from.y
-                                + 3.0 * inv * inv * t * ctrl1.y
-                                + 3.0 * inv * t * t * ctrl2.y
-                                + t * t * t * to.y;
-                            points.push([px, py]);
+                            [
+                                inv * inv * inv * from.x
+                                    + 3.0 * inv * inv * t * ctrl1.x
+                                    + 3.0 * inv * t * t * ctrl2.x
+                                    + t * t * t * to.x,
+                                inv * inv * inv * from.y
+                                    + 3.0 * inv * inv * t * ctrl1.y
+                                    + 3.0 * inv * t * t * ctrl2.y
+                                    + t * t * t * to.y,
+                            ]
+                        },
+                        true,
+                    ),
+                    // the closing edge back to the start
+                    Event::End { last, first, close } => {
+                        if close && last != first {
+                            sample_outline(&mut points, step, &lerp(last, first), false);
                         }
                     }
-                    Event::End { .. } => {}
                 }
             }
         }
@@ -491,7 +523,7 @@ pub fn text_to_model(
 
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::WHITE, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         let glyph_paths = extract_glyph_lyon_paths_yup(&layout, base_x, base_y, params.max_h);
 
         let half_depth = depth / 2.0;
@@ -699,7 +731,14 @@ impl<'a> FillGeometryBuilder for Extrusion3DBuilder<'a> {
 /// Absolute position of the layout's top-left corner — parley's glyph
 /// positions are measured against it. `y` is the first line's baseline for
 /// `Baseline` align, otherwise the top/center/bottom of the text block.
-fn compute_text_origin(layout: &Layout<Color>, x: f32, y: f32, align_v: TextAlignV) -> (f32, f32) {
+fn compute_text_origin(layout: &Layout<Color>, x: f32, y: f32, params: &TextParams) -> (f32, f32) {
+    // without a box to align in, x is the anchor the lines hang from
+    let x_offset = match (params.max_w, params.align_h) {
+        (Some(_), _) | (None, TextAlignH::Left) => x,
+        (None, TextAlignH::Center) => x - layout.width() / 2.0,
+        (None, TextAlignH::Right) => x - layout.width(),
+    };
+    let align_v = params.align_v;
     let total_height = layout.height();
     let first_baseline = layout
         .get(0)
@@ -713,7 +752,7 @@ fn compute_text_origin(layout: &Layout<Color>, x: f32, y: f32, align_v: TextAlig
         TextAlignV::Bottom => y - total_height,
     };
 
-    (x, y_offset)
+    (x_offset, y_offset)
 }
 
 /// Extract text outlines, one `PathCommand` vec per contour.
@@ -730,7 +769,7 @@ pub fn text_to_contours(
 
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
-        let (base_x, base_y) = compute_text_origin(&layout, x, y, params.align_v);
+        let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
         let lyon_paths = extract_glyph_lyon_paths(&layout, base_x, base_y, params.max_h);
 
         let mut contours = Vec::new();

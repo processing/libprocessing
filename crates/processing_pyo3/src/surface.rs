@@ -187,7 +187,6 @@ pub fn sync_globals(
     set_tracked(globals, "width", canvas_width)?;
     set_tracked(globals, "height", canvas_height)?;
     set_tracked(globals, "focused", surface.focused()?)?;
-    set_tracked(globals, "pixel_density", surface.pixel_density()?)?;
     set_tracked(globals, "pixel_width", surface.pixel_width()?)?;
     set_tracked(globals, "pixel_height", surface.pixel_height()?)?;
 
@@ -195,6 +194,11 @@ pub fn sync_globals(
     set_tracked(globals, "window_x", wx)?;
     set_tracked(globals, "window_y", wy)?;
 
+    sync_display_globals(globals)
+}
+
+/// `display_width`/`display_height`, valid as soon as the engine has started.
+pub fn sync_display_globals(globals: &Bound<'_, PyAny>) -> PyResult<()> {
     let (dw, dh) = match monitor::primary()? {
         Some(m) => (m.width()?, m.height()?),
         None => (0, 0),
