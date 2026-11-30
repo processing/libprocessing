@@ -182,29 +182,8 @@ python = "text.py"
 name = "py_window_controls"
 python = "window_controls.py"
 
-# first-frame captures: an unready shader or pipeline drops its draws
-
+# an unready shader or pipeline drops its draws on the first frame
 [[case]]
-name = "py_first_frame_shapes"
-python = "shapes.py"
-frame = 1
-
-[[case]]
-name = "py_first_frame_primitives_3d"
-python = "primitives_3d.py"
-frame = 1
-
-[[case]]
-name = "py_first_frame_text"
-python = "text.py"
-frame = 1
-
-[[case]]
-name = "py_first_frame_custom_material"
-python = "custom_material.py"
-frame = 1
-
-[[case]]
-name = "py_first_frame_particles_points"
-python = "particles_points.py"
+name = "py_first_frame"
+python = "Demos/Tests/first_frame.py"
 frame = 1
