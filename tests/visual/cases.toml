@@ -68,6 +68,7 @@ python = "flocking_duck.py"
 [[case]]
 name = "py_flocking_gpu"
 python = "flocking_gpu.py"
+frame = 1 # neighbor sampling is racy from frame 2 on
 
 [[case]]
 name = "py_geometry_methods"
