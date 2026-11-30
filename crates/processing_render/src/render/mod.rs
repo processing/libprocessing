@@ -1,5 +1,6 @@
 pub mod command;
 pub mod filter;
+pub mod line;
 pub mod material;
 pub mod mesh_builder;
 pub mod primitive;
@@ -22,13 +23,14 @@ use bevy::{
     render::render_resource::BlendState,
     window::WindowRef,
 };
-use command::{CommandBuffer, DrawCommand, ShapeMode};
+use command::{CommandBuffer, DrawCommand, ShapeMode, TextureMode};
+use line::{LineMaterial, LineMaterials, LineMesh};
 use material::{MaterialKey, ProcessingExtendedMaterial};
 use primitive::{
-    ShapeBuilder, TessellationMode, VertexType, arc_fill, arc_stroke, bezier, box_mesh,
-    build_direct_fill, build_direct_stroke, build_polygon_fill, build_polygon_stroke, capsule_mesh,
-    cone_mesh, conical_frustum_mesh, curve, cylinder_mesh, ellipse, empty_mesh, line, plane_mesh,
-    quad, sphere_mesh, tetrahedron_mesh, torus_mesh, triangle,
+    ShapeBuilder, TessellationMode, VertexStyle, VertexType, arc_fill, arc_stroke, bezier,
+    box_mesh, build_shape_fill, build_shape_lines, build_shape_stroke, capsule_mesh, cone_mesh,
+    conical_frustum_mesh, curve, cylinder_mesh, ellipse, empty_mesh, line, plane_mesh, quad,
+    sphere_mesh, tetrahedron_mesh, torus_mesh, triangle,
 };
 use style::{Fill, StyleStack};
 use transform::TransformStack;
@@ -72,12 +74,23 @@ pub struct RenderResources<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<ProcessingExtendedMaterial>>,
     custom_materials: ResMut<'w, Assets<CustomMaterial>>,
+    line_materials: Res<'w, LineMaterials>,
+    line_material_assets: ResMut<'w, Assets<LineMaterial>>,
+    canvas_sizes: Query<
+        'w,
+        's,
+        (
+            &'static crate::graphics::Graphics,
+            Option<&'static crate::graphics::SurfaceSize>,
+        ),
+    >,
     particles_materials: ResMut<'w, Assets<crate::particles::material::ParticlesMaterial>>,
     particle_buffers: Query<'w, 's, &'static crate::compute::Buffer>,
 }
 
 struct BatchState {
     current_mesh: Option<Mesh>,
+    lines: Option<LineBatch>,
     material_key: Option<MaterialKey>,
     transform: Affine3A,
     draw_index: u32,
@@ -85,10 +98,18 @@ struct BatchState {
     graphics_entity: Entity,
 }
 
+/// Camera-facing strokes that share a transform and a blend mode.
+struct LineBatch {
+    mesh: LineMesh,
+    transform: Affine3A,
+    blend_state: Option<BlendState>,
+}
+
 impl BatchState {
     fn new(graphics_entity: Entity, render_layers: RenderLayers) -> Self {
         Self {
             current_mesh: None,
+            lines: None,
             material_key: None,
             transform: Affine3A::IDENTITY,
             draw_index: 0,
@@ -155,6 +176,12 @@ pub struct RenderState {
     pub shape_builder: Option<ShapeBuilder>,
     /// Like Processing, every frame starts with a fresh depth buffer
     pub clear_depth: bool,
+    /// set by `mode_3d`; shape strokes face the camera
+    pub three_d: bool,
+    /// set by `normal()` inside a shape, for the vertices that follow
+    pub shape_normal: Option<Vec3>,
+    /// outside the style stack, like P3D
+    pub texture_mode: TextureMode,
 }
 
 impl RenderState {
@@ -164,6 +191,9 @@ impl RenderState {
             transform: TransformStack::new(),
             shape_builder: None,
             clear_depth: true,
+            three_d: false,
+            shape_normal: None,
+            texture_mode: TextureMode::default(),
         }
     }
 
@@ -171,6 +201,9 @@ impl RenderState {
         self.style = StyleStack::new();
         self.transform = TransformStack::new();
         self.shape_builder = None;
+        self.three_d = false;
+        self.shape_normal = None;
+        self.texture_mode = TextureMode::default();
     }
 
     pub fn begin_frame(&mut self) {
@@ -278,8 +311,9 @@ pub fn flush_draw_commands(
 
         while let Some(cmd) = pending.next() {
             // check whether we are the first flush after a present
-            let opens_pass =
-                |batch: &BatchState| batch.draw_index == 0 && batch.current_mesh.is_none();
+            let opens_pass = |batch: &BatchState| {
+                batch.draw_index == 0 && batch.current_mesh.is_none() && batch.lines.is_none()
+            };
             match cmd {
                 DrawCommand::Light(entity) => {
                     if let Ok((light, transform)) = p_lights.get(entity) {
@@ -336,7 +370,10 @@ pub fn flush_draw_commands(
                     state.style.material_key = pbr.into();
                 }
                 DrawCommand::Texture(entity) => {
+                    state.style.texture_size = None;
                     if let Ok(img) = p_images.get(entity) {
+                        state.style.texture_size =
+                            Some(Vec2::new(img.size.width as f32, img.size.height as f32));
                         // a texture leaves the material lit or unlit as it was
                         match &mut state.style.material_key {
                             MaterialKey::Color {
@@ -356,25 +393,31 @@ pub fn flush_draw_commands(
                         }
                     }
                 }
-                DrawCommand::NoTexture => match &mut state.style.material_key {
-                    MaterialKey::Color {
-                        transparent,
-                        background_image,
-                        ..
-                    } => {
-                        *background_image = None;
-                        *transparent = false;
+                DrawCommand::TextureMode(mode) => {
+                    state.texture_mode = mode;
+                }
+                DrawCommand::NoTexture => {
+                    state.style.texture_size = None;
+                    match &mut state.style.material_key {
+                        MaterialKey::Color {
+                            transparent,
+                            background_image,
+                            ..
+                        } => {
+                            *background_image = None;
+                            *transparent = false;
+                        }
+                        MaterialKey::Pbr {
+                            base_color_texture,
+                            transparent,
+                            ..
+                        } => {
+                            *base_color_texture = None;
+                            *transparent = false;
+                        }
+                        MaterialKey::Custom { .. } => {}
                     }
-                    MaterialKey::Pbr {
-                        base_color_texture,
-                        transparent,
-                        ..
-                    } => {
-                        *base_color_texture = None;
-                        *transparent = false;
-                    }
-                    MaterialKey::Custom { .. } => {}
-                },
+                }
                 DrawCommand::TextureTransform(transform) => match &mut state.style.material_key {
                     MaterialKey::Color { uv_transform, .. } => *uv_transform = transform,
                     key => {
@@ -601,13 +644,9 @@ pub fn flush_draw_commands(
                     );
                 }
                 DrawCommand::Point { x, y } => {
-                    if let Some((color, d)) = state.style.stroke() {
-                        let material_key = material_key_with_color(
-                            &state.style.material_key,
-                            color,
-                            state.style.blend_state,
-                        );
-
+                    if let Some((color, d)) = state.style.stroke()
+                        && let Some(material_key) = material_key_with_colors(&state, &[color])
+                    {
                         if needs_batch(&batch, &state, &material_key) {
                             start_batch(
                                 &mut res,
@@ -748,39 +787,33 @@ pub fn flush_draw_commands(
                 }
                 DrawCommand::BeginShape { kind } => {
                     state.shape_builder = Some(ShapeBuilder::new(kind));
+                    state.shape_normal = None;
                 }
-                DrawCommand::ShapeVertex { x, y } => {
+                DrawCommand::ShapeNormal(normal) => {
+                    state.shape_normal = normal.try_normalize();
+                }
+                DrawCommand::ShapeVertex { position, uv } => {
+                    let style = vertex_style(&state, uv);
                     if let Some(ref mut sb) = state.shape_builder {
-                        sb.push_vertex(VertexType::Normal(x, y));
+                        sb.push_vertex(VertexType::Normal(position), style);
                     }
                 }
-                DrawCommand::ShapeBezierVertex {
-                    cx1,
-                    cy1,
-                    cx2,
-                    cy2,
-                    x,
-                    y,
-                } => {
+                DrawCommand::ShapeBezierVertex { c1, c2, to } => {
+                    let style = vertex_style(&state, None);
                     if let Some(ref mut sb) = state.shape_builder {
-                        sb.push_vertex(VertexType::CubicBezier {
-                            cx1,
-                            cy1,
-                            cx2,
-                            cy2,
-                            x,
-                            y,
-                        });
+                        sb.push_vertex(VertexType::CubicBezier { c1, c2, to }, style);
                     }
                 }
-                DrawCommand::ShapeQuadraticVertex { cx, cy, x, y } => {
+                DrawCommand::ShapeQuadraticVertex { c, to } => {
+                    let style = vertex_style(&state, None);
                     if let Some(ref mut sb) = state.shape_builder {
-                        sb.push_vertex(VertexType::QuadraticBezier { cx, cy, x, y });
+                        sb.push_vertex(VertexType::QuadraticBezier { c, to }, style);
                     }
                 }
-                DrawCommand::ShapeCurveVertex { x, y } => {
+                DrawCommand::ShapeCurveVertex { to } => {
+                    let style = vertex_style(&state, None);
                     if let Some(ref mut sb) = state.shape_builder {
-                        sb.push_vertex(VertexType::CurveVertex(x, y));
+                        sb.push_vertex(VertexType::CurveVertex(to), style);
                     }
                 }
                 DrawCommand::BeginContour => {
@@ -796,111 +829,40 @@ pub fn flush_draw_commands(
                 DrawCommand::EndShape { close } => {
                     if let Some(sb) = state.shape_builder.take() {
                         let stroke_config = state.style.stroke_config;
-                        use crate::render::command::ShapeKind;
+                        // a shape that leaves the z = 0 plane is in space whatever the mode
+                        let in_space = state.three_d || !sb.is_flat();
+                        let matrix_scale = matrix_scale(state.transform.current());
 
-                        match sb.kind {
-                            ShapeKind::Polygon => {
-                                add_fill(
-                                    &mut res,
-                                    &mut batch,
-                                    &state,
-                                    |mesh, color| {
-                                        build_polygon_fill(mesh, &sb, close, color, &stroke_config)
-                                    },
-                                    &p_material_handles,
-                                );
-                                add_stroke(
-                                    &mut res,
-                                    &mut batch,
-                                    &state,
-                                    |mesh, color, weight| {
-                                        build_polygon_stroke(
-                                            mesh,
-                                            &sb,
-                                            close,
-                                            color,
-                                            weight,
-                                            &stroke_config,
-                                        )
-                                    },
-                                    &p_material_handles,
-                                );
+                        let textured = state.style.material_key.has_texture();
+                        if (state.style.fill.color().is_some() || textured)
+                            && let Some(key) = material_key_with_colors(&state, &sb.fill_colors())
+                        {
+                            // a lit shape in space is lit on both faces
+                            let key = if in_space { key.two_sided() } else { key };
+                            if needs_batch(&batch, &state, &key) {
+                                start_batch(&mut res, &mut batch, &state, key, &p_material_handles);
                             }
-                            ShapeKind::Points => {
-                                if let Some((color, d)) = state.style.stroke() {
-                                    let material_key = material_key_with_color(
-                                        &state.style.material_key,
-                                        color,
-                                        state.style.blend_state,
-                                    );
-                                    if needs_batch(&batch, &state, &material_key) {
-                                        start_batch(
-                                            &mut res,
-                                            &mut batch,
-                                            &state,
-                                            material_key,
-                                            &p_material_handles,
-                                        );
-                                    }
-                                    if let Some(ref mut mesh) = batch.current_mesh {
-                                        for v in &sb.contours[0].vertices {
-                                            if let VertexType::Normal(x, y) = v {
-                                                ellipse(
-                                                    mesh,
-                                                    *x,
-                                                    *y,
-                                                    d,
-                                                    d,
-                                                    color,
-                                                    TessellationMode::Fill,
-                                                    &stroke_config,
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
+                            if let Some(ref mut mesh) = batch.current_mesh {
+                                build_shape_fill(mesh, &sb, close, in_space, matrix_scale);
                             }
-                            ShapeKind::Lines => {
-                                add_stroke(
-                                    &mut res,
-                                    &mut batch,
-                                    &state,
-                                    |mesh, color, weight| {
-                                        build_direct_stroke(
-                                            mesh,
-                                            &sb,
-                                            color,
-                                            weight,
-                                            &stroke_config,
-                                        )
-                                    },
-                                    &p_material_handles,
-                                );
+                        }
+
+                        if state.style.stroke_color.is_some() && in_space {
+                            // in space a stroke faces the camera
+                            build_shape_lines(
+                                line_batch(&mut res, &mut batch, &state),
+                                &sb,
+                                close,
+                                matrix_scale,
+                            );
+                        } else if state.style.stroke_color.is_some()
+                            && let Some(key) = material_key_with_colors(&state, &sb.stroke_colors())
+                        {
+                            if needs_batch(&batch, &state, &key) {
+                                start_batch(&mut res, &mut batch, &state, key, &p_material_handles);
                             }
-                            _ => {
-                                // Triangles, TriangleFan, TriangleStrip, Quads, QuadStrip
-                                add_fill(
-                                    &mut res,
-                                    &mut batch,
-                                    &state,
-                                    |mesh, color| build_direct_fill(mesh, &sb, color),
-                                    &p_material_handles,
-                                );
-                                add_stroke(
-                                    &mut res,
-                                    &mut batch,
-                                    &state,
-                                    |mesh, color, weight| {
-                                        build_direct_stroke(
-                                            mesh,
-                                            &sb,
-                                            color,
-                                            weight,
-                                            &stroke_config,
-                                        )
-                                    },
-                                    &p_material_handles,
-                                );
+                            if let Some(ref mut mesh) = batch.current_mesh {
+                                build_shape_stroke(mesh, &sb, close, &stroke_config);
                             }
                         }
                     }
@@ -1453,6 +1415,7 @@ pub fn flush_draw_commands(
         }
 
         flush_batch(&mut res, &mut batch, &p_material_handles);
+        flush_lines(&mut res, &mut batch);
 
         // a pass cut short by a mid-frame `background()` is wiped by the next one, so it
         // must not reach the window
@@ -1637,6 +1600,53 @@ fn particles_fill_material(
     Some(handle.untyped())
 }
 
+/// The style a vertex is added with.
+fn vertex_style(state: &RenderState, uv: Option<Vec2>) -> VertexStyle {
+    let style = &state.style;
+    // only a texture the current material still has counts
+    let texture_size = style
+        .texture_size
+        .filter(|_| style.material_key.has_texture());
+    let fill = if style.material_key.has_texture() {
+        // a textured vertex takes the tint, not the fill
+        style.tint_color.unwrap_or(Color::WHITE)
+    } else {
+        style.fill.color().unwrap_or(Color::NONE)
+    };
+    let uv = uv.map(|uv| match (state.texture_mode, texture_size) {
+        (TextureMode::Image, Some(size)) => uv / size,
+        _ => uv,
+    });
+    VertexStyle {
+        fill,
+        stroke: style.stroke_color.unwrap_or(Color::NONE),
+        weight: match style.stroke_color {
+            Some(_) => style.stroke_weight,
+            None => 0.0,
+        },
+        normal: state.shape_normal,
+        uv,
+    }
+}
+
+/// The material key for vertex-colored geometry; `None` without colors.
+fn material_key_with_colors(state: &RenderState, colors: &[Color]) -> Option<MaterialKey> {
+    if colors.is_empty() {
+        return None;
+    }
+    // vertex colors carry the color
+    let key = material_key_with_color(
+        &state.style.material_key,
+        Color::WHITE,
+        state.style.blend_state,
+    );
+    Some(if colors.iter().any(|color| color.alpha() < 1.0) {
+        key.transparent()
+    } else {
+        key
+    })
+}
+
 fn material_key_with_fill(state: &RenderState) -> MaterialKey {
     let color = state.style.fill.color().unwrap_or(Color::WHITE);
     material_key_with_color(&state.style.material_key, color, state.style.blend_state)
@@ -1652,8 +1662,9 @@ fn add_fill(
     let Some(color) = state.style.fill.color() else {
         return;
     };
-    let material_key =
-        material_key_with_color(&state.style.material_key, color, state.style.blend_state);
+    let Some(material_key) = material_key_with_colors(state, &[color]) else {
+        return;
+    };
 
     if needs_batch(batch, state, &material_key) {
         start_batch(res, batch, state, material_key, material_handles);
@@ -1691,8 +1702,9 @@ fn add_stroke_weighted(
     if stroke_weight <= 0.0 || stroke_weight.is_nan() {
         return;
     }
-    let material_key =
-        material_key_with_color(&state.style.material_key, color, state.style.blend_state);
+    let Some(material_key) = material_key_with_colors(state, &[color]) else {
+        return;
+    };
 
     if needs_batch(batch, state, &material_key) {
         start_batch(res, batch, state, material_key, material_handles);
@@ -1700,6 +1712,93 @@ fn add_stroke_weighted(
 
     if let Some(ref mut mesh) = batch.current_mesh {
         tessellate(mesh, color, stroke_weight);
+    }
+}
+
+/// How much a matrix scales lengths: the cube root of its volume scale.
+fn matrix_scale(transform: Affine3A) -> f32 {
+    transform.matrix3.determinant().abs().cbrt()
+}
+
+/// The line mesh strokes are appended to.
+fn line_batch<'a>(
+    res: &mut RenderResources,
+    batch: &'a mut BatchState,
+    state: &RenderState,
+) -> &'a mut LineMesh {
+    let transform = state.transform.current();
+    let blend_state = state.style.blend_state;
+    if batch
+        .lines
+        .as_ref()
+        .is_some_and(|lines| lines.transform != transform || lines.blend_state != blend_state)
+    {
+        flush_lines(res, batch);
+    }
+    let pixel_density = res
+        .canvas_sizes
+        .get(batch.graphics_entity)
+        .ok()
+        .and_then(|(graphics, logical)| {
+            logical.map(|size| graphics.size.width as f32 / size.0.max(1) as f32)
+        })
+        .unwrap_or(1.0);
+    let transform_scale = matrix_scale(transform);
+    &mut batch
+        .lines
+        .get_or_insert_with(|| LineBatch {
+            mesh: LineMesh::new(pixel_density * transform_scale),
+            transform,
+            blend_state,
+        })
+        .mesh
+}
+
+/// Spawns the accumulated strokes.
+fn flush_lines(res: &mut RenderResources, batch: &mut BatchState) {
+    let Some(lines) = batch.lines.take() else {
+        return;
+    };
+    if lines.mesh.is_empty() {
+        return;
+    }
+    // layered at flush, above the fills batched so far
+    let (scale, rotation, translation) = lines.transform.to_scale_rotation_translation();
+    let transform = Transform {
+        translation: translation + Vec3::new(0.0, 0.0, layer_z(batch.draw_index)),
+        rotation,
+        scale,
+    };
+    batch.draw_index += 1;
+
+    let (opaque, blended) = lines.mesh.build();
+    let materials = match lines.blend_state {
+        None => [
+            res.line_materials.opaque.clone(),
+            res.line_materials.blended.clone(),
+        ],
+        // a blend mode applies to every segment
+        Some(blend_state) => {
+            let material = res
+                .line_material_assets
+                .add(LineMaterial::new(true, Some(blend_state)));
+            [material.clone(), material]
+        }
+    };
+    for (mesh, material) in [opaque, blended].into_iter().zip(materials) {
+        let Some(mesh) = mesh else {
+            continue;
+        };
+        res.commands.spawn((
+            Mesh3d(res.meshes.add(mesh)),
+            MeshMaterial3d(material),
+            transform,
+            FlushTransient(batch.graphics_entity),
+            batch.render_layers.clone(),
+            bevy::light::NotShadowCaster,
+            // the bounds of the endpoints leave out the stroke's width
+            NoFrustumCulling,
+        ));
     }
 }
 

@@ -21,14 +21,13 @@ pub use line::line;
 use lyon::{
     path::Path,
     tessellation::{
-        FillOptions, FillTessellator, LineCap, LineJoin, StrokeOptions, StrokeTessellator,
+        FillOptions, FillRule, FillTessellator, LineCap, LineJoin, StrokeOptions, StrokeTessellator,
     },
 };
 pub use quad::quad;
 pub use rect::rect;
 pub use shape::{
-    ShapeBuilder, VertexType, build_direct_fill, build_direct_stroke, build_polygon_fill,
-    build_polygon_stroke,
+    ShapeBuilder, VertexStyle, VertexType, build_shape_fill, build_shape_lines, build_shape_stroke,
 };
 pub use shape3d::{
     box_mesh, capsule_mesh, cone_mesh, conical_frustum_mesh, cylinder_mesh, grid_mesh, plane_mesh,
@@ -37,7 +36,7 @@ pub use shape3d::{
 pub use triangle::triangle;
 
 use super::command::{StrokeCapMode, StrokeJoinMode};
-use super::mesh_builder::MeshBuilder;
+use super::mesh_builder::{MeshBuilder, MeshVertex};
 
 pub enum TessellationMode {
     Fill,
@@ -95,7 +94,7 @@ pub fn tessellate_path(
             let mut tessellator = FillTessellator::new();
             tessellator
                 .tessellate_path(path, &FillOptions::default(), &mut builder)
-                .expect("Failed to tessellate fill");
+                .unwrap_or_else(|error| debug!("shape not tessellated: {error:?}"));
         }
         TessellationMode::Stroke(weight) => {
             let mut tessellator = StrokeTessellator::new();
@@ -106,9 +105,53 @@ pub fn tessellate_path(
 
             tessellator
                 .tessellate_path(path, &options, &mut builder)
-                .expect("Failed to tessellate stroke");
+                .unwrap_or_else(|error| debug!("shape not tessellated: {error:?}"));
         }
     }
+}
+
+/// How wide a path with per-vertex colors is stroked.
+#[derive(Debug, Clone, Copy)]
+pub enum StrokeWeight {
+    Constant(f32),
+    /// the path's fifth attribute, interpolated along each segment
+    PerVertex,
+}
+
+/// Fills a path through a vertex map.
+pub fn tessellate_mapped_fill(
+    mesh: &mut Mesh,
+    path: &Path,
+    map: &dyn Fn(lyon::math::Point, &[f32]) -> MeshVertex,
+) {
+    // the tessellator winds its triangles against the plane normal the vertices carry
+    let mut builder = MeshBuilder::with_vertex_map(mesh, map).reversed();
+    // like P3D, an overlap is filled and a hole is a contour wound the other way
+    let options = FillOptions::default().with_fill_rule(FillRule::NonZero);
+    FillTessellator::new()
+        .tessellate_with_ids(path.id_iter(), path, Some(path), &options, &mut builder)
+        .unwrap_or_else(|error| debug!("shape not tessellated: {error:?}"));
+}
+
+/// Strokes a path whose endpoints carry linear [r, g, b, a] and a weight.
+pub fn tessellate_colored_stroke(
+    mesh: &mut Mesh,
+    path: &Path,
+    weight: StrokeWeight,
+    stroke_config: &StrokeConfig,
+) {
+    let options = StrokeOptions::default()
+        .with_line_cap(stroke_config.line_cap.to_lyon())
+        .with_line_join(stroke_config.line_join.to_lyon());
+    let options = match weight {
+        StrokeWeight::Constant(weight) => options.with_line_width(weight),
+        // the attribute scales the line width
+        StrokeWeight::PerVertex => options.with_line_width(1.0).with_variable_line_width(4),
+    };
+    let mut builder = MeshBuilder::with_path_colors(mesh);
+    StrokeTessellator::new()
+        .tessellate_with_ids(path.id_iter(), path, Some(path), &options, &mut builder)
+        .unwrap_or_else(|error| debug!("shape not tessellated: {error:?}"));
 }
 
 pub fn empty_mesh() -> Mesh {

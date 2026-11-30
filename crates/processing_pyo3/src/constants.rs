@@ -41,6 +41,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // text align (LEFT/RIGHT/CENTER above), style, and wrap constants
     add!(m, TOP, BOTTOM, BASELINE);
     add!(m, NORMAL, ITALIC, BOLD, BOLD_ITALIC);
+    add!(m, IMAGE);
     add!(m, WORD, CHAR);
     add!(m, NEAREST, CLAMP, REPEAT, MIRROR);
     add!(m, SRGB, LINEAR, HSL, HSV, HWB, OKLAB, OKLCH, LAB, LCH, XYZ);

@@ -225,6 +225,36 @@ impl ArcMode {
     }
 }
 
+/// How `vertex(x, y, u, v)` texture coordinates are read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextureMode {
+    /// in pixels of the texture
+    #[default]
+    Image = 0,
+    /// from 0 to 1
+    Normal = 1,
+}
+
+impl From<u8> for TextureMode {
+    fn from(v: u8) -> Self {
+        match v {
+            1 => Self::Normal,
+            _ => Self::default(),
+        }
+    }
+}
+
+impl TextureMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match () {
+            _ if s.eq_ignore_ascii_case(consts::IMAGE) => Some(Self::Image),
+            _ if s.eq_ignore_ascii_case(consts::NORMAL) => Some(Self::Normal),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ShapeMode {
@@ -636,27 +666,25 @@ pub enum DrawCommand {
         close: bool,
     },
     ShapeVertex {
-        x: f32,
-        y: f32,
+        position: Vec3,
+        /// texture coordinate, in the current texture mode
+        uv: Option<Vec2>,
     },
     ShapeBezierVertex {
-        cx1: f32,
-        cy1: f32,
-        cx2: f32,
-        cy2: f32,
-        x: f32,
-        y: f32,
+        c1: Vec3,
+        c2: Vec3,
+        to: Vec3,
     },
     ShapeQuadraticVertex {
-        cx: f32,
-        cy: f32,
-        x: f32,
-        y: f32,
+        c: Vec3,
+        to: Vec3,
     },
     ShapeCurveVertex {
-        x: f32,
-        y: f32,
+        to: Vec3,
     },
+    /// The normal of the vertices that follow in this shape.
+    ShapeNormal(Vec3),
+    TextureMode(TextureMode),
     BeginContour,
     EndContour,
     PushMatrix,

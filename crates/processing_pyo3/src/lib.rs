@@ -2605,13 +2605,31 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn vertex(module: &Bound<'_, PyModule>, x: f32, y: f32) -> PyResult<()> {
-        graphics!(module).vertex(x, y)
+    #[pyo3(pass_module, signature = (x, y, *args))]
+    fn vertex(
+        module: &Bound<'_, PyModule>,
+        x: f32,
+        y: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        graphics!(module).vertex(x, y, args)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (*args))]
+    fn normal(module: &Bound<'_, PyModule>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        graphics!(module).normal(args)
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
+    fn texture_mode(module: &Bound<'_, PyModule>, mode: &str) -> PyResult<()> {
+        graphics!(module).texture_mode(mode)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (cx1, cy1, cx2, cy2, x, y, *args))]
+    #[allow(clippy::too_many_arguments)]
     fn bezier_vertex(
         module: &Bound<'_, PyModule>,
         cx1: f32,
@@ -2620,26 +2638,28 @@ pub mod processing_py {
         cy2: f32,
         x: f32,
         y: f32,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
-        graphics!(module).bezier_vertex(cx1, cy1, cx2, cy2, x, y)
+        graphics!(module).bezier_vertex(cx1, cy1, cx2, cy2, x, y, args)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
+    #[pyo3(pass_module, signature = (cx, cy, x, y, *args))]
     fn quadratic_vertex(
         module: &Bound<'_, PyModule>,
         cx: f32,
         cy: f32,
         x: f32,
         y: f32,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
-        graphics!(module).quadratic_vertex(cx, cy, x, y)
+        graphics!(module).quadratic_vertex(cx, cy, x, y, args)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn curve_vertex(module: &Bound<'_, PyModule>, x: f32, y: f32) -> PyResult<()> {
-        graphics!(module).curve_vertex(x, y)
+    #[pyo3(pass_module, signature = (x, y, z=0.0))]
+    fn curve_vertex(module: &Bound<'_, PyModule>, x: f32, y: f32, z: f32) -> PyResult<()> {
+        graphics!(module).curve_vertex(x, y, z)
     }
 
     #[pyfunction]

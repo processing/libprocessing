@@ -30,6 +30,8 @@ pub enum MaterialKey {
         blend_state: Option<BlendState>,
         /// blend even with an opaque albedo (e.g. translucent vertex colors)
         transparent: bool,
+        /// light both faces, like P3D
+        two_sided: bool,
     },
     Custom {
         entity: Entity,
@@ -46,6 +48,7 @@ pub struct PbrFields {
     pub uv_transform: Affine2,
     pub blend_state: Option<BlendState>,
     pub transparent: bool,
+    pub two_sided: bool,
 }
 
 impl Default for PbrFields {
@@ -59,6 +62,7 @@ impl Default for PbrFields {
             uv_transform: Affine2::IDENTITY,
             blend_state: None,
             transparent: false,
+            two_sided: false,
         }
     }
 }
@@ -74,6 +78,7 @@ impl From<PbrFields> for MaterialKey {
             uv_transform: f.uv_transform,
             blend_state: f.blend_state,
             transparent: f.transparent,
+            two_sided: f.two_sided,
         }
     }
 }
@@ -90,9 +95,11 @@ impl MaterialKey {
                 uv_transform,
                 blend_state,
                 transparent,
+                two_sided,
             } => PbrFields {
                 albedo: *albedo,
                 transparent: *transparent,
+                two_sided: *two_sided,
                 roughness: *roughness,
                 metallic: *metallic,
                 emissive: *emissive,
@@ -165,6 +172,31 @@ impl MaterialKey {
         }
     }
 
+    /// Whether the material samples a texture set with `texture()`.
+    pub fn has_texture(&self) -> bool {
+        match self {
+            MaterialKey::Color {
+                background_image, ..
+            } => background_image.is_some(),
+            MaterialKey::Pbr {
+                base_color_texture, ..
+            } => base_color_texture.is_some(),
+            MaterialKey::Custom { .. } => false,
+        }
+    }
+
+    /// The key with both faces lit; unlit keys are unchanged.
+    pub fn two_sided(self) -> MaterialKey {
+        match self {
+            MaterialKey::Pbr { .. } => {
+                let mut pbr = self.as_pbr();
+                pbr.two_sided = true;
+                pbr.into()
+            }
+            other => other,
+        }
+    }
+
     pub fn blend_state(&self) -> Option<BlendState> {
         match self {
             MaterialKey::Color { blend_state, .. } => *blend_state,
@@ -202,6 +234,7 @@ impl MaterialKey {
                 uv_transform,
                 blend_state,
                 transparent,
+                two_sided,
             } => {
                 let base_color = Color::srgba(
                     albedo[0] as f32 / 255.0,
@@ -213,6 +246,7 @@ impl MaterialKey {
                     base_color,
                     unlit: false,
                     cull_mode: None,
+                    double_sided: *two_sided,
                     alpha_mode: if blend_state.is_some() || albedo[3] < 255 || *transparent {
                         AlphaMode::Blend
                     } else {

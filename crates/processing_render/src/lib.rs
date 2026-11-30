@@ -99,6 +99,7 @@ impl Plugin for ProcessingRenderPlugin {
             bevy::camera_controller::pan_camera::PanCameraPlugin,
             text::font::TextPlugin,
         ))
+        .add_plugins(render::line::LineMaterialPlugin)
         .add_plugins(ci::CiPlugin);
 
         // Processing strokes every edge of a shape, so the wireframe pass never culls
