@@ -47,10 +47,8 @@ pub const MIRROR: &str = "mirror";
 
 pub const SRGB: &str = "srgb";
 pub const LINEAR: &str = "linear"; // also the Sampler filter
-pub const RGB: &str = SRGB; // color_mode alias
 pub const HSL: &str = "hsl";
 pub const HSV: &str = "hsv";
-pub const HSB: &str = HSV; // color_mode alias
 pub const HWB: &str = "hwb";
 pub const OKLAB: &str = "oklab";
 pub const OKLCH: &str = "oklch";

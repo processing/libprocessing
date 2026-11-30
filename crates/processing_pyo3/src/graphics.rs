@@ -1,7 +1,7 @@
 use crate::color::{ColorMode, ColorSpace, extract_color_with_mode, parse_numeric};
 use crate::glfw::GlfwContext;
 use crate::input;
-use crate::math::{Vec3Like, extract_vec2, extract_vec3, extract_vec4};
+use crate::math::{Vec3Like, extract_vec2, extract_vec3};
 use bevy::{
     color::{ColorToPacked, LinearRgba, Srgba},
     math::{Affine3A, Mat4, Vec3, Vec4},
@@ -9,6 +9,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureFormat},
 };
 use processing::prelude::*;
+use processing_render::color::pixel_to_srgba;
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
@@ -37,7 +38,7 @@ fn flatten_floats(args: &Bound<'_, PyTuple>) -> PyResult<Vec<f32>> {
 fn pixels_to_pylist(py: Python<'_>, pixels: &[LinearRgba]) -> PyResult<Py<PyList>> {
     let colors = pixels
         .iter()
-        .map(|p| crate::color::PyColor(bevy::prelude::Color::Srgba(Srgba::from(*p))));
+        .map(|p| crate::color::PyColor(bevy::prelude::Color::Srgba(pixel_to_srgba(*p))));
     Ok(PyList::new(py, colors)?.unbind())
 }
 
@@ -702,7 +703,7 @@ impl Image {
         let p = image_get_pixel(self.entity, x, y)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Ok(crate::color::PyColor(bevy::prelude::Color::Srgba(
-            p.map_or(Srgba::NONE, Srgba::from),
+            p.map_or(Srgba::NONE, pixel_to_srgba),
         )))
     }
 
@@ -830,8 +831,8 @@ impl Geometry {
 
     #[pyo3(signature = (*args))]
     pub fn color(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let v = extract_vec4(args)?;
-        geometry_color(self.entity, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
+        geometry_color(self.entity, color).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     #[pyo3(signature = (*args))]
@@ -972,6 +973,35 @@ impl Graphics {
     }
 }
 
+thread_local! {
+    /// GLFW and the engine started before the first window, so displays can be read in `setup()`.
+    static EARLY_CONTEXT: std::cell::RefCell<Option<GlfwContext>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start GLFW and the engine with no window, and mirror the monitors.
+fn start_context(asset_path: &str, log_level: Option<&str>) -> PyResult<GlfwContext> {
+    let mut glfw_ctx = GlfwContext::init().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+
+    let mut config = Config::new();
+    config.set(ConfigKey::AssetRootPath, asset_path.to_string());
+    if let Some(level) = log_level {
+        config.set(ConfigKey::LogLevel, level.to_string());
+    }
+    init(config).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+    glfw_ctx.sync_monitors();
+    Ok(glfw_ctx)
+}
+
+/// Start the context ahead of `size()`; the first windowed `Graphics` adopts it.
+pub(crate) fn start_early(asset_path: &str, log_level: Option<&str>) -> PyResult<()> {
+    if EARLY_CONTEXT.with(|early| early.borrow().is_some()) {
+        return Ok(());
+    }
+    let ctx = start_context(asset_path, log_level)?;
+    EARLY_CONTEXT.with(|early| *early.borrow_mut() = Some(ctx));
+    Ok(())
+}
+
 #[pymethods]
 impl Graphics {
     /// Opaque id for this object.
@@ -987,15 +1017,12 @@ impl Graphics {
         log_level: Option<&str>,
         transparent: bool,
     ) -> PyResult<Self> {
-        let mut glfw_ctx = GlfwContext::new(width, height, transparent)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-
-        let mut config = Config::new();
-        config.set(ConfigKey::AssetRootPath, asset_path.to_string());
-        if let Some(level) = log_level {
-            config.set(ConfigKey::LogLevel, level.to_string());
-        }
-        init(config).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        let started = EARLY_CONTEXT.with(|early| early.borrow_mut().take());
+        let mut glfw_ctx = match started {
+            Some(ctx) => ctx,
+            None => start_context(asset_path, log_level)?,
+        };
+        glfw_ctx.open_window(width, height, transparent);
 
         let surface = glfw_ctx
             .create_surface(width, height, transparent)
@@ -1130,7 +1157,7 @@ impl Graphics {
         let p = graphics_get_pixel(self.entity, x, y)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Ok(crate::color::PyColor(bevy::prelude::Color::Srgba(
-            p.map_or(Srgba::NONE, Srgba::from),
+            p.map_or(Srgba::NONE, pixel_to_srgba),
         )))
     }
 
@@ -1689,7 +1716,9 @@ impl Graphics {
 
     // --- Text ---
 
-    #[pyo3(signature = (content, x, y, *args, max_w=None, max_h=None))]
+    /// Draws text in the fill color; `stroke_weight` also outlines it in the stroke color.
+    #[pyo3(signature = (content, x, y, *args, max_w=None, max_h=None, stroke_weight=None))]
+    #[allow(clippy::too_many_arguments)]
     pub fn text(
         &self,
         content: &str,
@@ -1698,6 +1727,7 @@ impl Graphics {
         args: &Bound<'_, pyo3::types::PyTuple>,
         max_w: Option<f32>,
         max_h: Option<f32>,
+        stroke_weight: Option<f32>,
     ) -> PyResult<()> {
         // text(content, x, y) or text(content, x, y, z) or text(content, x, y, max_w, max_h)
         let (z, mw, mh) = match args.len() {
@@ -1732,6 +1762,7 @@ impl Graphics {
                 z,
                 max_w: mw,
                 max_h: mh,
+                stroke_weight,
             },
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))

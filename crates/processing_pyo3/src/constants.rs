@@ -43,9 +43,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add!(m, NORMAL, ITALIC, BOLD, BOLD_ITALIC);
     add!(m, WORD, CHAR);
     add!(m, NEAREST, CLAMP, REPEAT, MIRROR);
-    add!(
-        m, SRGB, RGB, LINEAR, HSL, HSV, HSB, HWB, OKLAB, OKLCH, LAB, LCH, XYZ
-    );
+    add!(m, SRGB, LINEAR, HSL, HSV, HWB, OKLAB, OKLCH, LAB, LCH, XYZ);
+    add!(m, RGB, HSB);
     add!(m, ARROW, CROSS, HAND, MOVE, TEXT, WAIT);
     add!(
         m,

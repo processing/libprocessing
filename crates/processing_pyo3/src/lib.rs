@@ -1255,6 +1255,15 @@ pub mod processing_py {
             update_loop_state(|s| s.exit_requested = false);
             let exit_requested = || LOOP_STATE.with(|s| s.get().exit_requested);
 
+            // the engine starts before setup() so it can size the sketch to the display
+            if get_graphics(module)?.is_none() {
+                let asset_path = get_asset_root()?;
+                graphics::start_early(&asset_path, Some("warn"))?;
+                let sys = PyModule::import(py, "sys")?;
+                let frame = sys.getattr("_getframe")?.call1((0,))?;
+                surface::sync_display_globals(&frame.getattr("f_globals")?)?;
+            }
+
             if let Some(ref setup) = setup_fn {
                 setup.call0()?;
             }
@@ -2230,7 +2239,8 @@ pub mod processing_py {
     // --- Text ---
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (content, x, y, *args, max_w=None, max_h=None))]
+    #[pyo3(pass_module, signature = (content, x, y, *args, max_w=None, max_h=None, stroke_weight=None))]
+    #[allow(clippy::too_many_arguments)]
     fn text(
         module: &Bound<'_, PyModule>,
         content: &str,
@@ -2239,8 +2249,9 @@ pub mod processing_py {
         args: &Bound<'_, PyTuple>,
         max_w: Option<f32>,
         max_h: Option<f32>,
+        stroke_weight: Option<f32>,
     ) -> PyResult<()> {
-        graphics!(module).text(content, x, y, args, max_w, max_h)
+        graphics!(module).text(content, x, y, args, max_w, max_h, stroke_weight)
     }
 
     #[pyfunction]
