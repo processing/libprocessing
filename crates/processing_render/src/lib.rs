@@ -4,6 +4,7 @@ pub mod camera;
 pub mod ci;
 pub mod color;
 pub mod compute;
+pub mod destroy;
 pub mod geometry;
 pub mod gltf;
 pub mod graphics;
@@ -1349,9 +1350,11 @@ pub fn image_set_sampler(entity: Entity, filter: u8, wrap_x: u8, wrap_y: u8) -> 
 /// Destroy an existing image and free its resources.
 pub fn image_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(image::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(image::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -1457,9 +1460,11 @@ pub fn graphics_immediate_light(
 
 pub fn light_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(light::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(light::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -1766,9 +1771,11 @@ pub fn geometry_get_indices(entity: Entity, start: usize, end: usize) -> error::
 
 pub fn geometry_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(geometry::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(geometry::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -2126,9 +2133,11 @@ pub fn material_set_custom_blend(
 
 pub fn material_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(material::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(material::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -2590,9 +2599,11 @@ fn buffer_read_range(entity: Entity, offset: u64, len: u64) -> error::Result<Vec
 
 pub fn buffer_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(compute::destroy_buffer, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(compute::destroy_buffer, entity)
+                .unwrap()
+        })
     })
 }
 

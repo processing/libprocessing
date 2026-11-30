@@ -762,6 +762,7 @@ pub fn flush(app: &mut App, entity: Entity) -> Result<()> {
         }
     }
     graphics_mut!(app, entity).remove::<Flush>();
+    crate::destroy::run_pending(app.world_mut());
     Ok(())
 }
 
