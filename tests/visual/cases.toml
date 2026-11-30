@@ -54,6 +54,10 @@ name = "py_custom_material"
 python = "custom_material.py"
 
 [[case]]
+name = "py_custom_vertex"
+python = "custom_vertex.py"
+
+[[case]]
 name = "py_feedback"
 python = "feedback.py"
 

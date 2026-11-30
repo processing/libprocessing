@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::platform::collections::hash_map::Entry;
@@ -11,23 +12,24 @@ wesl::wesl_pkg!(lygia);
 
 use bevy::{
     asset::{AsAssetId, AssetEventSystems},
-    core_pipeline::core_3d::Opaque3d,
+    core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d},
     ecs::system::{
         SystemParamItem,
         lifetimeless::{SRes, SResMut},
     },
     material::{
-        MaterialProperties,
+        MaterialProperties, RenderPhaseType,
         descriptor::RenderPipelineDescriptor,
         key::{ErasedMaterialKey, ErasedMaterialPipelineKey, ErasedMeshPipelineKey},
         specialize::SpecializedMeshPipelineError,
     },
-    mesh::MeshVertexBufferLayoutRef,
+    mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{
-        DrawMaterial, EntitiesNeedingSpecialization, MainPassOpaqueDrawFunction,
-        MainPassTransparentDrawFunction, MaterialBindGroupAllocator, MaterialBindGroupAllocators,
-        MaterialFragmentShader, MaterialVertexShader, MeshPipelineKey, PreparedMaterial,
-        RenderMaterialBindings, RenderMaterialInstance, RenderMaterialInstances, base_specialize,
+        DrawMaterial, EntitiesNeedingSpecialization, MainPassAlphaMaskDrawFunction,
+        MainPassOpaqueDrawFunction, MainPassTransparentDrawFunction, MaterialBindGroupAllocator,
+        MaterialBindGroupAllocators, MaterialFragmentShader, MaterialVertexShader, MeshPipelineKey,
+        PreparedMaterial, RenderMaterialBindings, RenderMaterialInstance, RenderMaterialInstances,
+        base_specialize,
     },
     prelude::*,
     reflect::{PartialReflect, ReflectMut, ReflectRef, structs::Struct},
@@ -62,12 +64,28 @@ struct CustomMaterialKey {
     blend_state: Option<BlendState>,
     double_sided: Option<bool>,
     depth_write: Option<bool>,
+    instance_fill: bool,
+    vertex_inputs: u32,
+}
+
+/// The mesh attribute bevy binds at each vertex input location.
+fn vertex_attributes() -> [MeshVertexAttribute; 8] {
+    [
+        Mesh::ATTRIBUTE_POSITION,
+        Mesh::ATTRIBUTE_NORMAL,
+        Mesh::ATTRIBUTE_UV_0,
+        Mesh::ATTRIBUTE_UV_1,
+        Mesh::ATTRIBUTE_TANGENT,
+        Mesh::ATTRIBUTE_COLOR,
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        Mesh::ATTRIBUTE_JOINT_WEIGHT,
+    ]
 }
 
 fn specialize(
     _pipeline: &dyn Any,
     descriptor: &mut RenderPipelineDescriptor,
-    _layout: &MeshVertexBufferLayoutRef,
+    layout: &MeshVertexBufferLayoutRef,
     pipeline_key: ErasedMaterialPipelineKey,
 ) -> std::result::Result<(), SpecializedMeshPipelineError> {
     // the first argument is bevy's `MaterialPipeline`; the material key rides in the pipeline key
@@ -78,6 +96,27 @@ fn specialize(
         Some(false) => Some(Face::Back),
         _ => None,
     };
+    if crate::material::uses_processing_vertex(descriptor) {
+        if key.instance_fill {
+            descriptor.vertex.shader_defs.push("INSTANCE_FILL".into());
+        }
+        // a fragment stage reads a uv and a color whether or not the mesh has them
+        if !layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
+            crate::material::output_missing_colors(descriptor);
+        }
+        if !layout.0.contains(Mesh::ATTRIBUTE_UV_0) {
+            crate::material::output_missing_uvs(descriptor);
+        }
+    } else {
+        // the mesh must have every attribute the vertex stage reads
+        let read: Vec<_> = vertex_attributes()
+            .into_iter()
+            .enumerate()
+            .filter(|(location, _)| key.vertex_inputs & (1 << location) != 0)
+            .map(|(location, attribute)| attribute.at_shader_location(location as u32))
+            .collect();
+        layout.0.get_layout(&read)?;
+    }
     Ok(())
 }
 
@@ -85,18 +124,108 @@ fn specialize(
 pub struct CustomMaterial {
     pub shader: DynamicShader,
     pub shader_handle: Handle<ShaderAsset>,
+    /// the shader that reads the mesh tag as a particle index
+    pub particles_shader_handle: Handle<ShaderAsset>,
     pub has_vertex: bool,
     pub has_fragment: bool,
+    /// the vertex input locations the vertex stage reads, as bits
+    pub vertex_inputs: u32,
     pub blend_state: Option<BlendState>,
     pub alpha_mode: AlphaMode,
     pub double_sided: Option<bool>,
     pub depth_write: Option<bool>,
+    /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
+    pub instance_fill: bool,
+}
+
+/// How a draw needs a material to differ from the one the sketch made.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct VariantKey {
+    pub blend_state: Option<BlendState>,
+    pub instance_fill: bool,
+}
+
+/// Copies of materials for the draws that need them changed, kept in step with the originals.
+#[derive(Resource)]
+pub(crate) struct Variants<A: Asset> {
+    /// bumped whenever a material may have been written
+    generation: u64,
+    variants: HashMap<(AssetId<A>, VariantKey), (Handle<A>, u64)>,
+}
+
+pub(crate) type CustomVariants = Variants<CustomMaterial>;
+
+impl<A: Asset> Default for Variants<A> {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            variants: HashMap::new(),
+        }
+    }
+}
+
+impl<A: Asset + Clone> Variants<A> {
+    /// Starts a flush; `changed` is whether any material was written since the last one.
+    pub(crate) fn begin(&mut self, changed: bool, materials: &Assets<A>) {
+        if changed {
+            self.generation += 1;
+            self.variants
+                .retain(|(original, _), _| materials.contains(*original));
+        }
+    }
+
+    /// The variant of `original` for `key`, made or brought up to date as needed.
+    pub(crate) fn get(
+        &mut self,
+        materials: &mut Assets<A>,
+        original: &Handle<A>,
+        key: VariantKey,
+        apply: impl Fn(&mut A, VariantKey),
+    ) -> Option<Handle<A>> {
+        let current = self.generation;
+        let make = |source: &A| {
+            let mut variant = source.clone();
+            apply(&mut variant, key);
+            variant
+        };
+        let source = materials.get(original)?;
+        match self.variants.get_mut(&(original.id(), key)) {
+            Some((handle, generation)) => {
+                if *generation != current {
+                    let variant = make(source);
+                    if let Some(mut stale) = materials.get_mut(handle.id()) {
+                        *stale = variant;
+                    }
+                    *generation = current;
+                }
+                Some(handle.clone())
+            }
+            None => {
+                let handle = materials.add(make(source));
+                self.variants
+                    .insert((original.id(), key), (handle.clone(), current));
+                Some(handle)
+            }
+        }
+    }
+}
+
+impl CustomMaterial {
+    /// Makes this the variant a draw asked for.
+    pub(crate) fn apply_variant(&mut self, key: VariantKey) {
+        if key.blend_state.is_some() {
+            self.blend_state = key.blend_state;
+        }
+        self.instance_fill = key.instance_fill;
+    }
 }
 
 #[derive(Component)]
 pub struct Shader {
     pub module: naga::Module,
     pub shader_handle: Handle<ShaderAsset>,
+    /// the shader that reads the mesh tag as a particle index
+    pub particles_handle: Handle<ShaderAsset>,
 }
 
 /// A compiled shader and the file it was loaded from, kept so edits to the file reload it.
@@ -203,10 +332,6 @@ pub fn shader_packages() -> Vec<ShaderPackage> {
     ]
 }
 
-pub(crate) fn compile_shader(source: &str) -> Result<(String, naga::Module)> {
-    compile_shader_with_features(source, &[])
-}
-
 pub(crate) fn compile_shader_with_features(
     source: &str,
     features: &[(&str, bool)],
@@ -225,7 +350,7 @@ pub(crate) fn compile_shader_with_features(
         strip: false,
         ..Default::default()
     };
-    for (name, enabled) in features {
+    for (name, enabled) in [(TAG_IS_FILL, true)].iter().chain(features) {
         options
             .features
             .flags
@@ -239,19 +364,103 @@ pub(crate) fn compile_shader_with_features(
     Ok((wgsl, module))
 }
 
+/// The feature `processing::mesh` reads the mesh tag as a fill under.
+const TAG_IS_FILL: &str = "tag_is_fill";
+
+/// A compiled shader, and the variant for particles when it differs.
+struct Compiled {
+    wgsl: String,
+    module: naga::Module,
+    particles_wgsl: Option<String>,
+}
+
+impl Compiled {
+    fn new(source: &str, features: &[(&str, bool)]) -> Result<Self> {
+        let (wgsl, module) = compile_shader_with_features(source, features)?;
+        check_stages(&module)?;
+        // only a vertex stage can read the tag
+        let particles_wgsl = if has_stage(&module, naga::ShaderStage::Vertex) {
+            let mut features = features.to_vec();
+            features.push((TAG_IS_FILL, false));
+            let (particles_wgsl, _) = compile_shader_with_features(source, &features)?;
+            (particles_wgsl != wgsl).then_some(particles_wgsl)
+        } else {
+            None
+        };
+        Ok(Self {
+            wgsl,
+            module,
+            particles_wgsl,
+        })
+    }
+
+    fn add(self, shaders: &mut Assets<ShaderAsset>) -> Shader {
+        let shader_handle = shaders.add(ShaderAsset::from_wgsl(self.wgsl, "custom_material"));
+        let particles_handle = match self.particles_wgsl {
+            Some(wgsl) => shaders.add(ShaderAsset::from_wgsl(wgsl, "custom_material")),
+            None => shader_handle.clone(),
+        };
+        Shader {
+            module: self.module,
+            shader_handle,
+            particles_handle,
+        }
+    }
+}
+
+/// The locations a stage reads or writes, as bits.
+fn stage_locations(module: &naga::Module, stage: naga::ShaderStage, outputs: bool) -> u32 {
+    let Some(entry) = module.entry_points.iter().find(|ep| ep.stage == stage) else {
+        return 0;
+    };
+    let mut bits = 0;
+    let mut add = |ty: naga::Handle<naga::Type>, binding: &Option<naga::Binding>| {
+        if let Some(naga::Binding::Location { location, .. }) = binding {
+            bits |= 1 << location;
+        }
+        if let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner {
+            for member in members {
+                if let Some(naga::Binding::Location { location, .. }) = &member.binding {
+                    bits |= 1 << location;
+                }
+            }
+        }
+    };
+    if outputs {
+        if let Some(result) = &entry.function.result {
+            add(result.ty, &result.binding);
+        }
+    } else {
+        for argument in &entry.function.arguments {
+            add(argument.ty, &argument.binding);
+        }
+    }
+    bits
+}
+
+/// The built-in fragment stage reads the vertex color.
+const COLOR_LOCATION: u32 = 5;
+
+/// A shader with no fragment stage is paired with the built-in one.
+fn check_stages(module: &naga::Module) -> Result<()> {
+    let vertex_only = has_stage(module, naga::ShaderStage::Vertex)
+        && !has_stage(module, naga::ShaderStage::Fragment);
+    let outputs = stage_locations(module, naga::ShaderStage::Vertex, true);
+    if vertex_only && outputs & (1 << COLOR_LOCATION) == 0 {
+        return Err(ProcessingError::ShaderCompilationError(
+            "a shader with no fragment stage must output a color at @location(5)".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn create_shader(
     In(source): In<String>,
     mut commands: Commands,
     mut shaders: ResMut<Assets<ShaderAsset>>,
 ) -> Result<Entity> {
-    let (compiled_wgsl, module) = compile_shader(&source)?;
-    let shader_handle = shaders.add(ShaderAsset::from_wgsl(compiled_wgsl, "custom_material"));
-    Ok(commands
-        .spawn(Shader {
-            module,
-            shader_handle,
-        })
-        .id())
+    let shader = Compiled::new(&source, &[])?.add(&mut shaders);
+    Ok(commands.spawn(shader).id())
 }
 
 pub fn create_shader_with_features(
@@ -260,14 +469,8 @@ pub fn create_shader_with_features(
     mut shaders: ResMut<Assets<ShaderAsset>>,
 ) -> Result<Entity> {
     let feats: Vec<(&str, bool)> = features.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    let (compiled_wgsl, module) = compile_shader_with_features(&source, &feats)?;
-    let shader_handle = shaders.add(ShaderAsset::from_wgsl(compiled_wgsl, "custom_material"));
-    Ok(commands
-        .spawn(Shader {
-            module,
-            shader_handle,
-        })
-        .id())
+    let shader = Compiled::new(&source, &feats)?.add(&mut shaders);
+    Ok(commands.spawn(shader).id())
 }
 
 pub fn load_shader(In(path): In<String>, world: &mut World) -> Result<Entity> {
@@ -299,11 +502,7 @@ pub fn load_shader(In(path): In<String>, world: &mut World) -> Result<Entity> {
     }
 
     let source = shader_file_source(world.resource::<Assets<ShaderAsset>>(), handle.id())?;
-    let (compiled_wgsl, module) = compile_shader(&source)?;
-
-    let shader_handle = world
-        .resource_mut::<Assets<ShaderAsset>>()
-        .add(ShaderAsset::from_wgsl(compiled_wgsl, "custom_material"));
+    let shader = Compiled::new(&source, &[])?.add(&mut world.resource_mut::<Assets<ShaderAsset>>());
 
     world
         .get_resource_or_insert_with(ShaderFiles::default)
@@ -311,15 +510,10 @@ pub fn load_shader(In(path): In<String>, world: &mut World) -> Result<Entity> {
         .push(ShaderFile {
             file: handle,
             source,
-            compiled: shader_handle.id(),
+            compiled: shader.shader_handle.id(),
         });
 
-    Ok(world
-        .spawn(Shader {
-            module,
-            shader_handle,
-        })
-        .id())
+    Ok(world.spawn(shader).id())
 }
 
 fn shader_file_source(shaders: &Assets<ShaderAsset>, id: AssetId<ShaderAsset>) -> Result<String> {
@@ -360,9 +554,9 @@ fn reload_shaders(
             if source == entry.source {
                 continue;
             }
-            let compiled = compile_shader(&source);
+            let compiled = Compiled::new(&source, &[]);
             entry.source = source;
-            let (wgsl, module) = match compiled {
+            let compiled = match compiled {
                 Ok(compiled) => compiled,
                 Err(e) => {
                     // keep rendering the last version that compiled
@@ -372,13 +566,15 @@ fn reload_shaders(
             };
             // a new asset, not an in-place swap: pipelines built for the old
             // bindings would otherwise be recompiled against the new shader
-            let handle = shaders.add(ShaderAsset::from_wgsl(wgsl, "custom_material"));
-            let old = std::mem::replace(&mut entry.compiled, handle.id());
+            let new = compiled.add(&mut shaders);
+            let module = new.module.clone();
+            let old = std::mem::replace(&mut entry.compiled, new.shader_handle.id());
 
             for mut program in &mut programs {
                 if program.shader_handle.id() == old {
                     program.module = module.clone();
-                    program.shader_handle = handle.clone();
+                    program.shader_handle = new.shader_handle.clone();
+                    program.particles_handle = new.particles_handle.clone();
                 }
             }
 
@@ -394,7 +590,7 @@ fn reload_shaders(
                 let Ok(mut shader) = DynamicShader::new(module.clone()) else {
                     continue;
                 };
-                shader.init();
+                init_material_fields(&mut shader);
                 // carry over every value whose uniform survived the edit
                 for i in 0..material.shader.field_len() {
                     if let Some(name) = material.shader.name_at(i)
@@ -405,9 +601,11 @@ fn reload_shaders(
                     }
                 }
                 material.shader = shader;
-                material.shader_handle = handle.clone();
+                material.shader_handle = new.shader_handle.clone();
+                material.particles_shader_handle = new.particles_handle.clone();
                 material.has_vertex = has_stage(&module, naga::ShaderStage::Vertex);
                 material.has_fragment = has_stage(&module, naga::ShaderStage::Fragment);
+                material.vertex_inputs = stage_locations(&module, naga::ShaderStage::Vertex, false);
             }
         }
     }
@@ -416,6 +614,22 @@ fn reload_shaders(
 pub fn destroy_shader(In(entity): In<Entity>, mut commands: Commands) -> Result<()> {
     commands.entity(entity).despawn();
     Ok(())
+}
+
+/// The bind group a material's own parameters live in.
+const MATERIAL_GROUP: u32 = 3;
+
+/// Gives the material's parameters their defaults; the engine's bindings are not its to set.
+fn init_material_fields(shader: &mut DynamicShader) {
+    let names: Vec<String> = shader
+        .reflection()
+        .parameters()
+        .filter(|p| p.group() == MATERIAL_GROUP)
+        .filter_map(|p| p.name().map(str::to_string))
+        .collect();
+    for name in names {
+        shader.field_mut(&name);
+    }
 }
 
 pub fn create_custom(
@@ -433,17 +647,20 @@ pub fn create_custom(
 
     let mut shader = DynamicShader::new(program.module.clone())
         .map_err(|e| ProcessingError::ShaderCompilationError(e.to_string()))?;
-    shader.init();
+    init_material_fields(&mut shader);
 
     let material = CustomMaterial {
         shader,
         shader_handle: program.shader_handle.clone(),
+        particles_shader_handle: program.particles_handle.clone(),
         has_vertex,
         has_fragment,
+        vertex_inputs: stage_locations(&program.module, naga::ShaderStage::Vertex, false),
         blend_state: None,
         alpha_mode: AlphaMode::Opaque,
         double_sided: None,
         depth_write: None,
+        instance_fill: true,
     };
     let handle = custom_materials.add(material);
     Ok(commands.spawn(UntypedMaterial(handle.untyped())).id())
@@ -691,7 +908,11 @@ impl Plugin for CustomMaterialPlugin {
         app.init_asset::<CustomMaterial>()
             .add_plugins(ErasedRenderAssetPlugin::<CustomMaterial>::default())
             .init_resource::<ShaderFiles>()
-            .add_systems(Update, reload_shaders)
+            .init_resource::<CustomVariants>()
+            .add_systems(
+                Update,
+                reload_shaders.before(crate::render::flush_draw_commands),
+            )
             .add_systems(
                 PostUpdate,
                 check_entities_needing_specialization.after(AssetEventSystems),
@@ -740,6 +961,8 @@ impl ErasedRenderAsset for CustomMaterial {
     type ErasedAsset = PreparedMaterial;
     type Param = (
         SRes<DrawFunctions<Opaque3d>>,
+        SRes<DrawFunctions<AlphaMask3d>>,
+        SRes<DrawFunctions<Transparent3d>>,
         SRes<AssetServer>,
         SRes<RenderDevice>,
         SResMut<MaterialBindGroupAllocators>,
@@ -753,6 +976,8 @@ impl ErasedRenderAsset for CustomMaterial {
         asset_id: AssetId<Self::SourceAsset>,
         (
             opaque_draw_functions,
+            alpha_mask_draw_functions,
+            transparent_draw_functions,
             _asset_server,
             render_device,
             bind_group_allocators,
@@ -763,12 +988,12 @@ impl ErasedRenderAsset for CustomMaterial {
     ) -> std::result::Result<Self::ErasedAsset, PrepareAssetError<Self::SourceAsset>> {
         let reflection = source_asset.shader.reflection();
 
-        let layout_entries = reflection.bind_group_layout(3);
+        let layout_entries = reflection.bind_group_layout(MATERIAL_GROUP);
         let bind_group_layout =
             BindGroupLayoutDescriptor::new("custom_material_bind_group", &layout_entries);
 
         let bindings = reflection.create_bindings(
-            3,
+            MATERIAL_GROUP,
             &source_asset.shader,
             render_device,
             gpu_images,
@@ -795,37 +1020,67 @@ impl ErasedRenderAsset for CustomMaterial {
                 .insert(bind_group_allocator.allocate_unprepared(unprepared, &bind_group_layout)),
         };
 
-        let draw_function = opaque_draw_functions.read().id::<DrawMaterial>();
+        // a draw function id only means something in its own phase
+        let opaque_draw = opaque_draw_functions.read().id::<DrawMaterial>();
+        let alpha_mask_draw = alpha_mask_draw_functions.read().id::<DrawMaterial>();
+        let transparent_draw = transparent_draw_functions.read().id::<DrawMaterial>();
 
         let blend_state = source_asset.blend_state;
+        let shader_handle = if source_asset.instance_fill {
+            &source_asset.shader_handle
+        } else {
+            &source_asset.particles_shader_handle
+        };
+        // A custom blend forces the sorted transparent phase (an arbitrary
+        // blend equation can't be assumed commutative); otherwise honor the
+        // explicitly-set alpha mode.
+        let alpha_mode = if blend_state.is_some() {
+            AlphaMode::Blend
+        } else {
+            source_asset.alpha_mode
+        };
         let mut properties = MaterialProperties {
             mesh_pipeline_key_bits: ErasedMeshPipelineKey::new(MeshPipelineKey::empty()),
             base_specialize: Some(base_specialize),
             material_layout: Some(bind_group_layout),
             material_key: ErasedMaterialKey::new(CustomMaterialKey {
-                shader: source_asset.shader_handle.id(),
+                shader: shader_handle.id(),
                 blend_state,
                 double_sided: source_asset.double_sided,
                 depth_write: source_asset.depth_write,
+                instance_fill: source_asset.instance_fill,
+                vertex_inputs: source_asset.vertex_inputs,
             }),
             user_specialize: Some(specialize),
-            // A custom blend forces the sorted transparent phase (an arbitrary
-            // blend equation can't be assumed commutative); otherwise honor the
-            // explicitly-set alpha mode.
-            alpha_mode: if blend_state.is_some() {
+            alpha_mode,
+            render_phase_type: match alpha_mode {
                 AlphaMode::Blend
-            } else {
-                source_asset.alpha_mode
+                | AlphaMode::Premultiplied
+                | AlphaMode::Add
+                | AlphaMode::Multiply => RenderPhaseType::Transparent,
+                AlphaMode::Mask(_) => RenderPhaseType::AlphaMask,
+                AlphaMode::Opaque | AlphaMode::AlphaToCoverage => RenderPhaseType::Opaque,
             },
             ..Default::default()
         };
-        properties.add_draw_function(MainPassOpaqueDrawFunction, draw_function);
-        properties.add_draw_function(MainPassTransparentDrawFunction, draw_function);
+        properties.add_draw_function(MainPassOpaqueDrawFunction, opaque_draw);
+        properties.add_draw_function(MainPassAlphaMaskDrawFunction, alpha_mask_draw);
+        properties.add_draw_function(MainPassTransparentDrawFunction, transparent_draw);
         if source_asset.has_vertex {
-            properties.add_shader(MaterialVertexShader, source_asset.shader_handle.clone());
+            properties.add_shader(MaterialVertexShader, shader_handle.clone());
+        } else {
+            properties.add_shader(
+                MaterialVertexShader,
+                crate::material::PROCESSING_VERTEX_SHADER,
+            );
         }
         if source_asset.has_fragment {
-            properties.add_shader(MaterialFragmentShader, source_asset.shader_handle.clone());
+            properties.add_shader(MaterialFragmentShader, shader_handle.clone());
+        } else if source_asset.has_vertex {
+            properties.add_shader(
+                MaterialFragmentShader,
+                crate::material::PROCESSING_FRAGMENT_SHADER,
+            );
         }
 
         Ok(PreparedMaterial {
@@ -910,5 +1165,124 @@ fn check_entities_needing_specialization(
     }
     for entity in removed_material.read() {
         entities.removed.push(entity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: &str = "
+        @group(3) @binding(0) var<uniform> tint: vec4<f32>;
+        @fragment
+        fn fragment() -> @location(0) vec4<f32> {
+            return tint;
+        }
+    ";
+
+    fn material() -> CustomMaterial {
+        let (_, module) = compile_shader_with_features(SOURCE, &[]).unwrap();
+        let mut shader = DynamicShader::new(module).unwrap();
+        init_material_fields(&mut shader);
+        CustomMaterial {
+            shader,
+            shader_handle: Handle::default(),
+            particles_shader_handle: Handle::default(),
+            has_vertex: false,
+            has_fragment: true,
+            vertex_inputs: 0,
+            blend_state: None,
+            alpha_mode: AlphaMode::Opaque,
+            double_sided: None,
+            depth_write: None,
+            instance_fill: true,
+        }
+    }
+
+    const PARTICLES: VariantKey = VariantKey {
+        blend_state: None,
+        instance_fill: false,
+    };
+
+    #[test]
+    fn a_variant_is_reused_until_a_material_changes() {
+        let mut materials = Assets::<CustomMaterial>::default();
+        let original = materials.add(material());
+        let mut variants = CustomVariants::default();
+
+        variants.begin(true, &materials);
+        let first = variants
+            .get(
+                &mut materials,
+                &original,
+                PARTICLES,
+                CustomMaterial::apply_variant,
+            )
+            .unwrap();
+        assert!(!materials.get(&first).unwrap().instance_fill);
+
+        variants.begin(false, &materials);
+        let second = variants
+            .get(
+                &mut materials,
+                &original,
+                PARTICLES,
+                CustomMaterial::apply_variant,
+            )
+            .unwrap();
+        assert_eq!(first.id(), second.id());
+        assert_eq!(materials.len(), 2);
+    }
+
+    #[test]
+    fn a_variant_follows_its_original() {
+        let mut materials = Assets::<CustomMaterial>::default();
+        let original = materials.add(material());
+        let mut variants = CustomVariants::default();
+        variants.begin(true, &materials);
+        let variant = variants
+            .get(
+                &mut materials,
+                &original,
+                PARTICLES,
+                CustomMaterial::apply_variant,
+            )
+            .unwrap();
+
+        materials.get_mut(&original).unwrap().double_sided = Some(false);
+        variants.begin(true, &materials);
+        let synced = variants
+            .get(
+                &mut materials,
+                &original,
+                PARTICLES,
+                CustomMaterial::apply_variant,
+            )
+            .unwrap();
+
+        assert_eq!(variant.id(), synced.id());
+        let synced = materials.get(&synced).unwrap();
+        assert_eq!(synced.double_sided, Some(false));
+        assert!(!synced.instance_fill, "the override survives the sync");
+    }
+
+    #[test]
+    fn variants_go_with_their_original() {
+        let mut materials = Assets::<CustomMaterial>::default();
+        let original = materials.add(material());
+        let mut variants = CustomVariants::default();
+        variants.begin(true, &materials);
+        variants
+            .get(
+                &mut materials,
+                &original,
+                PARTICLES,
+                CustomMaterial::apply_variant,
+            )
+            .unwrap();
+
+        materials.remove(&original);
+        variants.begin(true, &materials);
+        assert!(variants.variants.is_empty());
     }
 }

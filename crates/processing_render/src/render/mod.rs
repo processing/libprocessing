@@ -17,7 +17,7 @@ use bevy::{
     },
     ecs::{query::Has, system::SystemParam},
     math::{Affine2, Affine3A, Vec3A},
-    mesh::PrimitiveTopology,
+    mesh::{MeshTag, PrimitiveTopology, VertexAttributeValues},
     pbr::gpu_instance_batch::GpuBatchedMesh3d,
     pbr::wireframe::{WireframeMaterial, WireframeTopology},
     prelude::*,
@@ -44,7 +44,7 @@ use crate::{
     image::Image,
     light::ProcessingLight,
     material::ProcessingMaterial,
-    material::custom::CustomMaterial,
+    material::custom::{CustomMaterial, CustomVariants, VariantKey},
     particles::{Particles, ParticlesDraw},
     render::{material::UntypedMaterial, primitive::rect},
     text::font::TextContext,
@@ -76,6 +76,7 @@ pub struct RenderResources<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<ProcessingExtendedMaterial>>,
     custom_materials: ResMut<'w, Assets<CustomMaterial>>,
+    custom_variants: ResMut<'w, CustomVariants>,
     line_materials: Res<'w, LineMaterials>,
     line_material_assets: ResMut<'w, Assets<LineMaterial>>,
     wireframe_materials: ResMut<'w, Assets<WireframeMaterial>>,
@@ -277,6 +278,10 @@ pub fn flush_draw_commands(
     >,
     p_lights: Query<(&ProcessingLight, &Transform)>,
 ) {
+    let materials_changed = res.custom_materials.is_changed();
+    res.custom_variants
+        .begin(materials_changed, &res.custom_materials);
+
     for (
         graphics_entity,
         mut cmd_buffer,
@@ -1211,11 +1216,8 @@ pub fn flush_draw_commands(
                                     warn!("Could not find material for entity {:?}", mat_entity);
                                     continue;
                                 };
-                                clone_custom_material_with_blend(
-                                    &mut res.custom_materials,
-                                    &untyped.0,
-                                    *blend_state,
-                                )
+                                // a particle's tag is not a fill
+                                material_variant(&mut res, &untyped.0, *blend_state, false)
                             }
                             _ => material_key
                                 .to_material(&mut res.materials, sort_bias(batch.draw_index)),
@@ -1627,6 +1629,7 @@ fn spawn_mesh(
     // the matrix is baked into the vertices
     let transform = Transform::from_xyz(0.0, 0.0, z_offset);
 
+    let mut custom_shader = false;
     let material_handle = match key {
         MaterialKey::Custom {
             entity,
@@ -1636,18 +1639,23 @@ fn spawn_mesh(
                 warn!("Custom material entity {:?} not found", entity);
                 return;
             };
-            clone_custom_material_with_blend(&mut res.custom_materials, &untyped.0, *blend_state)
+            custom_shader = is_custom_shader(&untyped.0);
+            material_variant(res, &untyped.0, *blend_state, true)
         }
         _ => key.to_material(&mut res.materials, sort_bias(batch.draw_index)),
     };
 
-    res.commands.spawn((
+    let mut entity = res.commands.spawn((
         Mesh3d(mesh_handle),
         UntypedMaterial(material_handle),
         FlushTransient(batch.graphics_entity),
         transform,
         batch.render_layers.clone(),
     ));
+    if custom_shader {
+        // the vertices carry the fill
+        entity.insert(MeshTag(WHITE_FILL));
+    }
 }
 
 fn needs_batch(batch: &BatchState, state: &RenderState, material_key: &MaterialKey) -> bool {
@@ -1729,25 +1737,39 @@ fn apply_shape_mode(mode: ShapeMode, a: f32, b: f32, c: f32, d: f32) -> (f32, f3
     }
 }
 
-fn clone_custom_material_with_blend(
-    custom_materials: &mut Assets<CustomMaterial>,
+/// Whether a user material is a custom shader, not a built-in material kind.
+fn is_custom_shader(material: &UntypedHandle) -> bool {
+    material.type_id() == std::any::TypeId::of::<CustomMaterial>()
+}
+
+/// The custom material as a draw needs it; the original when nothing differs.
+/// A sketch's custom material as a draw needs it; the original when nothing differs.
+fn material_variant(
+    res: &mut RenderResources,
     original: &UntypedHandle,
     blend_state: Option<BlendState>,
+    instance_fill: bool,
 ) -> UntypedHandle {
-    match blend_state {
-        None => original.clone(),
-        Some(bs) => {
-            let Ok(handle) = original.clone().try_typed::<CustomMaterial>() else {
-                return original.clone();
-            };
-            let Some(original_mat) = custom_materials.get(&handle) else {
-                return original.clone();
-            };
-            let mut variant = original_mat.clone();
-            variant.blend_state = Some(bs);
-            custom_materials.add(variant).untyped()
-        }
+    let Ok(handle) = original.clone().try_typed::<CustomMaterial>() else {
+        return original.clone();
+    };
+    let Some(material) = res.custom_materials.get(&handle) else {
+        return original.clone();
+    };
+    if blend_state.is_none() && material.instance_fill == instance_fill {
+        return original.clone();
     }
+    let key = VariantKey {
+        blend_state,
+        instance_fill,
+    };
+    let variant = res.custom_variants.get(
+        &mut res.custom_materials,
+        &handle,
+        key,
+        CustomMaterial::apply_variant,
+    );
+    variant.map_or_else(|| original.clone(), Handle::untyped)
 }
 
 fn material_key_with_color(
@@ -2101,22 +2123,54 @@ enum MeshPaint {
     Lines,
 }
 
-/// The key and mesh tag for a fill carried per instance as 8-bit sRGB, if it can be.
-fn instance_fill(key: MaterialKey, fill: Color, quantize: bool) -> (MaterialKey, Option<u32>) {
+/// A white opaque fill as a mesh tag.
+const WHITE_FILL: u32 = u32::MAX;
+
+/// A fill as a mesh tag: sRGB8 RGBA with red in the low byte.
+fn pack_fill(fill: Color) -> u32 {
+    u32::from_le_bytes(fill.to_srgba().to_u8_array())
+}
+
+/// The fill as a mesh tag, if 8-bit sRGB can carry it.
+fn fill_tag(fill: Color, quantize: bool) -> Option<u32> {
     let srgba = fill.to_srgba();
     let components = srgba.to_f32_array();
     if components.iter().any(|c| !(0.0..=1.0).contains(c)) {
-        return (key, None);
+        return None;
     }
     let bytes = srgba.to_u8_array();
     let exact = components
         .iter()
         .zip(bytes)
         .all(|(c, b)| (c - b as f32 / 255.0).abs() < 1e-4);
-    if !exact && !quantize {
-        return (key, None);
+    (exact || quantize).then(|| pack_fill(fill))
+}
+
+/// A copy of the mesh with the fill multiplied into its vertex colors.
+fn mesh_with_fill(mesh: &Mesh, fill: Color) -> Mesh {
+    let fill = fill.to_linear().to_f32_array();
+    let mut mesh = mesh.clone();
+    match mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR) {
+        Some(VertexAttributeValues::Float32x4(colors)) => {
+            for color in colors {
+                for (channel, fill) in color.iter_mut().zip(fill) {
+                    *channel *= fill;
+                }
+            }
+        }
+        _ => {
+            let colors = vec![fill; mesh.count_vertices()];
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        }
     }
-    let tag = u32::from_le_bytes(bytes);
+    mesh
+}
+
+/// The key and mesh tag for a fill carried per instance as 8-bit sRGB, if it can be.
+fn instance_fill(key: MaterialKey, fill: Color, quantize: bool) -> (MaterialKey, Option<u32>) {
+    let Some(tag) = fill_tag(fill, quantize) else {
+        return (key, None);
+    };
     match key {
         MaterialKey::Color { .. } => (key, Some(tag)),
         MaterialKey::Pbr { .. } => {
@@ -2144,6 +2198,7 @@ fn draw_mesh3d(
     if res.meshes.get(&draw.mesh).is_some_and(mesh_is_empty) {
         return;
     }
+    let mut mesh = draw.mesh;
 
     let (color, stroke) = match draw.paint {
         MeshPaint::Surface { edges } => {
@@ -2168,12 +2223,19 @@ fn draw_mesh3d(
                     warn!("Custom material entity {:?} not found", entity);
                     return;
                 };
-                let material = clone_custom_material_with_blend(
-                    &mut res.custom_materials,
-                    &untyped.0,
-                    state.style.blend_state,
-                );
-                (Some(material), None)
+                let material = material_variant(res, &untyped.0, state.style.blend_state, true);
+                let tag = if !is_custom_shader(&untyped.0) {
+                    None
+                } else if let Some(tag) = fill_tag(color, draws.quantize_fill) {
+                    Some(tag)
+                } else {
+                    // a fill 8-bit sRGB cannot carry is baked into the vertex colors
+                    if let Some(filled) = res.meshes.get(&mesh).map(|m| mesh_with_fill(m, color)) {
+                        mesh = res.meshes.add(filled);
+                    }
+                    Some(WHITE_FILL)
+                };
+                (Some(material), tag)
             }
             style_key => {
                 let textured_translucent = matches!(
@@ -2255,7 +2317,7 @@ fn draw_mesh3d(
         &mut res.commands,
         batch.graphics_entity,
         PooledDraw {
-            mesh: draw.mesh,
+            mesh,
             material,
             tag,
             wireframe,
