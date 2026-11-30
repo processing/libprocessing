@@ -631,8 +631,8 @@ pub extern "C" fn processing_set_blend_mode(graphics_id: u64, mode: u8) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
     error::check(|| {
-        let blend_state = processing::prelude::BlendMode::try_from(mode)?.to_blend_state();
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend_state))
+        let blend = processing::prelude::BlendMode::try_from(mode)?.to_blend();
+        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend))
     });
 }
 
@@ -652,7 +652,10 @@ pub extern "C" fn processing_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(Some(blend_state)))
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::BlendMode(Some(Blend::Equation(blend_state))),
+        )
     });
 }
 
@@ -2986,9 +2989,31 @@ pub extern "C" fn processing_material(window_id: u64, mat_id: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn processing_material_set_alpha_mode(mat_id: u64, mode: u8, cutoff: f32) {
+pub extern "C" fn processing_material_set_mask(mat_id: u64, cutoff: f32) {
     error::clear_error();
-    error::check(|| material_set_alpha_mode(Entity::from_bits(mat_id), mode, cutoff));
+    error::check(|| material_set_mask(Entity::from_bits(mat_id), Some(cutoff)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_no_mask(mat_id: u64) {
+    error::clear_error();
+    error::check(|| material_set_mask(Entity::from_bits(mat_id), None));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_set_blend_mode(mat_id: u64, mode: u8) {
+    error::clear_error();
+    error::check(|| {
+        let blend = processing::prelude::BlendMode::try_from(mode)?.to_material_blend();
+        material_set_blend_mode(Entity::from_bits(mat_id), Some(blend))
+    });
+}
+
+/// The material follows the current blend mode again.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_no_blend_mode(mat_id: u64) {
+    error::clear_error();
+    error::check(|| material_set_blend_mode(Entity::from_bits(mat_id), None));
 }
 
 #[unsafe(no_mangle)]
@@ -3024,7 +3049,10 @@ pub extern "C" fn processing_material_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        material_set_custom_blend(Entity::from_bits(mat_id), blend_state)
+        material_set_blend_mode(
+            Entity::from_bits(mat_id),
+            Some(Blend::Equation(blend_state)),
+        )
     });
 }
 

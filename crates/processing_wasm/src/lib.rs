@@ -361,8 +361,8 @@ pub fn js_shear_y(graphics_id: u64, angle: f32) -> Result<(), JsValue> {
 pub fn js_set_blend_mode(graphics_id: u64, mode: u8) -> Result<(), JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     check((|| {
-        let blend_state = processing::prelude::BlendMode::try_from(mode)?.to_blend_state();
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend_state))
+        let blend = processing::prelude::BlendMode::try_from(mode)?.to_blend();
+        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend))
     })())
 }
 
@@ -381,7 +381,10 @@ pub fn js_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(Some(blend_state)))
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::BlendMode(Some(Blend::Equation(blend_state))),
+        )
     })())
 }
 

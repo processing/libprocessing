@@ -75,7 +75,16 @@ pub fn resolve_filter(
         return resolve_user_filter(shader.entity, args, kwargs);
     }
 
-    let Ok(kind_u8) = kind.extract::<u8>() else {
+    // `OPAQUE` is one constant, shared with `blend_mode()`
+    let opaque = kind
+        .extract::<PyRef<crate::graphics::PyBlendMode>>()
+        .is_ok_and(|mode| mode.is_opaque());
+    let kind_u8 = if opaque {
+        Ok(OPAQUE_U8)
+    } else {
+        kind.extract::<u8>()
+    };
+    let Ok(kind_u8) = kind_u8 else {
         return Err(PyTypeError::new_err(
             "filter(): first argument must be a filter constant (INVERT, GRAY, ...) or a Shader",
         ));

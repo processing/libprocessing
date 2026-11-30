@@ -294,6 +294,7 @@ fn gltf_material_to_standard(m: &GltfMaterial) -> StandardMaterial {
         cull_mode: m.cull_mode,
         unlit: m.unlit,
         alpha_mode: m.alpha_mode,
+        alpha_cutoff: m.alpha_cutoff,
         uv_transform: m.uv_transform,
         ..default()
     }
@@ -331,11 +332,7 @@ pub fn material(
         .resource_mut::<Assets<ProcessingExtendedMaterial>>()
         .add(ExtendedMaterial {
             base: standard,
-            extension: ProcessingMaterial {
-                blend_state: None,
-                depth_write: None,
-                instance_fill: false,
-            },
+            extension: ProcessingMaterial::default(),
         });
     let entity = world.spawn(UntypedMaterial(handle.untyped())).id();
     Ok(entity)

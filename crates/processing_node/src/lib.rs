@@ -485,8 +485,8 @@ pub fn js_shear_y(graphics_id: BigInt, angle: f64) -> Result<()> {
 pub fn js_set_blend_mode(graphics_id: BigInt, mode: u8) -> Result<()> {
     let graphics = ent(graphics_id);
     check((|| {
-        let blend_state = BlendMode::try_from(mode)?.to_blend_state();
-        graphics_record_command(graphics, DrawCommand::BlendMode(blend_state))
+        let blend = BlendMode::try_from(mode)?.to_blend();
+        graphics_record_command(graphics, DrawCommand::BlendMode(blend))
     })())
 }
 
@@ -505,7 +505,10 @@ pub fn js_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        graphics_record_command(graphics, DrawCommand::BlendMode(Some(blend_state)))
+        graphics_record_command(
+            graphics,
+            DrawCommand::BlendMode(Some(Blend::Equation(blend_state))),
+        )
     })())
 }
 
@@ -2088,9 +2091,29 @@ pub fn js_material(graphics_id: BigInt, mat_id: BigInt) -> Result<()> {
     record(graphics_id, DrawCommand::Material(ent(mat_id)))
 }
 
-#[napi(js_name = "materialSetAlphaMode")]
-pub fn js_material_set_alpha_mode(mat_id: BigInt, mode: u8, cutoff: f64) -> Result<()> {
-    check(material_set_alpha_mode(ent(mat_id), mode, cutoff as f32))
+#[napi(js_name = "materialSetMask")]
+pub fn js_material_set_mask(mat_id: BigInt, cutoff: f64) -> Result<()> {
+    check(material_set_mask(ent(mat_id), Some(cutoff as f32)))
+}
+
+#[napi(js_name = "materialNoMask")]
+pub fn js_material_no_mask(mat_id: BigInt) -> Result<()> {
+    check(material_set_mask(ent(mat_id), None))
+}
+
+#[napi(js_name = "materialSetBlendMode")]
+pub fn js_material_set_blend_mode(mat_id: BigInt, mode: u8) -> Result<()> {
+    let mat = ent(mat_id);
+    check((|| {
+        let blend = BlendMode::try_from(mode)?.to_material_blend();
+        material_set_blend_mode(mat, Some(blend))
+    })())
+}
+
+/// The material follows the current blend mode again.
+#[napi(js_name = "materialNoBlendMode")]
+pub fn js_material_no_blend_mode(mat_id: BigInt) -> Result<()> {
+    check(material_set_blend_mode(ent(mat_id), None))
 }
 
 #[napi(js_name = "materialSetDoubleSided")]
@@ -2123,7 +2146,7 @@ pub fn js_material_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        material_set_custom_blend(mat, blend_state)
+        material_set_blend_mode(mat, Some(Blend::Equation(blend_state)))
     })())
 }
 

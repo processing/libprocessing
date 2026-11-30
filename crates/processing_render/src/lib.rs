@@ -2121,10 +2121,11 @@ pub fn material_set(
     })
 }
 
-pub fn material_set_alpha_mode(entity: Entity, mode: u8, cutoff: f32) -> error::Result<()> {
+/// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
+pub fn material_set_mask(entity: Entity, cutoff: Option<f32>) -> error::Result<()> {
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(material::set_alpha_mode, (entity, mode, cutoff))
+            .run_system_cached_with(material::set_mask, (entity, cutoff))
             .unwrap()
     })
 }
@@ -2153,13 +2154,14 @@ pub fn material_set_depth_write(entity: Entity, value: bool) -> error::Result<()
     })
 }
 
-pub fn material_set_custom_blend(
+/// How a material combines with what is behind it; `None` follows the current blend mode.
+pub fn material_set_blend_mode(
     entity: Entity,
-    blend: bevy::render::render_resource::BlendState,
+    blend: Option<render::command::Blend>,
 ) -> error::Result<()> {
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(material::set_custom_blend, (entity, blend))
+            .run_system_cached_with(material::set_blend_mode, (entity, blend))
             .unwrap()
     })
 }

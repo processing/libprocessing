@@ -232,14 +232,15 @@ fn cuda_import_from_interface(
 #[pyclass(name = "BlendMode", from_py_object)]
 #[derive(Clone)]
 pub struct PyBlendMode {
-    pub(crate) blend_state: Option<bevy::render::render_resource::BlendState>,
+    /// `None` is `BLEND`, the default
+    pub(crate) blend: Option<Blend>,
     name: Option<&'static str>,
 }
 
 impl PyBlendMode {
     pub(crate) fn from_preset(mode: BlendMode) -> Self {
         Self {
-            blend_state: mode.to_blend_state(),
+            blend: mode.to_blend(),
             name: Some(mode.name()),
         }
     }
@@ -247,7 +248,22 @@ impl PyBlendMode {
     /// The composite-shader mode code (the `BlendMode` discriminant) for this
     /// blend mode, or `None` for custom modes with no named preset.
     pub(crate) fn composite_mode(&self) -> Option<u32> {
-        self.name.and_then(BlendMode::from_name).map(|m| m as u32)
+        self.name
+            .and_then(BlendMode::from_name)
+            // the compositor has no code past `REPLACE`
+            .filter(|m| *m as u32 <= BlendMode::Replace as u32)
+            .map(|m| m as u32)
+    }
+
+    /// What a material set to this mode does; `BLEND` always alpha blends there.
+    pub(crate) fn material_blend(&self) -> Blend {
+        self.blend.unwrap_or(Blend::Equation(
+            bevy::render::render_resource::BlendState::ALPHA_BLENDING,
+        ))
+    }
+
+    pub(crate) fn is_opaque(&self) -> bool {
+        self.blend == Some(Blend::Opaque)
     }
 }
 
@@ -268,7 +284,7 @@ impl PyBlendMode {
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Ok(Self {
-            blend_state: Some(blend_state),
+            blend: Some(Blend::Equation(blend_state)),
             name: None,
         })
     }
@@ -2670,7 +2686,7 @@ impl Graphics {
     }
 
     pub fn blend_mode(&self, mode: &PyBlendMode) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::BlendMode(mode.blend_state))
+        graphics_record_command(self.entity, DrawCommand::BlendMode(mode.blend))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 

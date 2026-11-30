@@ -88,6 +88,10 @@ name = "py_lights"
 python = "lights.py"
 
 [[case]]
+name = "py_mask"
+python = "mask.py"
+
+[[case]]
 name = "py_materials"
 python = "materials.py"
 

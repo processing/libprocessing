@@ -2,7 +2,8 @@ pub mod custom;
 pub mod pbr;
 
 use crate::compute;
-use crate::render::material::UntypedMaterial;
+use crate::render::command::Blend;
+use crate::render::material::{UntypedMaterial, blended_alpha_mode};
 use crate::shader_value::ShaderValue;
 use bevy::material::descriptor::RenderPipelineDescriptor;
 use bevy::material::specialize::SpecializedMeshPipelineError;
@@ -30,6 +31,7 @@ impl Plugin for ProcessingMaterialPlugin {
     fn build(&self, app: &mut App) {
         crate::internal_shader!(app, PROCESSING_VERTEX_SHADER, "vertex.wesl");
         crate::internal_shader!(app, PROCESSING_FRAGMENT_SHADER, "fragment.wesl");
+        app.init_resource::<custom::Variants<PbrMaterial>>();
         app.add_plugins(bevy::pbr::MaterialPlugin::<
             ExtendedMaterial<StandardMaterial, ProcessingMaterial>,
         >::default());
@@ -62,9 +64,8 @@ pub fn create_pbr(
             ..default()
         },
         extension: ProcessingMaterial {
-            blend_state: None,
-            depth_write: None,
-            instance_fill: false,
+            inherit_blend: true,
+            ..default()
         },
     });
     commands.spawn(UntypedMaterial(handle.untyped())).id()
@@ -198,36 +199,29 @@ fn edit_material(
     Err(ProcessingError::MaterialNotFound)
 }
 
-fn resolve_alpha_mode(mode: u8, cutoff: f32) -> error::Result<AlphaMode> {
-    Ok(match mode {
-        0 => AlphaMode::Opaque,
-        1 => AlphaMode::Mask(cutoff),
-        2 => AlphaMode::Blend,
-        3 => AlphaMode::Premultiplied,
-        4 => AlphaMode::Add,
-        5 => AlphaMode::Multiply,
-        _ => {
-            return Err(ProcessingError::InvalidArgument(format!(
-                "unknown alpha_mode value: {mode}"
-            )));
-        }
-    })
-}
-
 fn set_base_double_sided(base: &mut StandardMaterial, value: bool) {
     base.double_sided = value;
     base.cull_mode = if value { None } else { Some(Face::Back) };
 }
 
-pub fn set_alpha_mode(
-    In((entity, mode, cutoff)): In<(Entity, u8, f32)>,
+/// Changes a copy of a built-in material into what a draw needs.
+pub(crate) fn apply_pbr_variant(material: &mut PbrMaterial, key: custom::VariantKey) {
+    material.extension.instance_fill = key.instance_fill;
+    // without a blend mode to follow, the material keeps its own
+    if key.blend_state.is_some() {
+        material.extension.blend_state = key.blend_state;
+        material.base.alpha_mode = blended_alpha_mode(key.blend_state, false);
+    }
+}
+
+/// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
+pub fn set_mask(
+    In((entity, cutoff)): In<(Entity, Option<f32>)>,
     material_handles: Query<&UntypedMaterial>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
-    let alpha_mode = resolve_alpha_mode(mode, cutoff)?;
-    let opaque = matches!(alpha_mode, AlphaMode::Opaque);
     edit_material(
         entity,
         &material_handles,
@@ -236,18 +230,11 @@ pub fn set_alpha_mode(
         &mut custom,
         |m| {
             match m {
-                MaterialMut::Pbr(mat) => {
-                    mat.base.alpha_mode = alpha_mode;
-                    if opaque {
-                        mat.extension.blend_state = None;
-                    }
-                }
-                MaterialMut::Particles(mat) => mat.base.alpha_mode = alpha_mode,
+                MaterialMut::Pbr(mat) => mat.base.alpha_cutoff = cutoff,
+                MaterialMut::Particles(mat) => mat.base.alpha_cutoff = cutoff,
                 MaterialMut::Custom(mat) => {
-                    mat.alpha_mode = alpha_mode;
-                    if opaque {
-                        mat.blend_state = None;
-                    }
+                    mat.mask = cutoff;
+                    custom::apply_mask(mat);
                 }
             }
             Ok(())
@@ -338,13 +325,18 @@ pub fn set_depth_write(
     )
 }
 
-pub fn set_custom_blend(
-    In((entity, blend)): In<(Entity, BlendState)>,
+/// How a material combines with what is behind it; `None` follows the current blend mode.
+pub fn set_blend_mode(
+    In((entity, blend)): In<(Entity, Option<Blend>)>,
     material_handles: Query<&UntypedMaterial>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
+    let blend_state = match blend {
+        Some(Blend::Equation(blend_state)) => Some(blend_state),
+        Some(Blend::Opaque) | None => None,
+    };
     edit_material(
         entity,
         &material_handles,
@@ -353,16 +345,18 @@ pub fn set_custom_blend(
         &mut custom,
         |m| match m {
             MaterialMut::Pbr(mat) => {
-                mat.extension.blend_state = Some(blend);
-                mat.base.alpha_mode = AlphaMode::Blend;
+                mat.extension.inherit_blend = blend.is_none();
+                mat.extension.blend_state = blend_state;
+                mat.base.alpha_mode = blended_alpha_mode(blend_state, false);
                 Ok(())
             }
             MaterialMut::Particles(_) => Err(ProcessingError::InvalidArgument(
-                "custom blend is not yet configurable on particle materials".to_string(),
+                "a blend mode is not yet configurable on particle materials".to_string(),
             )),
             MaterialMut::Custom(mat) => {
-                mat.blend_state = Some(blend);
-                mat.alpha_mode = AlphaMode::Blend;
+                mat.inherit_blend = blend.is_none();
+                mat.blend_state = blend_state;
+                mat.alpha_mode = blended_alpha_mode(blend_state, false);
                 Ok(())
             }
         },
@@ -397,6 +391,8 @@ pub fn destroy(
 #[bind_group_data(ProcessingMaterialKey)]
 pub struct ProcessingMaterial {
     pub blend_state: Option<BlendState>,
+    /// no blend mode of its own, so it follows the current one when drawn
+    pub inherit_blend: bool,
     pub depth_write: Option<bool>,
     /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
     pub instance_fill: bool,
@@ -504,5 +500,49 @@ pub(crate) fn apply_pipeline_state(
         && let Some(depth_stencil) = &mut descriptor.depth_stencil
     {
         depth_stencil.depth_write_enabled = Some(depth_write);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use custom::VariantKey;
+
+    fn material(blend_state: Option<BlendState>) -> PbrMaterial {
+        let mut material = PbrMaterial::default();
+        material.extension.blend_state = blend_state;
+        material.base.alpha_mode = blended_alpha_mode(blend_state, false);
+        material.base.alpha_cutoff = Some(0.5);
+        material
+    }
+
+    #[test]
+    fn a_fill_only_variant_keeps_the_materials_own_blending() {
+        let mut variant = material(Some(BlendState::ALPHA_BLENDING));
+        let key = VariantKey {
+            blend_state: None,
+            instance_fill: true,
+        };
+        apply_pbr_variant(&mut variant, key);
+        assert!(variant.extension.instance_fill);
+        assert_eq!(
+            variant.extension.blend_state,
+            Some(BlendState::ALPHA_BLENDING)
+        );
+        assert_eq!(variant.base.alpha_mode, AlphaMode::Blend);
+        assert_eq!(variant.base.alpha_cutoff, Some(0.5));
+    }
+
+    #[test]
+    fn a_variant_follows_the_blend_mode_it_is_drawn_with() {
+        let mut variant = material(None);
+        let key = VariantKey {
+            blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            instance_fill: false,
+        };
+        apply_pbr_variant(&mut variant, key);
+        assert_eq!(variant.extension.blend_state, key.blend_state);
+        assert_eq!(variant.base.alpha_mode, AlphaMode::Premultiplied);
+        assert_eq!(variant.base.alpha_cutoff, Some(0.5));
     }
 }

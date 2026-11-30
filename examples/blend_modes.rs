@@ -52,10 +52,7 @@ fn sketch() -> error::Result<()> {
             DrawCommand::BackgroundColor(bevy::color::Color::srgba(0.15, 0.15, 0.15, 1.0)),
         )?;
         graphics_record_command(graphics, DrawCommand::NoStroke)?;
-        graphics_record_command(
-            graphics,
-            DrawCommand::BlendMode(MODES[index].to_blend_state()),
-        )?;
+        graphics_record_command(graphics, DrawCommand::BlendMode(MODES[index].to_blend()))?;
 
         graphics_record_command(
             graphics,

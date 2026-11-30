@@ -351,6 +351,16 @@ pub enum BlendMode {
     Multiply = 7,
     Screen = 8,
     Replace = 9,
+    Opaque = 10,
+    Premultiplied = 11,
+}
+
+/// How a draw combines with what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Blend {
+    /// drawn solid, whatever its alpha
+    Opaque,
+    Equation(BlendState),
 }
 
 impl TryFrom<u8> for BlendMode {
@@ -368,6 +378,8 @@ impl TryFrom<u8> for BlendMode {
             7 => Ok(Self::Multiply),
             8 => Ok(Self::Screen),
             9 => Ok(Self::Replace),
+            10 => Ok(Self::Opaque),
+            11 => Ok(Self::Premultiplied),
             _ => Err(ProcessingError::InvalidArgument(format!(
                 "unknown blend mode: {v}"
             ))),
@@ -448,6 +460,8 @@ impl BlendMode {
             Self::Multiply => "MULTIPLY",
             Self::Screen => "SCREEN",
             Self::Replace => "REPLACE",
+            Self::Opaque => "OPAQUE",
+            Self::Premultiplied => "PREMULTIPLIED",
         }
     }
 
@@ -463,11 +477,27 @@ impl BlendMode {
             "MULTIPLY" => Some(Self::Multiply),
             "SCREEN" => Some(Self::Screen),
             "REPLACE" => Some(Self::Replace),
+            "OPAQUE" => Some(Self::Opaque),
+            "PREMULTIPLIED" => Some(Self::Premultiplied),
             _ => None,
         }
     }
 
-    pub fn to_blend_state(self) -> Option<BlendState> {
+    /// `None` is the default: alpha blending where a color is translucent.
+    pub fn to_blend(self) -> Option<Blend> {
+        match self {
+            Self::Opaque => Some(Blend::Opaque),
+            mode => mode.equation().map(Blend::Equation),
+        }
+    }
+
+    /// What a material set to this mode does; `Blend` always alpha blends there.
+    pub fn to_material_blend(self) -> Blend {
+        self.to_blend()
+            .unwrap_or(Blend::Equation(BlendState::ALPHA_BLENDING))
+    }
+
+    fn equation(self) -> Option<BlendState> {
         use BlendFactor::*;
         use BlendOperation::*;
 
@@ -478,7 +508,8 @@ impl BlendMode {
         };
 
         match self {
-            Self::Blend => None,
+            Self::Blend | Self::Opaque => None,
+            Self::Premultiplied => Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             Self::Add => Some(BlendState {
                 color: color(SrcAlpha, One, Add),
                 alpha: ALPHA_ADDITIVE,
@@ -712,7 +743,7 @@ pub enum DrawCommand {
         geometry: Option<Entity>,
         topology: crate::geometry::Topology,
     },
-    BlendMode(Option<BlendState>),
+    BlendMode(Option<Blend>),
     Material(Entity),
     Box {
         width: f32,
