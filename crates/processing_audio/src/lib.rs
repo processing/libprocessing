@@ -1,8 +1,7 @@
-//! Audio on bevy_seedling and Firewheel.
+//! Opt-in audio on bevy_seedling and Firewheel.
 //!
-//! Opt-in: set `ConfigKey::AudioEnabled` to `"true"` before `init()`, else calls
-//! return `AudioNotEnabled`. No implicit mixing, limiting, DC blocking or gating.
-//! Graph changes apply next frame; device changes apply immediately.
+//! Set `ConfigKey::AudioEnabled` to `"true"` before `init()`. No implicit
+//! mixing, limiting, DC blocking or gating.
 
 use bevy::prelude::*;
 
@@ -10,6 +9,8 @@ use bevy::prelude::*;
 mod device;
 #[cfg(not(target_arch = "wasm32"))]
 mod graph;
+#[cfg(not(target_arch = "wasm32"))]
+mod patchbay;
 #[cfg(not(target_arch = "wasm32"))]
 mod sample;
 
@@ -55,9 +56,10 @@ mod native {
 
     pub use crate::device::{AudioDevice, AudioEvent, AudioInfo, AudioStatus, parse_device};
     pub use crate::graph::{AudioNodeKind, AudioPorts};
+    pub use crate::patchbay::AudioJackLevels;
 
     use crate::device::{self, AudioDeviceState};
-    use crate::{graph, sample};
+    use crate::{graph, patchbay, sample};
 
     #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum AudioBackend {
@@ -68,7 +70,6 @@ mod native {
 
     pub(crate) fn build(app: &mut App, backend: AudioBackend) {
         let mut state = AudioDeviceState::from_config(app.world().get_resource::<Config>());
-        // graph width is fixed at context creation
         if backend == AudioBackend::Cpal {
             state.fit_graph_to_devices();
         }
@@ -77,7 +78,7 @@ mod native {
         let context_config = AudioContextConfig(FirewheelConfig {
             num_graph_inputs: channels(state.graph_inputs),
             num_graph_outputs: channels(state.graph_outputs),
-            // default -70 dB gate would zero quiet CV
+            // disable gate so quiet CV isn't zeroed
             clamp_graph_inputs_below: None,
             channel_capacity: 128,
             ..default()
@@ -90,7 +91,6 @@ mod native {
             .insert_resource(backend)
             .init_resource::<sample::NextSamplerId>();
 
-        // stream is managed in `device`
         app.add_plugins(SeedlingPlugins.build().disable::<CpalPlatformPlugin>());
         graph::register_nodes(app);
         app.add_systems(
@@ -194,14 +194,10 @@ mod native {
         with_audio(|world| Ok(world.resource_mut::<AudioDeviceState>().drain_events()))
     }
 
-    // --- graph ---
-
-    /// One output port per input channel.
     pub fn audio_input() -> Result<Entity> {
         with_audio(graph::graph_input)
     }
 
-    /// One input port per output channel.
     pub fn audio_output() -> Result<Entity> {
         with_audio(graph::graph_output)
     }
@@ -211,7 +207,6 @@ mod native {
         with_audio(|world| graph::node_create(In((kind, channels)), world))
     }
 
-    /// Also removes its connections.
     pub fn audio_node_destroy(node: Entity) -> Result<()> {
         with_audio(|world| graph::node_destroy(In(node), world))
     }
@@ -259,7 +254,25 @@ mod native {
         with_audio(|world| graph::disconnect(In((src, dst, ports.to_vec())), world))
     }
 
-    // --- samples ---
+    /// Meter peak level as linear amplitude (0..1).
+    pub fn audio_meter_level(meter: Entity) -> Result<f32> {
+        with_audio(|world| graph::meter_level(In(meter), world))
+    }
+
+    /// Input jack for `channel`.
+    pub fn audio_jack_input(channel: u32) -> Result<Entity> {
+        with_audio(|world| patchbay::jack_input(In(channel), world))
+    }
+
+    /// Output jack for `channel`.
+    pub fn audio_jack_output(channel: u32) -> Result<Entity> {
+        with_audio(|world| patchbay::jack_output(In(channel), world))
+    }
+
+    /// Peak level of every input and output jack.
+    pub fn audio_jack_levels() -> Result<AudioJackLevels> {
+        with_audio(patchbay::jack_levels)
+    }
 
     pub fn audio_sample_load(path: impl Into<PathBuf>) -> Result<Entity> {
         let path = path.into();
