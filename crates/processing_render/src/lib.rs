@@ -694,6 +694,17 @@ pub fn graphics_update(graphics_entity: Entity, pixels: &[LinearRgba]) -> error:
     })
 }
 
+/// A new image of the logical block at (`x`, `y`) of the surface.
+pub fn graphics_get_region(
+    graphics_entity: Entity,
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+) -> error::Result<Entity> {
+    app_mut(|app| graphics::get_region(app, graphics_entity, x, y, width, height))
+}
+
 /// Update a region of the graphics surface with new pixel data.
 /// The pixel at logical (`x`, `y`); `None` outside the surface, where Processing's `get` is
 /// transparent black
