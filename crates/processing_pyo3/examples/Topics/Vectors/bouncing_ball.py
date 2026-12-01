@@ -21,12 +21,13 @@ def setup():
 
 
 def draw():
+    global location, velocity
     background(0.0)
 
     # Add velocity to the location.
-    location.add(velocity)
+    location += velocity
     # Add gravity to velocity
-    velocity.add(gravity)
+    velocity += gravity
 
     # Bounce off edges
     if location.x > width or location.x < 0:

@@ -72,8 +72,8 @@ class Shape:
 
                 next_pos = Vec2.from_angle(radians(a))
 
-                next_pos.set_mag((self.line_length / self.joints) * (self.joints - i))
-                next_pos.add(pos)
+                next_pos = next_pos.with_mag((self.line_length / self.joints) * (self.joints - i))
+                next_pos += pos
 
                 if show_pendulum:
                     no_stroke()

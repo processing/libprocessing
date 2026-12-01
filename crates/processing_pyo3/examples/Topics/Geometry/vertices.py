@@ -34,7 +34,7 @@ def draw():
 # Adds a flat-shaded triangle: lit geometry needs a normal per vertex
 def add_triangle(g, a, b, c):
     n = (b - a).cross(c - a)
-    n.normalize()
+    n = n.normalized()
     g.normal(n.x, n.y, n.z)
     g.vertex(a.x, a.y, a.z)
     g.vertex(b.x, b.y, b.z)

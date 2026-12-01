@@ -142,7 +142,7 @@ class Pendulum:
             self.pendulum_arm = Pendulum(self.size / 1.5, self.hierarchy)
 
     def update(self, heading):
-        self.end.set(self.origin.x + self.size * sin(self.angle), self.origin.y + self.size * cos(self.angle))
+        self.end = Vec2(self.origin.x + self.size * sin(self.angle), self.origin.y + self.size * cos(self.angle))
 
         self.angular_acceleration = (-self.gravity / self.size) * sin(self.angle + heading)
         self.angle += self.angular_velocity
@@ -155,15 +155,15 @@ class Pendulum:
     def get_trail(self, offset, end=None):
         if self.pendulum_arm is not None:
             if end is not None:
-                end.add(self.end)
+                end += self.end
             else:
                 end = self.end.copy()
             return self.pendulum_arm.get_trail(offset, end)
         else:
             trail = self.end.copy()
             if end is not None:
-                trail.add(end)
-            trail.add(offset)
+                trail += end
+            trail += offset
             return trail
 
     def draw(self):

@@ -48,7 +48,7 @@ class Boid:
 
     def apply_force(self, force):
         # We could add mass here if we want A = F / M
-        self.acceleration.add(force)
+        self.acceleration += force
 
     # We accumulate a new acceleration each time based on three rules
     def flock(self, boids):
@@ -56,9 +56,9 @@ class Boid:
         ali = self.align(boids)  # Alignment
         coh = self.cohesion(boids)  # Cohesion
         # Arbitrarily weight these forces
-        sep.mult(1.5)
-        ali.mult(1.0)
-        coh.mult(1.0)
+        sep *= 1.5
+        ali *= 1.0
+        coh *= 1.0
         # Add the force vectors to acceleration
         self.apply_force(sep)
         self.apply_force(ali)
@@ -67,23 +67,23 @@ class Boid:
     # Method to update position
     def update(self):
         # Update velocity
-        self.velocity.add(self.acceleration)
+        self.velocity += self.acceleration
         # Limit speed
-        self.velocity.limit(self.maxspeed)
-        self.position.add(self.velocity)
+        self.velocity = self.velocity.limited(self.maxspeed)
+        self.position += self.velocity
         # Reset acceleration to 0 each cycle
-        self.acceleration.mult(0)
+        self.acceleration *= 0
 
     # A method that calculates and applies a steering force towards a target
     # STEER = DESIRED MINUS VELOCITY
     def seek(self, target):
         desired = target - self.position  # A vector pointing from the position to the target
         # Scale to maximum speed
-        desired.set_mag(self.maxspeed)
+        desired = desired.with_mag(self.maxspeed)
 
         # Steering = Desired minus Velocity
         steer = desired - self.velocity
-        steer.limit(self.maxforce)  # Limit to maximum steering force
+        steer = steer.limited(self.maxforce)  # Limit to maximum steering force
         return steer
 
     def render(self):
@@ -126,20 +126,20 @@ class Boid:
             if d > 0 and d < desiredseparation:
                 # Calculate vector pointing away from neighbor
                 diff = self.position - other.position
-                diff = diff.normalize()
-                diff.div(d)  # Weight by distance
-                steer.add(diff)
+                diff = diff.normalized()
+                diff /= d  # Weight by distance
+                steer += diff
                 count += 1  # Keep track of how many
         # Average -- divide by how many
         if count > 0:
-            steer.div(count)
+            steer /= count
 
         # As long as the vector is greater than 0
         if steer.mag() > 0:
             # Implement Reynolds: Steering = Desired - Velocity
-            steer.set_mag(self.maxspeed)
-            steer.sub(self.velocity)
-            steer.limit(self.maxforce)
+            steer = steer.with_mag(self.maxspeed)
+            steer -= self.velocity
+            steer = steer.limited(self.maxforce)
         return steer
 
     # Alignment
@@ -151,14 +151,14 @@ class Boid:
         for other in boids:
             d = self.position.dist(other.position)
             if d > 0 and d < neighbordist:
-                sum.add(other.velocity)
+                sum += other.velocity
                 count += 1
         if count > 0:
-            sum.div(count)
+            sum /= count
             # Implement Reynolds: Steering = Desired - Velocity
-            sum.set_mag(self.maxspeed)
+            sum = sum.with_mag(self.maxspeed)
             steer = sum - self.velocity
-            steer.limit(self.maxforce)
+            steer = steer.limited(self.maxforce)
             return steer
         else:
             return Vec2(0, 0)
@@ -172,10 +172,10 @@ class Boid:
         for other in boids:
             d = self.position.dist(other.position)
             if d > 0 and d < neighbordist:
-                sum.add(other.position)  # Add position
+                sum += other.position  # Add position
                 count += 1
         if count > 0:
-            sum.div(count)
+            sum /= count
             return self.seek(sum)  # Steer towards the position
         else:
             return Vec2(0, 0)

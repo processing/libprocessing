@@ -69,12 +69,12 @@ class Agent:
         if self.is_outside:
             self.p.x = random(width)
             self.p.y = random(height)
-            self.p_old.set(self.p)
+            self.p_old = self.p.copy()
 
         stroke_weight(stroke_width * self.step_size)
         line(self.p_old.x, self.p_old.y, self.p.x, self.p.y)
 
-        self.p_old.set(self.p)
+        self.p_old = self.p.copy()
 
         self.is_outside = False
 
@@ -97,12 +97,12 @@ class Agent:
         if self.is_outside:
             self.p.x = random(width)
             self.p.y = random(height)
-            self.p_old.set(self.p)
+            self.p_old = self.p.copy()
 
         stroke_weight(stroke_width * self.step_size)
         line(self.p_old.x, self.p_old.y, self.p.x, self.p.y)
 
-        self.p_old.set(self.p)
+        self.p_old = self.p.copy()
 
         self.is_outside = False
 

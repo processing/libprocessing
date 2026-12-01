@@ -149,7 +149,7 @@ class Icosahedron(Shape3D):
     # one flat-shaded triangle; lit geometry needs a normal, pointing outwards
     def face(self, a, b, c):
         n = (b - a).cross(c - a)
-        n.normalize()
+        n = n.normalized()
         if n.dot(a) < 0:
             n = n * -1
         self.geometry.normal(n.x, n.y, n.z)

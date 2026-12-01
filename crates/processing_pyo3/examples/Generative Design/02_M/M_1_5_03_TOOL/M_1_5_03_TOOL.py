@@ -74,7 +74,7 @@ class Agent:
         stroke_weight(stroke_width * self.step_size)
         line(self.p_old.x, self.p_old.y, self.p.x, self.p.y)
 
-        self.p_old.set(self.p)
+        self.p_old = self.p.copy()
         self.noise_z += self.noise_z_velocity
 
     def update2(self):
@@ -97,7 +97,7 @@ class Agent:
         stroke_weight(stroke_width * self.step_size)
         line(self.p_old.x, self.p_old.y, self.p.x, self.p.y)
 
-        self.p_old.set(self.p)
+        self.p_old = self.p.copy()
         self.noise_z += self.noise_z_velocity
 
     def set_noise_z_range(self, the_noise_z_range):

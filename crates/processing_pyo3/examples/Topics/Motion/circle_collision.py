@@ -29,12 +29,12 @@ class Ball:
     def __init__(self, x, y, r_):
         self.position = Vec2(x, y)
         self.velocity = Vec2.random()
-        self.velocity.mult(3)
+        self.velocity *= 3
         self.radius = r_
         self.m = self.radius * 0.1
 
     def update(self):
-        self.position.add(self.velocity)
+        self.position += self.velocity
 
     def check_boundary_collision(self):
         if self.position.x > width - self.radius:
@@ -63,10 +63,10 @@ class Ball:
         if distance_vect_mag < min_distance:
             distance_correction = (min_distance - distance_vect_mag) / 2.0
             d = distance_vect.copy()
-            correction_vector = d.normalize()
-            correction_vector.mult(distance_correction)
-            other.position.add(correction_vector)
-            self.position.sub(correction_vector)
+            correction_vector = d.normalized()
+            correction_vector *= distance_correction
+            other.position += correction_vector
+            self.position -= correction_vector
 
             # get angle of distance_vect
             theta = distance_vect.heading()
@@ -125,7 +125,7 @@ class Ball:
             other.position.x = self.position.x + b_final[1].x
             other.position.y = self.position.y + b_final[1].y
 
-            self.position.add(b_final[0])
+            self.position += b_final[0]
 
             # update velocities
             self.velocity.x = cosine * v_final[0].x - sine * v_final[0].y

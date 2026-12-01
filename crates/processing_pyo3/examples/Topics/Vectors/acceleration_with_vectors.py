@@ -39,14 +39,14 @@ class Mover:
         mouse = Vec2(mouse_x, mouse_y)
         acceleration = mouse - self.location
         # Set magnitude of acceleration
-        acceleration.set_mag(0.2)
+        acceleration = acceleration.with_mag(0.2)
 
         # Velocity changes according to acceleration
-        self.velocity.add(acceleration)
+        self.velocity += acceleration
         # Limit the velocity by topspeed
-        self.velocity.limit(self.topspeed)
+        self.velocity = self.velocity.limited(self.topspeed)
         # Location changes by velocity
-        self.location.add(self.velocity)
+        self.location += self.velocity
 
     def display(self):
         stroke(1.0)

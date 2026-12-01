@@ -99,7 +99,7 @@ class Particle:
         speed = random(0.5, 4)
         # A velocity with random angle and magnitude
         self.velocity = Vec2.from_angle(a)
-        self.velocity.mult(speed)
+        self.velocity *= speed
         # Set lifespan
         self.lifespan = 255
         # Set location using translate
@@ -107,7 +107,7 @@ class Particle:
         self.part.translate(x, y)  # GAP: Shape.translate (shape-local transform)
 
         # Update center vector
-        self.center.set(x, y)
+        self.center = Vec2(x, y)
 
     # Is it off the screen, or its lifespan is over?
     def is_dead(self):
@@ -120,12 +120,12 @@ class Particle:
         # Decrease life
         self.lifespan = self.lifespan - 1
         # Apply gravity
-        self.velocity.add(self.gravity)
+        self.velocity += self.gravity
         self.part.set_tint(color(1.0, self.lifespan / 255))  # GAP: Shape.set_tint(color)
         # Move the particle according to its velocity
         self.part.translate(self.velocity.x, self.velocity.y)
         # and also update the center
-        self.center.add(self.velocity)
+        self.center += self.velocity
 
 
 run()

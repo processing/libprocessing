@@ -120,7 +120,7 @@ def calculate_lissajous_points():
         if i % 3 == 0:
             # lit geometry needs a normal per vertex
             n = lissajous_points[i].cross(lissajous_points[i + 2])
-            n.normalize()
+            n = n.normalized()
             triangles.normal(n.x, n.y, n.z)
             # gradient for every trinangle to lissajou path
             triangles.color(50 / 255, 50 / 255, 50 / 255, 1.0)

@@ -86,10 +86,10 @@ class Liquid:
 
         # Direction is inverse of velocity
         drag = m.velocity.copy()
-        drag.mult(-1)
+        drag *= -1
 
         # Scale according to magnitude
-        drag.set_mag(drag_magnitude)
+        drag = drag.with_mag(drag_magnitude)
         return drag
 
     def display(self):
@@ -112,15 +112,15 @@ class Mover:
         # Divide by mass
         f = force / self.mass
         # Accumulate all forces in acceleration
-        self.acceleration.add(f)
+        self.acceleration += f
 
     def update(self):
         # Velocity changes according to acceleration
-        self.velocity.add(self.acceleration)
+        self.velocity += self.acceleration
         # position changes by velocity
-        self.position.add(self.velocity)
+        self.position += self.velocity
         # We must clear acceleration each frame
-        self.acceleration.mult(0)
+        self.acceleration *= 0
 
     # Draw Mover
     def display(self):

@@ -108,11 +108,11 @@ def eval_normal(u, v):
     p = eval_point(u, v)
     tang_u = eval_point(u + 0.01, v)
     tang_v = eval_point(u, v + 0.01)
-    tang_u.sub(p)
-    tang_v.sub(p)
+    tang_u -= p
+    tang_v -= p
 
     norm_uv = tang_v.cross(tang_u)
-    norm_uv.normalize()
+    norm_uv = norm_uv.normalized()
     return norm_uv
 
 
@@ -137,9 +137,9 @@ def eval_point(u, v):
     dv.z = 1.5 * c * cos(1.5 * t)
 
     q = dv
-    q.normalize()
+    q = q.normalized()
     qvn = Vec3(q.y, -q.x, 0)
-    qvn.normalize()
+    qvn = qvn.normalized()
     ww = q.cross(qvn)
 
     pt = Vec3()

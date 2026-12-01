@@ -83,7 +83,7 @@ class Node:
             s = pow(d / self.radius, 1 / self.ramp)
             f = s * 9 * self.strength * (1 / (s + 1) + ((s - 3) / 4)) / d
             df = Vec3(self.x - the_node.x, self.y - the_node.y, self.z - the_node.z)
-            df.mult(f)
+            df *= f
 
             the_node.velocity.x += df.x
             the_node.velocity.y += df.y
@@ -92,7 +92,7 @@ class Node:
     # ------ update positions ------
     def update(self, the_lock_x=False, the_lock_y=False, the_lock_z=False):
 
-        self.velocity.limit(self.max_velocity)
+        self.velocity = self.velocity.limited(self.max_velocity)
 
         self.p_velocity = self.velocity.copy()
 
@@ -124,7 +124,7 @@ class Node:
             self.z = self.max_z - (self.z - self.max_z)
             self.velocity.z = -self.velocity.z
 
-        self.velocity.mult(1 - self.damping)
+        self.velocity *= 1 - self.damping
 
     # ------ getters and setters ------
     def set_id(self, the_id):
@@ -163,17 +163,17 @@ class Spring:
         # calculate the target position
         # target = normalize(to - from) * length + from
         diff = Vec3(self.to_node.x - self.from_node.x, self.to_node.y - self.from_node.y, self.to_node.z - self.from_node.z)
-        diff = diff.normalize()
-        diff.mult(self.length)
+        diff = diff.normalized()
+        diff *= self.length
         target = Vec3(self.from_node.x + diff.x, self.from_node.y + diff.y, self.from_node.z + diff.z)
 
         force = Vec3(target.x - self.to_node.x, target.y - self.to_node.y, target.z - self.to_node.z)
-        force.mult(0.5)
-        force.mult(self.stiffness)
-        force.mult(1 - self.damping)
+        force *= 0.5
+        force *= self.stiffness
+        force *= 1 - self.damping
 
-        self.to_node.velocity.add(force)
-        self.from_node.velocity.add(force * -1)
+        self.to_node.velocity += force
+        self.from_node.velocity += force * -1
 
     # ------ getters and setters ------
     def set_length(self, the_length):

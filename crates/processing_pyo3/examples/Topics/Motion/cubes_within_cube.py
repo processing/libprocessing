@@ -104,7 +104,7 @@ class Cube:
             a = self.vertices[4 * i]
             b = self.vertices[4 * i + 1]
             c = self.vertices[4 * i + 2]
-            n = (b - a).cross(c - a).normalize()
+            n = (b - a).cross(c - a).normalized()
             g = create_geometry(topology=TRIANGLES)
             for j in range(4):
                 v = self.vertices[j + 4 * i]
@@ -122,7 +122,7 @@ class Cube:
 
     # Update location
     def update(self):
-        self.position.add(self.velocity)
+        self.position += self.velocity
 
         # Check wall collisions
         if self.position.x > bounds / 2 or self.position.x < -bounds / 2:
