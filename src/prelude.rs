@@ -8,7 +8,8 @@ pub use processing_audio::{
     audio_connect_channel, audio_disconnect, audio_events, audio_info, audio_input,
     audio_list_input_devices, audio_list_output_devices, audio_node_create, audio_node_destroy,
     audio_node_get, audio_node_ports, audio_node_set, audio_node_set_variant, audio_output,
-    audio_restart, audio_set_block_frames, audio_set_input_device, audio_set_input_device_index,
+    audio_restart, audio_sample_load, audio_sample_play, audio_sample_stop, audio_sampler_create,
+    audio_set_block_frames, audio_set_input_device, audio_set_input_device_index,
     audio_set_output_device, audio_set_output_device_index, audio_set_sample_rate, audio_status,
     parse_device,
 };

@@ -16,6 +16,7 @@ use processing_core::config::{Config, ConfigKey};
 use crate::device::{self, AudioDeviceState, AudioStatus};
 use crate::graph::{self, AudioNodeKind, AudioPorts};
 use crate::native::{self, AudioBackend};
+use crate::sample;
 
 const MOCK_RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
 const MOCK_CHANNELS: usize = 2;
@@ -226,6 +227,63 @@ fn set_param_by_name() {
 }
 
 #[test]
+fn samplers_are_separate_pools_with_their_own_outputs() {
+    let mut app = test_app(8);
+    let world = app.world_mut();
+    let output = graph::graph_output(world).unwrap();
+    let a = sample::sampler_create(In((1, 2)), world).unwrap();
+    let b = sample::sampler_create(In((2, 2)), world).unwrap();
+    graph::connect(In((a, output, vec![(0, 6)])), world).unwrap();
+    graph::connect(In((b, output, vec![(0, 0), (1, 1)])), world).unwrap();
+    app.update();
+    app.update();
+
+    let (na, nb, o) = (node_id(&app, a), node_id(&app, b), node_id(&app, output));
+    assert_ne!(na, nb);
+    let to_output: Vec<_> = edges(&mut app).into_iter().filter(|e| e.2 == o).collect();
+    assert_eq!(to_output, vec![(nb, 0, o, 0), (na, 0, o, 6), (nb, 1, o, 1)]);
+}
+
+#[test]
+fn sample_plays_through_a_sampler_to_completion() {
+    let mut app = test_app(2);
+    let world = app.world_mut();
+    let output = graph::graph_output(world).unwrap();
+    let pluck = sample::sample_load(In("audio/pluck.wav".into()), world).unwrap();
+    let sampler = sample::sampler_create(In((2, 2)), world).unwrap();
+    graph::connect(In((sampler, output, vec![(0, 0), (1, 1)])), world).unwrap();
+    app.update();
+
+    let world = app.world_mut();
+    let playback = sample::sample_play(In((sampler, pluck, 0.8)), world).unwrap();
+
+    let mut assigned = false;
+    for _ in 0..50 {
+        app.update();
+        if app
+            .world()
+            .get::<bevy_seedling::pool::Sampler>(playback)
+            .is_some()
+        {
+            assigned = true;
+            break;
+        }
+    }
+    assert!(assigned, "no sampler voice took the sample");
+
+    let began = std::time::Instant::now();
+    while app.world().get_entity(playback).is_ok() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(5),
+            "playback never finished"
+        );
+        app.update();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(began.elapsed() > std::time::Duration::from_millis(500));
+}
+
+#[test]
 fn unwired_nodes_are_not_auto_connected() {
     let mut app = test_app(2);
     let world = app.world_mut();
@@ -237,12 +295,16 @@ fn unwired_nodes_are_not_auto_connected() {
     world.commands().entity(bus).connect(output);
     world.flush();
     let noise = graph::node_create(In((AudioNodeKind::WhiteNoise, 1)), world).unwrap();
+    let sampler = sample::sampler_create(In((2, 1)), world).unwrap();
     for _ in 0..3 {
         app.update();
     }
 
-    let n = node_id(&app, noise);
-    let leaks: Vec<_> = edges(&mut app).into_iter().filter(|e| e.0 == n).collect();
+    let (n, s) = (node_id(&app, noise), node_id(&app, sampler));
+    let leaks: Vec<_> = edges(&mut app)
+        .into_iter()
+        .filter(|e| e.0 == n || e.0 == s)
+        .collect();
     assert!(leaks.is_empty(), "unwired nodes got edges: {leaks:?}");
 }
 

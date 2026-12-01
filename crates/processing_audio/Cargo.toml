@@ -9,6 +9,7 @@ bevy = { workspace = true }
 processing_core = { workspace = true }
 bevy_seedling = { git = "https://github.com/catilac/bevy_seedling", branch = "processing-dev", features = [
   "effects",
+  "flac",
 ] }
 
 [dev-dependencies]
