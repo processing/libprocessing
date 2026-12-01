@@ -179,6 +179,10 @@ name = "audio_cube"
 path = "examples/audio_cube.rs"
 
 [[example]]
+name = "audio_modular"
+path = "examples/audio_modular.rs"
+
+[[example]]
 name = "gltf_load"
 path = "examples/gltf_load.rs"
 
