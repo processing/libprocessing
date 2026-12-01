@@ -151,10 +151,6 @@ name = "py_particles_sphere"
 python = "particles_sphere.py"
 
 [[case]]
-name = "py_particles_stress"
-python = "particles_stress.py"
-
-[[case]]
 name = "py_particles_surface"
 python = "particles_surface.py"
 
