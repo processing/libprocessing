@@ -1,10 +1,15 @@
-//! Audio for libprocessing, on bevy_seedling and Firewheel.
-//! Opt-in: set `ConfigKey::AudioEnabled` to `"true"` before `init()`.
+//! Audio on bevy_seedling and Firewheel.
+//!
+//! Opt-in: set `ConfigKey::AudioEnabled` to `"true"` before `init()`, else calls
+//! return `AudioNotEnabled`. No implicit mixing, limiting, DC blocking or gating.
+//! Graph changes apply next frame; device changes apply immediately.
 
 use bevy::prelude::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod device;
+#[cfg(not(target_arch = "wasm32"))]
+mod graph;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
@@ -46,8 +51,10 @@ mod native {
     use processing_core::error::{ProcessingError, Result};
 
     pub use crate::device::{AudioDevice, AudioEvent, AudioInfo, AudioStatus, parse_device};
+    pub use crate::graph::{AudioNodeKind, AudioPorts};
 
     use crate::device::{self, AudioDeviceState};
+    use crate::graph;
 
     #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum AudioBackend {
@@ -81,9 +88,13 @@ mod native {
 
         // stream is managed in `device`
         app.add_plugins(SeedlingPlugins.build().disable::<CpalPlatformPlugin>());
+        graph::register_nodes(app);
         app.add_systems(
             PostStartup,
-            start_stream.in_set(SeedlingStartupSystems::StreamInitialization),
+            (
+                start_stream.in_set(SeedlingStartupSystems::StreamInitialization),
+                graph::tag_graph_io.after(SeedlingStartupSystems::StreamInitialization),
+            ),
         );
 
         if backend == AudioBackend::Cpal {
@@ -177,6 +188,71 @@ mod native {
 
     pub fn audio_events() -> Result<Vec<AudioEvent>> {
         with_audio(|world| Ok(world.resource_mut::<AudioDeviceState>().drain_events()))
+    }
+
+    // --- graph ---
+
+    /// One output port per input channel.
+    pub fn audio_input() -> Result<Entity> {
+        with_audio(graph::graph_input)
+    }
+
+    /// One input port per output channel.
+    pub fn audio_output() -> Result<Entity> {
+        with_audio(graph::graph_output)
+    }
+
+    /// `channels` is ignored by fixed-width nodes.
+    pub fn audio_node_create(kind: AudioNodeKind, channels: u32) -> Result<Entity> {
+        with_audio(|world| graph::node_create(In((kind, channels)), world))
+    }
+
+    /// Also removes its connections.
+    pub fn audio_node_destroy(node: Entity) -> Result<()> {
+        with_audio(|world| graph::node_destroy(In(node), world))
+    }
+
+    pub fn audio_node_ports(node: Entity) -> Result<AudioPorts> {
+        with_audio(|world| {
+            world
+                .get::<AudioPorts>(node)
+                .copied()
+                .ok_or(processing_core::error::ProcessingError::AudioNodeNotFound)
+        })
+    }
+
+    /// Gains are linear.
+    pub fn audio_node_set(node: Entity, param: &str, value: f32) -> Result<()> {
+        with_audio(|world| graph::node_set(In((node, param.to_string(), value)), world))
+    }
+
+    /// e.g. `"filter_type"`, `"Highpass"`.
+    pub fn audio_node_set_variant(node: Entity, param: &str, variant: &str) -> Result<()> {
+        with_audio(|world| {
+            graph::node_set_variant(In((node, param.to_string(), variant.to_string())), world)
+        })
+    }
+
+    pub fn audio_node_get(node: Entity, param: &str) -> Result<f32> {
+        with_audio(|world| graph::node_get(In((node, param.to_string())), world))
+    }
+
+    /// One `(src_port, dst_port)` pair per wire.
+    pub fn audio_connect(src: Entity, dst: Entity, ports: &[(u32, u32)]) -> Result<()> {
+        with_audio(|world| graph::connect(In((src, dst, ports.to_vec())), world))
+    }
+
+    pub fn audio_connect_channel(
+        src: Entity,
+        src_port: u32,
+        dst: Entity,
+        dst_port: u32,
+    ) -> Result<()> {
+        audio_connect(src, dst, &[(src_port, dst_port)])
+    }
+
+    pub fn audio_disconnect(src: Entity, dst: Entity, ports: &[(u32, u32)]) -> Result<()> {
+        with_audio(|world| graph::disconnect(In((src, dst, ports.to_vec())), world))
     }
 }
 

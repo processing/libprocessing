@@ -4,10 +4,13 @@ pub use bevy::prelude::default;
 pub use bevy::render::render_resource::TextureFormat;
 #[cfg(not(target_arch = "wasm32"))]
 pub use processing_audio::{
-    AudioDevice, AudioEvent, AudioInfo, AudioStatus, audio_events, audio_info,
-    audio_list_input_devices, audio_list_output_devices, audio_restart, audio_set_block_frames,
-    audio_set_input_device, audio_set_input_device_index, audio_set_output_device,
-    audio_set_output_device_index, audio_set_sample_rate, audio_status, parse_device,
+    AudioDevice, AudioEvent, AudioInfo, AudioNodeKind, AudioPorts, AudioStatus, audio_connect,
+    audio_connect_channel, audio_disconnect, audio_events, audio_info, audio_input,
+    audio_list_input_devices, audio_list_output_devices, audio_node_create, audio_node_destroy,
+    audio_node_get, audio_node_ports, audio_node_set, audio_node_set_variant, audio_output,
+    audio_restart, audio_set_block_frames, audio_set_input_device, audio_set_input_device_index,
+    audio_set_output_device, audio_set_output_device_index, audio_set_sample_rate, audio_status,
+    parse_device,
 };
 pub use processing_core::{config::*, constants, error};
 pub use processing_input::*;
