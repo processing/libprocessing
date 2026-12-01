@@ -123,18 +123,24 @@ impl BatchState {
 pub(crate) fn apply_text_style_command(
     style: &mut StyleStack,
     cmd: DrawCommand,
-    font_family: impl Fn(Entity) -> Option<String>,
+    font: impl Fn(Entity) -> Option<(String, Option<f32>)>,
 ) {
     match cmd {
         DrawCommand::TextFont(font_entity) => {
             if let Some(entity) = font_entity {
-                if let Some(family) = font_family(entity) {
+                if let Some((family, size)) = font(entity) {
                     style.text_font_family = Some(family);
+                    // a sized font brings its size, as in Processing
+                    if let Some(size) = size {
+                        style.text_size = size;
+                        style.text_leading = None;
+                    }
                 }
             } else {
                 style.text_font_family = None;
             }
         }
+        DrawCommand::TextFontFamily(family) => style.text_font_family = Some(family),
         DrawCommand::TextStyle(text_style) => style.text_style = text_style,
         DrawCommand::TextWeight(weight) => style.text_weight = Some(weight),
         DrawCommand::TextVariation { tag, value } => {
@@ -1324,6 +1330,7 @@ pub fn flush_draw_commands(
                     );
                 }
                 cmd @ (DrawCommand::TextFont(_)
+                | DrawCommand::TextFontFamily(_)
                 | DrawCommand::TextStyle(_)
                 | DrawCommand::TextWeight(_)
                 | DrawCommand::TextVariation { .. }
@@ -1337,7 +1344,10 @@ pub fn flush_draw_commands(
                 | DrawCommand::TextWrap(_)
                 | DrawCommand::TextGlyphColors(_)) => {
                     apply_text_style_command(&mut state.style, cmd, |entity| {
-                        p_fonts.get(entity).ok().map(|f| f.family_name.clone())
+                        p_fonts
+                            .get(entity)
+                            .ok()
+                            .map(|f| (f.family_name.clone(), f.size))
                     });
                 }
                 DrawCommand::Text {

@@ -758,6 +758,7 @@ pub enum DrawCommand {
         radius: f32,
     },
     TextFont(Option<Entity>),
+    TextFontFamily(String),
     TextStyle(TextStyle),
     TextWeight(f32),
     TextVariation {

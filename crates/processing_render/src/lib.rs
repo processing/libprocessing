@@ -2727,12 +2727,12 @@ pub fn compute_destroy(entity: Entity) -> error::Result<()> {
 ///
 /// Reading fonts from the filesystem is not available on wasm; callers should
 /// register font bytes through another path there.
-pub fn font_load(path: &str) -> error::Result<Entity> {
+pub fn font_load(path: &str, size: Option<f32>) -> error::Result<Entity> {
     use text::font::{Font, TextContext};
 
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = path;
+        let _ = (path, size);
         return Err(error::ProcessingError::FontLoadError(
             "loading fonts from a file is not supported on wasm".to_string(),
         ));
@@ -2740,10 +2740,39 @@ pub fn font_load(path: &str) -> error::Result<Entity> {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let data = std::fs::read(path)
-            .map_err(|e| error::ProcessingError::FontLoadError(format!("{}: {}", path, e)))?;
+        use bevy::asset::{AssetPath, io::AssetSourceId};
+        use processing_core::config::{Config, ConfigKey};
 
         app_mut(|app| {
+            // read through the asset server, so paths resolve like images do
+            let asset_path = AssetPath::parse(path);
+            let source = match app
+                .world()
+                .resource::<Config>()
+                .get(ConfigKey::AssetRootPath)
+            {
+                Some(_) => AssetSourceId::from("assets_directory"),
+                None => asset_path.source().clone_owned(),
+            };
+            let server = app.world().resource::<AssetServer>().clone();
+            let failed = |e: &dyn std::fmt::Display| {
+                error::ProcessingError::FontLoadError(format!("{path}: {e}"))
+            };
+            let data = bevy::tasks::block_on(async {
+                let source = server.get_source(source).map_err(|e| failed(&e))?;
+                let mut reader = source
+                    .reader()
+                    .read(asset_path.path())
+                    .await
+                    .map_err(|e| failed(&e))?;
+                let mut data = Vec::new();
+                reader
+                    .read_to_end(&mut data)
+                    .await
+                    .map_err(|e| failed(&e))?;
+                error::Result::Ok(data)
+            })?;
+
             let text_cx = app.world().resource::<TextContext>().clone();
             let family_name =
                 text_cx
@@ -2751,14 +2780,14 @@ pub fn font_load(path: &str) -> error::Result<Entity> {
                     .ok_or(error::ProcessingError::FontLoadError(
                         "Could not determine font family name".to_string(),
                     ))?;
-            let entity = app.world_mut().spawn(Font { family_name }).id();
+            let entity = app.world_mut().spawn(Font { family_name, size }).id();
             Ok(entity)
         })
     }
 }
 
 /// Create a font handle for a family name; an unknown family falls back to the default font.
-pub fn font_create(name: &str) -> error::Result<Entity> {
+pub fn font_create(name: &str, size: Option<f32>) -> error::Result<Entity> {
     use text::font::{DEFAULT_FONT_FAMILY, Font, TextContext};
 
     app_mut(|app| {
@@ -2767,7 +2796,7 @@ pub fn font_create(name: &str) -> error::Result<Entity> {
             warn!("font {name:?} is not installed, using the default font");
             DEFAULT_FONT_FAMILY.to_string()
         });
-        let entity = app.world_mut().spawn(Font { family_name }).id();
+        let entity = app.world_mut().spawn(Font { family_name, size }).id();
         Ok(entity)
     })
 }
@@ -2822,6 +2851,28 @@ pub fn graphics_text_font(
     font_entity: Option<Entity>,
 ) -> error::Result<()> {
     graphics_record_command(graphics_entity, DrawCommand::TextFont(font_entity))
+}
+
+/// Sets the font by family name; an unknown family falls back to the default font.
+pub fn graphics_text_font_family(graphics_entity: Entity, name: &str) -> error::Result<()> {
+    use text::font::{DEFAULT_FONT_FAMILY, TextContext};
+
+    let family = app_mut(|app| {
+        let text_cx = app.world().resource::<TextContext>().clone();
+        Ok(text_cx.resolve_family(name).unwrap_or_else(|| {
+            warn_once!("font {name:?} is not installed, using the default font");
+            DEFAULT_FONT_FAMILY.to_string()
+        }))
+    })?;
+    graphics_record_command(graphics_entity, DrawCommand::TextFontFamily(family))
+}
+
+/// The current text size, including changes queued this frame.
+pub fn graphics_text_size(graphics_entity: Entity) -> error::Result<f32> {
+    app_mut(|app| {
+        let (params, _) = text_query_state(app, graphics_entity, None, None)?;
+        Ok(params.text_size)
+    })
 }
 
 pub fn graphics_text_style(graphics_entity: Entity, style: u8) -> error::Result<()> {
@@ -2924,7 +2975,7 @@ fn text_query_state(
                 cmd => render::apply_text_style_command(&mut style, cmd.clone(), |entity| {
                     world
                         .get::<text::font::Font>(entity)
-                        .map(|f| f.family_name.clone())
+                        .map(|f| (f.family_name.clone(), f.size))
                 }),
             }
         }

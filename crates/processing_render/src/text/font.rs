@@ -3,10 +3,11 @@ use std::sync::{Arc, Mutex};
 use bevy::prelude::*;
 use parley::{FontContext, LayoutContext};
 
-/// Font component: the resolved family name.
+/// Font component: the resolved family name and the size `text_font` applies with it.
 #[derive(Component)]
 pub struct Font {
     pub family_name: String,
+    pub size: Option<f32>,
 }
 
 /// Shared parley font and layout contexts.

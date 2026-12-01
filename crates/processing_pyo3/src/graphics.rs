@@ -1823,14 +1823,18 @@ impl Graphics {
 
     // --- Font ---
 
-    pub fn load_font(&self, path: &str) -> PyResult<Font> {
-        font_load(path)
+    /// `size` is the text size `text_font(font)` sets along with the font.
+    #[pyo3(signature = (path, size=None))]
+    pub fn load_font(&self, path: &str, size: Option<f32>) -> PyResult<Font> {
+        font_load(path, size)
             .map(|entity| Font { entity })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn create_font(&self, name: &str) -> PyResult<Font> {
-        font_create(name)
+    /// `size` is the text size `text_font(font)` sets along with the font.
+    #[pyo3(signature = (name, size=None))]
+    pub fn create_font(&self, name: &str, size: Option<f32>) -> PyResult<Font> {
+        font_create(name, size)
             .map(|entity| Font { entity })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
@@ -1839,10 +1843,29 @@ impl Graphics {
         font_list().map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    #[pyo3(signature = (font=None))]
-    pub fn text_font(&self, font: Option<&Font>) -> PyResult<()> {
-        graphics_text_font(self.entity, font.map(|f| f.entity))
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    /// `font` is a `Font` or a family name; `None` restores the default font.
+    #[pyo3(signature = (font=None, size=None))]
+    pub fn text_font(&self, font: Option<&Bound<'_, PyAny>>, size: Option<f32>) -> PyResult<()> {
+        let result = match font {
+            None => graphics_text_font(self.entity, None),
+            Some(font) => {
+                if let Ok(name) = font.extract::<String>() {
+                    graphics_text_font_family(self.entity, &name)
+                } else {
+                    let font = font.cast::<Font>().map_err(|_| {
+                        pyo3::exceptions::PyTypeError::new_err(
+                            "text_font() expects a Font or a font name",
+                        )
+                    })?;
+                    graphics_text_font(self.entity, Some(font.borrow().entity))
+                }
+            }
+        };
+        result.map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        match size {
+            Some(size) => self.text_size(Some(size)).map(|_| ()),
+            None => Ok(()),
+        }
     }
 
     // --- Text ---
@@ -2022,9 +2045,16 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn text_size(&self, size: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::TextSize(size))
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    /// Sets the text size; with no argument, returns the current one.
+    #[pyo3(signature = (size=None))]
+    pub fn text_size(&self, size: Option<f32>) -> PyResult<Option<f32>> {
+        match size {
+            Some(size) => {
+                graphics_record_command(self.entity, DrawCommand::TextSize(size)).map(|_| None)
+            }
+            None => graphics_text_size(self.entity).map(Some),
+        }
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     #[pyo3(signature = (h, v=None))]

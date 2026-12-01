@@ -1135,7 +1135,7 @@ pub extern "C" fn processing_end_contour(graphics_id: u64) {
 pub unsafe extern "C" fn processing_load_font(path_ptr: *const std::ffi::c_char) -> u64 {
     error::clear_error();
     let path = unsafe { std::ffi::CStr::from_ptr(path_ptr) }.to_string_lossy();
-    error::check(|| font_load(&path).map(|e| e.to_bits())).unwrap_or(0)
+    error::check(|| font_load(&path, None).map(|e| e.to_bits())).unwrap_or(0)
 }
 
 /// Create a font handle from an existing font family name.
@@ -1147,7 +1147,7 @@ pub unsafe extern "C" fn processing_load_font(path_ptr: *const std::ffi::c_char)
 pub unsafe extern "C" fn processing_create_font(name_ptr: *const std::ffi::c_char) -> u64 {
     error::clear_error();
     let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) }.to_string_lossy();
-    error::check(|| font_create(&name).map(|e| e.to_bits())).unwrap_or(0)
+    error::check(|| font_create(&name, None).map(|e| e.to_bits())).unwrap_or(0)
 }
 
 /// Query the number of variable font axes for a font.
