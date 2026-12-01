@@ -154,9 +154,11 @@ macro_rules! impl_py_vec {
 
             fn __add__(&self, other: &Self) -> Self { Self(self.0 + other.0) }
             fn __radd__(&self, other: &Self) -> Self { Self(other.0 + self.0) }
+            fn __iadd__(slf: &Bound<'_, Self>, other: Self) { slf.borrow_mut().0 += other.0; }
 
             fn __sub__(&self, other: &Self) -> Self { Self(self.0 - other.0) }
             fn __rsub__(&self, other: &Self) -> Self { Self(other.0 - self.0) }
+            fn __isub__(slf: &Bound<'_, Self>, other: Self) { slf.borrow_mut().0 -= other.0; }
 
             fn __neg__(&self) -> Self { Self(-self.0) }
 
@@ -200,6 +202,19 @@ macro_rules! impl_py_vec {
                 Err(PyTypeError::new_err(concat!(
                     "unsupported operand type(s) for /: '", $py_name, "'"
                 )))
+            }
+
+            // computed before the mutable borrow so `v *= v` works
+            fn __imul__(slf: &Bound<'_, Self>, rhs: &Bound<'_, PyAny>) -> PyResult<()> {
+                let v = slf.borrow().__mul__(rhs)?;
+                slf.borrow_mut().0 = v.0;
+                Ok(())
+            }
+
+            fn __itruediv__(slf: &Bound<'_, Self>, rhs: &Bound<'_, PyAny>) -> PyResult<()> {
+                let v = slf.borrow().__truediv__(rhs)?;
+                slf.borrow_mut().0 = v.0;
+                Ok(())
             }
 
             fn __rtruediv__(&self, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -813,9 +828,16 @@ mod tests {
     #[test]
     fn test_vec3_normalize() {
         let v = PyVec3(Vec3::new(3.0, 0.0, 0.0));
-        let n = v.normalize();
+        let n = v.normalized();
         assert!((n.0.length() - 1.0).abs() < 1e-6);
         assert_eq!(n.0, Vec3::X);
+        assert_eq!(v.0, Vec3::new(3.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn test_vec3_normalized_zero_stays_zero() {
+        let v = PyVec3(Vec3::ZERO);
+        assert_eq!(v.normalized().0, Vec3::ZERO);
     }
 
     #[test]
@@ -899,7 +921,6 @@ mod tests {
         let a = PyVec3(Vec3::new(1.0, 2.0, 3.0));
         let b = a.copy();
         assert!(a.equals(&b));
-        assert_eq!(a.hash_code(), b.hash_code());
     }
 
     #[test]
@@ -912,37 +933,34 @@ mod tests {
     }
 
     #[test]
-    fn test_vec3_mult_div() {
-        let mut v = PyVec3(Vec3::new(1.0, 2.0, 3.0));
-        v.mult(2.0);
-        assert_eq!(v.0, Vec3::new(2.0, 4.0, 6.0));
-        v.div(2.0);
-        assert_eq!(v.0, Vec3::new(1.0, 2.0, 3.0));
-    }
-
-    #[test]
-    fn test_vec3_set_mag() {
-        let mut v = PyVec3(Vec3::new(3.0, 4.0, 0.0));
-        v.set_mag(10.0);
-        assert!((v.0.length() - 10.0).abs() < 1e-5);
-        assert!((v.0.x - 6.0).abs() < 1e-5);
-        assert!((v.0.y - 8.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn test_vec3_set_mag_zero_vec_stays_zero() {
-        let mut v = PyVec3(Vec3::ZERO);
-        v.set_mag(5.0);
-        assert_eq!(v.0, Vec3::ZERO);
-    }
-
-    #[test]
-    fn test_vec3_limit() {
-        let mut v = PyVec3(Vec3::new(3.0, 4.0, 0.0));
-        v.limit(10.0);
+    fn test_vec3_with_mag() {
+        let v = PyVec3(Vec3::new(3.0, 4.0, 0.0));
+        let r = v.with_mag(10.0);
+        assert!((r.0.length() - 10.0).abs() < 1e-5);
+        assert!((r.0.x - 6.0).abs() < 1e-5);
+        assert!((r.0.y - 8.0).abs() < 1e-5);
         assert_eq!(v.0, Vec3::new(3.0, 4.0, 0.0));
-        v.limit(2.5);
-        assert!((v.0.length() - 2.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_vec3_with_mag_zero_vec_stays_zero() {
+        let v = PyVec3(Vec3::ZERO);
+        assert_eq!(v.with_mag(5.0).0, Vec3::ZERO);
+    }
+
+    #[test]
+    fn test_vec3_limited() {
+        let v = PyVec3(Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!(v.limited(10.0).0, Vec3::new(3.0, 4.0, 0.0));
+        assert!((v.limited(2.5).0.length() - 2.5).abs() < 1e-5);
+        assert_eq!(v.0, Vec3::new(3.0, 4.0, 0.0));
+    }
+
+    #[test]
+    fn test_vec3_with_component() {
+        let v = PyVec3(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(v.with_y(9.0).0, Vec3::new(1.0, 9.0, 3.0));
+        assert_eq!(v.0, Vec3::new(1.0, 2.0, 3.0));
     }
 
     #[test]
@@ -962,13 +980,21 @@ mod tests {
     }
 
     #[test]
-    fn test_vec2_set_heading_preserves_mag() {
-        let mut v = PyVec2(Vec2::new(3.0, 4.0));
-        let mag_before = v.0.length();
-        v.set_heading(0.0);
-        assert!((v.0.length() - mag_before).abs() < 1e-5);
-        assert!((v.0.x - mag_before).abs() < 1e-5);
-        assert!(v.0.y.abs() < 1e-5);
+    fn test_vec2_with_heading_preserves_mag() {
+        let v = PyVec2(Vec2::new(3.0, 4.0));
+        let r = v.with_heading(0.0);
+        assert!((r.0.x - 5.0).abs() < 1e-5);
+        assert!(r.0.y.abs() < 1e-5);
+        assert_eq!(v.0, Vec2::new(3.0, 4.0));
+    }
+
+    #[test]
+    fn test_vec2_rotated() {
+        let v = PyVec2(Vec2::X);
+        let r = v.rotated(FRAC_PI_2);
+        assert!(r.0.x.abs() < 1e-6);
+        assert!((r.0.y - 1.0).abs() < 1e-6);
+        assert_eq!(v.0, Vec2::X);
     }
 
     #[test]
