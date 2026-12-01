@@ -134,15 +134,19 @@ def dist(*args):
     raise TypeError(f"dist() takes 4 or 6 arguments ({len(args)} given)")
 
 
-def random(low, high=None):
-    """`random(high)` is in [0, high), `random(low, high)` in [low, high)."""
+def random(low=None, high=None):
+    """`random()` is in [0, 1), `random(high)` in [0, high), `random(low, high)` in [low, high); `random(items)` picks one."""
+    if low is None:
+        return _random.random()
     if high is None:
+        if hasattr(low, "__getitem__"):
+            return _random.choice(low)
         low, high = 0.0, low
     return low + _random.random() * (high - low)
 
 
-def random_gaussian():
-    return _random.gauss(0.0, 1.0)
+def random_gaussian(mean=0.0, sd=1.0):
+    return _random.gauss(mean, sd)
 
 
 def random_seed(seed):
