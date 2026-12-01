@@ -32,6 +32,9 @@ fn create_app(config: Config) -> App {
         .disable::<bevy::winit::WinitPlugin>()
         .disable::<bevy::log::LogPlugin>()
         .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+        // Nothing here uses bevy_audio; it is only compiled in because a dependency
+        // enables bevy's default features, and it would open an output stream.
+        .disable::<bevy::audio::AudioPlugin>()
         .set(WindowPlugin {
             primary_window: None,
             exit_condition: bevy::window::ExitCondition::DontExit,
