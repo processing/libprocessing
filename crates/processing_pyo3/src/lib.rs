@@ -2546,7 +2546,7 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (cx, cy, w, h, start, stop, mode=processing::prelude::constants::OPEN))]
+    #[pyo3(pass_module, signature = (cx, cy, w, h, start, stop, mode=None))]
     fn arc(
         module: &Bound<'_, PyModule>,
         cx: f32,
@@ -2555,7 +2555,7 @@ pub mod processing_py {
         h: f32,
         start: f32,
         stop: f32,
-        mode: &str,
+        mode: Option<&str>,
     ) -> PyResult<()> {
         graphics!(module).arc(cx, cy, w, h, start, stop, mode)
     }

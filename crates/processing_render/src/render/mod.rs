@@ -328,7 +328,7 @@ pub fn flush_draw_commands(
                     }
                 }
                 DrawCommand::Fill(color) => {
-                    state.style.fill = Fill::Color(color);
+                    state.style.fill = Fill::Color(in_range(color));
                 }
                 DrawCommand::FillBuffer(buf_entity) => {
                     state.style.fill = Fill::Buffer(buf_entity);
@@ -337,7 +337,7 @@ pub fn flush_draw_commands(
                     state.style.fill = Fill::None;
                 }
                 DrawCommand::StrokeColor(color) => {
-                    state.style.stroke_color = Some(color);
+                    state.style.stroke_color = Some(in_range(color));
                 }
                 DrawCommand::NoStroke => {
                     state.style.stroke_color = None;
@@ -681,6 +681,9 @@ pub fn flush_draw_commands(
                     stop,
                     mode,
                 } => {
+                    let Some((start, stop)) = arc_angles(start, stop) else {
+                        continue;
+                    };
                     let (x, y, w, h) = apply_shape_mode(state.style.ellipse_mode, cx, cy, w, h);
                     let cx = x + w / 2.0;
                     let cy = y + h / 2.0;
@@ -868,7 +871,7 @@ pub fn flush_draw_commands(
                     }
                 }
                 DrawCommand::Tint(color) => {
-                    state.style.tint_color = Some(color);
+                    state.style.tint_color = Some(in_range(color));
                 }
                 DrawCommand::NoTint => {
                     state.style.tint_color = None;
@@ -978,9 +981,14 @@ pub fn flush_draw_commands(
                 DrawCommand::PushStyle => state.style.push(),
                 DrawCommand::PopStyle => state.style.pop(),
                 DrawCommand::Translate(v) => state.transform.apply(Affine3A::from_translation(v)),
-                DrawCommand::Rotate { angle, axis } => state
-                    .transform
-                    .apply(Affine3A::from_axis_angle(axis.normalize(), angle)),
+                DrawCommand::Rotate { angle, axis } => {
+                    // a zero axis has no rotation
+                    if let Some(axis) = axis.try_normalize() {
+                        state
+                            .transform
+                            .apply(Affine3A::from_axis_angle(axis, angle));
+                    }
+                }
                 DrawCommand::Scale(v) => state.transform.apply(Affine3A::from_scale(v)),
                 DrawCommand::ShearX { angle } => state.transform.apply(transform::shear_x(angle)),
                 DrawCommand::ShearY { angle } => state.transform.apply(transform::shear_y(angle)),
@@ -1509,6 +1517,38 @@ fn start_batch(
     batch.material_key = Some(material_key);
     batch.transform = state.transform.current();
     batch.current_mesh = Some(empty_mesh());
+}
+
+/// A color with its alpha in 0..=1 and no negative channel.
+fn in_range(color: Color) -> Color {
+    let color = color.with_alpha(color.alpha().clamp(0.0, 1.0));
+    let linear = color.to_linear();
+    if linear.red < 0.0 || linear.green < 0.0 || linear.blue < 0.0 {
+        return LinearRgba::new(
+            linear.red.max(0.0),
+            linear.green.max(0.0),
+            linear.blue.max(0.0),
+            linear.alpha,
+        )
+        .into();
+    }
+    color
+}
+
+/// The angles an arc sweeps, from `start` forwards; `None` when it has no extent.
+fn arc_angles(start: f32, stop: f32) -> Option<(f32, f32)> {
+    use std::f32::consts::TAU;
+    let sweep = stop - start;
+    if sweep == 0.0 || !sweep.is_finite() {
+        return None;
+    }
+    // a stop before the start wraps around; more than a turn is one turn
+    let sweep = if sweep >= TAU {
+        TAU
+    } else {
+        sweep.rem_euclid(TAU)
+    };
+    (sweep > 0.0).then_some((start, start + sweep))
 }
 
 fn apply_shape_mode(mode: ShapeMode, a: f32, b: f32, c: f32, d: f32) -> (f32, f32, f32, f32) {

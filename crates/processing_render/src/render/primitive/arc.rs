@@ -29,7 +29,7 @@ fn arc_path(
     let first_point = Point::new(cx + rx * start.cos(), cy + ry * start.sin());
 
     match mode {
-        ArcMode::Pie if for_fill => {
+        ArcMode::Pie | ArcMode::Default if for_fill => {
             builder.begin(Point::new(cx, cy));
             builder.line_to(first_point);
         }
@@ -47,7 +47,7 @@ fn arc_path(
     let should_close = match mode {
         ArcMode::Pie => true,
         ArcMode::Chord => true,
-        ArcMode::Open => for_fill,
+        ArcMode::Open | ArcMode::Default => for_fill,
     };
 
     builder.end(should_close);

@@ -1617,10 +1617,13 @@ impl Graphics {
         h: f32,
         start: f32,
         stop: f32,
-        mode: &str,
+        mode: Option<&str>,
     ) -> PyResult<()> {
-        let mode = ArcMode::parse(mode)
-            .ok_or_else(|| PyValueError::new_err(format!("unknown arc mode: {mode:?}")))?;
+        let mode = match mode {
+            Some(mode) => ArcMode::parse(mode)
+                .ok_or_else(|| PyValueError::new_err(format!("unknown arc mode: {mode:?}")))?,
+            None => ArcMode::default(),
+        };
         graphics_record_command(
             self.entity,
             DrawCommand::Arc {
