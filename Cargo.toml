@@ -175,6 +175,10 @@ name = "midi"
 path = "examples/midi.rs"
 
 [[example]]
+name = "audio_cube"
+path = "examples/audio_cube.rs"
+
+[[example]]
 name = "gltf_load"
 path = "examples/gltf_load.rs"
 
