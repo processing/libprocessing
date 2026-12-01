@@ -6275,8 +6275,10 @@ dependencies = [
 name = "processing_audio"
 version = "0.4.0"
 dependencies = [
+ "audioadapter-buffers",
  "bevy",
  "bevy_seedling",
+ "processing_core",
 ]
 
 [[package]]
