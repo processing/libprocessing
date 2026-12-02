@@ -2833,17 +2833,26 @@ pub extern "C" fn processing_geometry_sphere(radius: f32, sectors: u32, stacks: 
         .unwrap_or(0)
 }
 
+/// A `reach` or `range` of zero or less means none.
+fn light_falloff(reach: f32, exponent: f32, range: f32) -> processing::prelude::light::Falloff {
+    processing::prelude::light::Falloff {
+        reach: (reach > 0.0).then_some(reach),
+        exponent,
+        range: (range > 0.0).then_some(range),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_light_create_directional(
     graphics_id: u64,
     color: Color,
-    illuminance: f32,
+    strength: f32,
 ) -> u64 {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
     error::check(|| {
         let mode = graphics_get_color_mode(graphics_entity)?;
-        light_create_directional(graphics_entity, color.resolve(&mode), illuminance)
+        light_create_directional(graphics_entity, color.resolve(&mode), strength)
     })
     .map(|e| e.to_bits())
     .unwrap_or(0)
@@ -2853,7 +2862,9 @@ pub extern "C" fn processing_light_create_directional(
 pub extern "C" fn processing_light_create_point(
     graphics_id: u64,
     color: Color,
-    intensity: f32,
+    strength: f32,
+    reach: f32,
+    falloff: f32,
     range: f32,
     radius: f32,
 ) -> u64 {
@@ -2864,8 +2875,8 @@ pub extern "C" fn processing_light_create_point(
         light_create_point(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light_falloff(reach, falloff, range),
             radius,
         )
     })
@@ -2877,11 +2888,13 @@ pub extern "C" fn processing_light_create_point(
 pub extern "C" fn processing_light_create_spot(
     graphics_id: u64,
     color: Color,
-    intensity: f32,
+    strength: f32,
+    reach: f32,
+    falloff: f32,
     range: f32,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> u64 {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
@@ -2890,11 +2903,11 @@ pub extern "C" fn processing_light_create_spot(
         light_create_spot(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light_falloff(reach, falloff, range),
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
     })
     .map(|e| e.to_bits())

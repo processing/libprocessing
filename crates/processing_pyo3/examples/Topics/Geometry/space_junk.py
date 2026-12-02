@@ -37,13 +37,13 @@ def draw():
     fill(0.78)
 
     # Set up some different colored lights, in the original's top-left coordinates
-    point_light((0.2, 0.4, 1.0), 3000000000.0, 600.0, 1.0,
+    point_light((51, 102, 255),
                 position=(65 - width / 2, 60 - height / 2, 100))
-    point_light((0.78, 0.16, 0.24), 3000000000.0, 600.0, 1.0,
+    point_light((200, 40, 60),
                 position=(-65 - width / 2, -60 - height / 2, -150))
 
     # Raise overall light in scene
-    ambient_light(0.27, 0.27, 0.04)  # GAP: ambient_light()
+    ambient_light((70, 70, 10))
 
     # Center geometry in display windwow.
     # you can changlee 3rd argument ('0')

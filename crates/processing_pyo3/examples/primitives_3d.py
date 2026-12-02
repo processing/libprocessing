@@ -11,6 +11,7 @@ def draw():
     camera_position(0, -80, 800)
     camera_look_at(0, 0, 0)
     background(15, 15, 20)
+    lights()
 
     fill(255)
     roughness(0.35)

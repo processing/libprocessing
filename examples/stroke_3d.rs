@@ -20,8 +20,7 @@ fn sketch() -> error::Result<()> {
     transform_set_position(graphics, Vec3::new(200.0, -150.0, 350.0))?;
     transform_look_at(graphics, Vec3::new(0.0, 0.0, 0.0))?;
 
-    let light =
-        light_create_directional(graphics, bevy::color::Color::srgb(0.9, 0.85, 0.8), 800.0)?;
+    let light = light_create_directional(graphics, bevy::color::Color::srgb(0.9, 0.85, 0.8), 0.25)?;
 
     let mut angle: f32 = 0.0;
 

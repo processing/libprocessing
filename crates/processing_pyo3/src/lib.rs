@@ -2036,119 +2036,137 @@ pub mod processing_py {
         graphics!(module).light(&*light.extract::<PyRef<Light>>()?)
     }
 
-    /// Adds a directional light to this frame.
+    /// Adds a directional light to this frame; a strength of 1 lights a white surface facing it to white.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, illuminance, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None))]
     fn directional_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
     ) -> PyResult<()> {
-        graphics!(module).directional_light(color, illuminance, position, look_at)
+        graphics!(module).directional_light(color, strength, position, look_at)
     }
 
-    /// Adds a point light to this frame.
+    /// Adds a point light to this frame; with a `reach` it dims with distance and has its strength at that distance.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn point_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
-    ) -> PyResult<()> {
-        graphics!(module).point_light(color, intensity, range, radius, position, look_at)
-    }
-
-    /// Adds a spot light to this frame.
-    #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
-    #[allow(clippy::too_many_arguments)]
-    fn spot_light(
-        module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
         radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
-        position: Option<super::math::Vec3Like>,
-        look_at: Option<super::math::Vec3Like>,
     ) -> PyResult<()> {
-        graphics!(module).spot_light(
-            color,
-            intensity,
-            range,
-            radius,
-            inner_angle,
-            outer_angle,
-            position,
-            look_at,
+        graphics!(module).point_light(
+            color, strength, position, look_at, reach, falloff, range, radius,
         )
     }
 
-    /// Creates a directional light.
+    /// Adds a spot light to this frame; `angle` is from its axis to the edge of the cone.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, illuminance, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn spot_light(
+        module: &Bound<'_, PyModule>,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
+        position: Option<super::math::Vec3Like>,
+        look_at: Option<super::math::Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
+    ) -> PyResult<()> {
+        graphics!(module).spot_light(
+            color, strength, angle, softness, position, look_at, reach, falloff, range, radius,
+        )
+    }
+
+    /// Adds light from every direction to this frame; a strength of 1 shows surfaces in their own color.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (color, strength=1.0))]
+    fn ambient_light(
+        module: &Bound<'_, PyModule>,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+    ) -> PyResult<()> {
+        graphics!(module).ambient_light(color, strength)
+    }
+
+    /// Adds the default lighting to this frame: a gray ambient light and a light along the -z axis.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn lights(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        graphics!(module).lights()
+    }
+
+    /// Creates a directional light; a strength of 1 lights a white surface facing it to white.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None))]
     fn create_directional_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
     ) -> PyResult<Light> {
         get_graphics(module)?
             .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
-            .create_directional_light(color, illuminance, position, look_at)
+            .create_directional_light(color, strength, position, look_at)
     }
 
-    /// Creates a point light.
+    /// Creates a point light; with a `reach` it dims with distance and has its strength at that distance.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn create_point_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
         get_graphics(module)?
             .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
-            .create_point_light(color, intensity, range, radius, position, look_at)
+            .create_point_light(
+                color, strength, position, look_at, reach, falloff, range, radius,
+            )
     }
 
-    /// Creates a spot light.
+    /// Creates a spot light; `angle` is from its axis to the edge of the cone.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn create_spot_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
         get_graphics(module)?
             .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
             .create_spot_light(
-                color,
-                intensity,
-                range,
-                radius,
-                inner_angle,
-                outer_angle,
-                position,
-                look_at,
+                color, strength, angle, softness, position, look_at, reach, falloff, range, radius,
             )
     }
 
@@ -2483,6 +2501,12 @@ pub mod processing_py {
     #[pyo3(pass_module)]
     fn unlit(module: &Bound<'_, PyModule>) -> PyResult<()> {
         graphics!(module).unlit()
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn no_lights(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        graphics!(module).no_lights()
     }
 
     #[pyfunction]

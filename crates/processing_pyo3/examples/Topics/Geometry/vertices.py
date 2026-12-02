@@ -21,7 +21,7 @@ def setup():
 
 
 def draw():
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.0)
     rotate_y(remap(mouse_x, 0, width, 0, PI))
     rotate_z(remap(mouse_y, 0, height, 0, -PI))

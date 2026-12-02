@@ -49,7 +49,7 @@ def setup():
 
 def draw():
     # basic lighting setup
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.2, 0.25, 0.16)
     # 2 rendering styles
     # wireframe or solid

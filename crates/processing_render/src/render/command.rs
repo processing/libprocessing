@@ -562,6 +562,7 @@ impl BlendMode {
     }
 }
 
+/// A light in Bevy's physical units; `crate::light` builds these from strengths.
 #[derive(Debug, Clone, Copy)]
 pub enum LightKind {
     Directional {
@@ -573,12 +574,14 @@ pub enum LightKind {
         intensity: f32,
         range: f32,
         radius: f32,
+        falloff_exponent: f32,
     },
     Spot {
         color: Color,
         intensity: f32,
         range: f32,
         radius: f32,
+        falloff_exponent: f32,
         inner_angle: f32,
         outer_angle: f32,
     },
@@ -587,6 +590,10 @@ pub enum LightKind {
 #[derive(Debug, Clone)]
 pub enum DrawCommand {
     Light(Entity),
+    AmbientLight {
+        color: Color,
+        strength: f32,
+    },
     BackgroundColor(Color),
     BackgroundImage(Entity),
     Fill(Color),

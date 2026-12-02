@@ -50,8 +50,7 @@ fn sketch() -> error::Result<()> {
     transform_set_position(graphics, Vec3::new(0.0, -0.4, 4.5))?;
     transform_look_at(graphics, Vec3::ZERO)?;
 
-    let key =
-        light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.95, 0.85), 4500.0)?;
+    let key = light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.95, 0.85), 1.4)?;
 
     let source = geometry_sphere(1.2, 96, 48)?;
     let scatter = particles_scatter_create(source)?;
@@ -86,6 +85,7 @@ fn sketch() -> error::Result<()> {
 
     while glfw_ctx.poll_events() {
         graphics_begin_draw(graphics)?;
+        graphics_ambient_light(graphics, bevy::color::Color::WHITE, 0.04)?;
         graphics_light(graphics, key)?;
         graphics_record_command(
             graphics,
