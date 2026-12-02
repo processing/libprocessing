@@ -31,7 +31,7 @@ def setup():
 
 def draw():
     # ambient(250, 250, 250); pointLight(255, 255, 255, 0, 0, 200)
-    point_light((1.0, 1.0, 1.0), 1000000.0, 600.0, 1.0, position=(0, 0, 200))
+    point_light(255, position=(0, 0, 200))
     background(0.0)
 
     pg.begin_draw()

@@ -12,19 +12,19 @@ def setup():
     mode_3d()
 
     # Directional Light
-    dir_light = create_directional_light((0.5, 0.24, 1.0), 1500.0)
+    dir_light = create_directional_light((0.5, 0.24, 1.0), 0.5)
 
     # Point Lights
-    point_light_a = create_point_light((1.0, 0.5, 0.25), 1000000.0, 200.0, 0.5)
+    point_light_a = create_point_light((1.0, 0.5, 0.25), reach=60.0, range=200.0, radius=0.5)
     point_light_a.position(-25.0, -5.0, 51.0)
     point_light_a.look_at(0.0, 0.0, 0.0)
 
-    point_light_b = create_point_light((0.0, 0.5, 0.75), 2000000.0, 200.0, 0.25)
+    point_light_b = create_point_light((0.0, 0.5, 0.75), reach=60.0, range=200.0, radius=0.25)
     point_light_b.position(0.0, -5.0, 50.5)
     point_light_b.look_at(0.0, 0.0, 0.0)
 
     # Spot Light
-    spot_light_a = create_spot_light((0.25, 0.8, 0.19), 15.0 * 1000000.0, 200.0, 0.84, 0.0, 0.7854)
+    spot_light_a = create_spot_light((0.25, 0.8, 0.19), reach=80.0, range=200.0, radius=0.84, angle=PI / 4, softness=1.0)
     spot_light_a.position(40.0, 0.0, 70.0)
     spot_light_a.look_at(0.0, 0.0, 0.0)
 

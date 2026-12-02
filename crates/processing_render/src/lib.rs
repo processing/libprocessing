@@ -1391,54 +1391,68 @@ pub fn image_destroy(entity: Entity) -> error::Result<()> {
     })
 }
 
+/// A strength of 1 lights a white matte surface facing the light to white.
 pub fn light_create_directional(
     graphics_entity: Entity,
     color: Color,
-    illuminance: f32,
+    strength: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Directional { color, illuminance },
+        render::command::LightKind::directional(color, strength),
     )
 }
 
 pub fn light_create_point(
     graphics_entity: Entity,
     color: Color,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    falloff: light::Falloff,
     radius: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Point {
-            color,
-            intensity,
-            range,
-            radius,
-        },
+        render::command::LightKind::point(color, strength, falloff, radius),
     )
 }
 
 pub fn light_create_spot(
     graphics_entity: Entity,
     color: Color,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    falloff: light::Falloff,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Spot {
-            color,
-            intensity,
-            range,
-            radius,
-            inner_angle,
-            outer_angle,
-        },
+        render::command::LightKind::spot(color, strength, falloff, radius, angle, softness),
+    )
+}
+
+/// Adds light from every direction to the frame; a strength of 1 shows surfaces in their own color.
+pub fn graphics_ambient_light(
+    graphics_entity: Entity,
+    color: Color,
+    strength: f32,
+) -> error::Result<()> {
+    graphics_record_command(
+        graphics_entity,
+        DrawCommand::AmbientLight { color, strength },
+    )
+}
+
+/// Adds the default lighting to the frame: a gray ambient light and a light along the -z axis.
+pub fn graphics_lights(graphics_entity: Entity) -> error::Result<()> {
+    // an edge-on face shows mid gray and a facing one white, like Processing's `lights()`
+    let ambient = Color::srgb_u8(128, 128, 128);
+    let direct = 1.0 - ambient.to_linear().red;
+    graphics_ambient_light(graphics_entity, ambient, 1.0)?;
+    graphics_immediate_light(
+        graphics_entity,
+        render::command::LightKind::directional(Color::WHITE, direct),
+        Transform::default().looking_to(Vec3::NEG_Z, Vec3::Y),
     )
 }
 
