@@ -2649,6 +2649,11 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    /// Draws that follow are not lit.
+    pub fn no_lights(&self) -> PyResult<()> {
+        self.unlit()
+    }
+
     pub fn draw_geometry(&self, geometry: &Geometry) -> PyResult<()> {
         graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
@@ -3049,122 +3054,156 @@ impl Graphics {
         camera_reset(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    /// Adds a directional light to this frame.
-    #[pyo3(signature = (color, illuminance, *, position=None, look_at=None))]
+    /// Adds a directional light to this frame; a strength of 1 lights a white surface facing it to white.
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None))]
     pub fn directional_light(
         &self,
-        color: crate::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
     ) -> PyResult<()> {
-        let kind = LightKind::Directional {
-            color: color.into_color()?,
-            illuminance,
-        };
+        let kind = LightKind::directional(self.light_color(color)?, strength);
         self.add_light(kind, position, look_at)
     }
 
-    /// Adds a point light to this frame.
-    #[pyo3(signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    /// Adds a point light to this frame; with a `reach` it dims with distance and has its strength at that distance.
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     pub fn point_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<()> {
-        let kind = LightKind::Point {
-            color: color.into_color()?,
-            intensity,
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
             range,
-            radius,
         };
+        let kind = LightKind::point(self.light_color(color)?, strength, falloff, radius);
         self.add_light(kind, position, look_at)
     }
 
-    /// Adds a spot light to this frame.
-    #[pyo3(signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
+    /// Adds a spot light to this frame; `angle` is from its axis to the edge of the cone.
+    #[pyo3(signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
     #[allow(clippy::too_many_arguments)]
     pub fn spot_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<()> {
-        let kind = LightKind::Spot {
-            color: color.into_color()?,
-            intensity,
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
             range,
-            radius,
-            inner_angle,
-            outer_angle,
         };
+        let kind = LightKind::spot(
+            self.light_color(color)?,
+            strength,
+            falloff,
+            radius,
+            angle,
+            softness,
+        );
         self.add_light(kind, position, look_at)
     }
 
+    /// Adds light from every direction to this frame; a strength of 1 shows surfaces in their own color.
+    #[pyo3(signature = (color, strength=1.0))]
+    pub fn ambient_light(&self, color: &Bound<'_, PyAny>, strength: f32) -> PyResult<()> {
+        graphics_ambient_light(self.entity, self.light_color(color)?, strength)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Adds the default lighting to this frame: a gray ambient light and a light along the -z axis.
+    pub fn lights(&self) -> PyResult<()> {
+        graphics_lights(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// Creates a directional light.
-    #[pyo3(signature = (color, illuminance, *, position=None, look_at=None))]
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None))]
     pub fn create_directional_light(
         &self,
-        color: crate::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
     ) -> PyResult<Light> {
-        let color = color.into_color()?;
-        let entity = light_create_directional(self.entity, color, illuminance)
+        let color = self.light_color(color)?;
+        let entity = light_create_directional(self.entity, color, strength)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Light::placed(entity, position, look_at)
     }
 
     /// Creates a point light.
-    #[pyo3(signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     pub fn create_point_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
-        let color = color.into_color()?;
-        let entity = light_create_point(self.entity, color, intensity, range, radius)
+        let color = self.light_color(color)?;
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
+            range,
+        };
+        let entity = light_create_point(self.entity, color, strength, falloff, radius)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Light::placed(entity, position, look_at)
     }
 
     /// Creates a spot light.
-    #[pyo3(signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
+    #[pyo3(signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
     #[allow(clippy::too_many_arguments)]
     pub fn create_spot_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
-        let color = color.into_color()?;
+        let color = self.light_color(color)?;
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
+            range,
+        };
         let entity = light_create_spot(
             self.entity,
             color,
-            intensity,
-            range,
+            strength,
+            falloff,
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Light::placed(entity, position, look_at)
@@ -3227,6 +3266,20 @@ impl Graphics {
 }
 
 impl Graphics {
+    /// A light's color, written like the arguments of `fill()`; several channels go in a tuple.
+    fn light_color(&self, color: &Bound<'_, PyAny>) -> PyResult<bevy::color::Color> {
+        let args = match color.cast::<PyTuple>() {
+            Ok(channels) => channels.clone(),
+            Err(_) => match color.cast::<pyo3::types::PyList>() {
+                Ok(channels) => channels.to_tuple(),
+                Err(_) => PyTuple::new(color.py(), [color])?,
+            },
+        };
+        let mode = graphics_get_color_mode(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        extract_color_with_mode(&args, &mode)
+    }
+
     fn add_light(
         &self,
         kind: LightKind,

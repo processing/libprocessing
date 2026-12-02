@@ -18,15 +18,15 @@ def draw():
 
     # Lights are positioned in the original's top-left coordinates
     # Light the bottom of the sphere
-    directional_light((0.2, 0.4, 0.49), 4000.0, look_at=(0, -1, 0))
+    directional_light((51, 102, 126), look_at=(0, -1, 0))
 
     # Orange light on the upper-right of the sphere
-    spot_light((0.8, 0.6, 0.0), 10000000000.0, 1200.0, 1.0, 0.0, PI / 12,
+    spot_light((204, 153, 0), angle=PI / 12, softness=1.0,
                position=(360 - width / 2, 160 - height / 2, 600),
                look_at=(360 - width / 2, 160 - height / 2, 0))
 
     # Moving spotlight that follows the mouse
-    spot_light((0.4, 0.6, 0.8), 10000000000.0, 1200.0, 1.0, 0.0, PI / 12,
+    spot_light((102, 153, 204), angle=PI / 12, softness=1.0,
                position=(360 - width / 2, mouse_y - height / 2, 600),
                look_at=(360 - width / 2, mouse_y - height / 2, 0))
 

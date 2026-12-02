@@ -29,16 +29,16 @@ def draw():
 def define_lights():
     # The lights are placed in the original's top-left coordinates
     # Orange point light on the right
-    point_light((0.59, 0.39, 0.0), 3000000000.0, 600.0, 1.0,  # Color
+    point_light((150, 100, 0),  # Color
                 position=(200 - width / 2, -150 - height / 2, 0))  # Position
 
     # Blue directional light from the left
-    directional_light((0.0, 0.4, 1.0), 4000.0,  # Color
+    directional_light((0, 102, 255),  # Color
                       look_at=(1, 0, 0))  # The x-, y-, z-axis direction
 
     # Yellow spotlight from the front
-    spot_light((1.0, 1.0, 0.43), 2000000000.0, 600.0, 1.0,  # Color
-               PI / 4, PI / 2,  # Angle, concentration
+    spot_light((255, 255, 109),  # Color
+               angle=PI / 2, softness=0.5,  # Angle, softness
                position=(-width / 2, 40 - height / 2, 200),  # Position
                look_at=(-width / 2, 40 - height / 2 - 0.5, 200 - 0.5))  # Direction
 

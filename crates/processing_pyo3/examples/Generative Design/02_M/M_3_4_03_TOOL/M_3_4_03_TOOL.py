@@ -727,7 +727,7 @@ def draw():
         background(1.0)
 
     # Set lights
-    directional_light((1.0, 1.0, 1.0), 4000.0, look_at=(1, 1, -1))
+    directional_light(1.0, look_at=(1, 1, -1))
     roughness(1.0 - mesh_specular / 255 * 0.6)  # GAP: no light_specular() / specular() / shininess(); roughness() stands in for lightSpecular(255, 255, 255), specular(meshSpecular, meshSpecular, meshSpecular), shininess(5.0)
 
     # Set view

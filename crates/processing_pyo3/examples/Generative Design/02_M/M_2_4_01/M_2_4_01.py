@@ -73,7 +73,7 @@ def draw():
     global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y
     background(1.0)
 
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))  # GAP: lights() is missing (ambient + directional, lighting both sides); with this single light the faces turned away from it render black
+    lights()
 
     # ------ set view ------
     translate(0, 0, zoom)
