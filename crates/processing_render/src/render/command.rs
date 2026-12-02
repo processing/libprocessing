@@ -197,18 +197,20 @@ impl StrokeJoinMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ArcMode {
+    /// filled as a pie, stroked along the arc only: `arc()` with no mode
     #[default]
-    Open = 0,
-    Chord = 1,
-    Pie = 2,
+    Default = 0,
+    Open = 1,
+    Chord = 2,
+    Pie = 3,
 }
 
 impl From<u8> for ArcMode {
     fn from(v: u8) -> Self {
         match v {
-            0 => Self::Open,
-            1 => Self::Chord,
-            2 => Self::Pie,
+            1 => Self::Open,
+            2 => Self::Chord,
+            3 => Self::Pie,
             _ => Self::default(),
         }
     }

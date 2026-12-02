@@ -75,7 +75,10 @@ pub fn rotate_axis(
     let mut transform = transforms
         .get_mut(entity)
         .map_err(|_| ProcessingError::TransformNotFound)?;
-    transform.rotate(Quat::from_axis_angle(axis.normalize(), angle));
+    // a zero axis has no rotation
+    if let Some(axis) = axis.try_normalize() {
+        transform.rotate(Quat::from_axis_angle(axis, angle));
+    }
     Ok(())
 }
 

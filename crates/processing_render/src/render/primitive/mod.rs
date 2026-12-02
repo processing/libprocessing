@@ -53,7 +53,7 @@ impl Default for StrokeConfig {
     fn default() -> Self {
         Self {
             line_cap: StrokeCapMode::Round,
-            line_join: StrokeJoinMode::Round,
+            line_join: StrokeJoinMode::Miter,
         }
     }
 }
