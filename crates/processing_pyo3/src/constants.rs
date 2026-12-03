@@ -42,6 +42,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add!(m, TOP, BOTTOM, BASELINE);
     add!(m, NORMAL, ITALIC, BOLD, BOLD_ITALIC);
     add!(m, IMAGE);
+    add!(m, ENABLE_STROKE_PERSPECTIVE, DISABLE_STROKE_PERSPECTIVE);
     add!(m, WORD, CHAR);
     add!(m, NEAREST, CLAMP, REPEAT, MIRROR);
     add!(m, SRGB, LINEAR, HSL, HSV, HWB, OKLAB, OKLCH, LAB, LCH, XYZ);

@@ -4,7 +4,7 @@ use bevy::{
 };
 use lyon::{geom::Point, path::Path};
 
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode};
 
 fn triangle_path(x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) -> Path {
     let mut b = Path::builder();
@@ -16,7 +16,7 @@ fn triangle_path(x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) -> Path {
 }
 
 pub fn triangle(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     x1: f32,
     y1: f32,
     x2: f32,
@@ -27,11 +27,13 @@ pub fn triangle(
     mode: TessellationMode,
     stroke_config: &StrokeConfig,
 ) {
-    if matches!(mode, TessellationMode::Fill) {
+    if matches!(mode, TessellationMode::Fill)
+        && let Some(mesh) = sink.mesh()
+    {
         simple_triangle(mesh, x1, y1, x2, y2, x3, y3, color);
     } else {
         let path = triangle_path(x1, y1, x2, y2, x3, y3);
-        tessellate_path(mesh, &path, color, mode, stroke_config);
+        sink.path(&path, color, mode, stroke_config);
     }
 }
 

@@ -1543,8 +1543,28 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Line { x1, y1, x2, y2 })
+    /// `line(x1, y1, x2, y2)`, or in 3D `line(x1, y1, z1, x2, y2, z2)`.
+    #[pyo3(signature = (x1, y1, x2, y2, *args))]
+    pub fn line(
+        &self,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let (from, to) = match rest[..] {
+            [] => (Vec3::new(x1, y1, 0.0), Vec3::new(x2, y2, 0.0)),
+            // six numbers read as two points
+            [a, b] => (Vec3::new(x1, y1, x2), Vec3::new(y2, a, b)),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "line() takes 4 numbers, or 6 in 3D",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::Line { from, to })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -1590,9 +1610,15 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn point(&self, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Point { x, y })
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    #[pyo3(signature = (x, y, z=0.0))]
+    pub fn point(&self, x: f32, y: f32, z: f32) -> PyResult<()> {
+        graphics_record_command(
+            self.entity,
+            DrawCommand::Point {
+                at: Vec3::new(x, y, z),
+            },
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn square(&self, x: f32, y: f32, s: f32) -> PyResult<()> {
@@ -1731,6 +1757,22 @@ impl Graphics {
     pub fn normal(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let normal = extract_vec3(args)?;
         graphics_record_command(self.entity, DrawCommand::ShapeNormal(normal))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Changes a renderer setting (Processing `hint`).
+    pub fn hint(&self, which: &str) -> PyResult<()> {
+        use processing::prelude::constants as consts;
+        let perspective = match () {
+            _ if which.eq_ignore_ascii_case(consts::ENABLE_STROKE_PERSPECTIVE) => true,
+            _ if which.eq_ignore_ascii_case(consts::DISABLE_STROKE_PERSPECTIVE) => false,
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unsupported hint: {which:?}"
+                )));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::StrokePerspective(perspective))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 

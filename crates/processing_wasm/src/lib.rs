@@ -433,7 +433,10 @@ pub fn js_line(graphics_id: u64, x1: f32, y1: f32, x2: f32, y2: f32) -> Result<(
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::Line { x1, y1, x2, y2 },
+        DrawCommand::Line {
+            from: Vec3::new(x1, y1, 0.0),
+            to: Vec3::new(x2, y2, 0.0),
+        },
     ))
 }
 
@@ -494,7 +497,9 @@ pub fn js_point(graphics_id: u64, x: f32, y: f32) -> Result<(), JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::Point { x, y },
+        DrawCommand::Point {
+            at: Vec3::new(x, y, 0.0),
+        },
     ))
 }
 

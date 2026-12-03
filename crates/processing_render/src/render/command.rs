@@ -605,10 +605,8 @@ pub enum DrawCommand {
         h: f32,
     },
     Line {
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
+        from: Vec3,
+        to: Vec3,
     },
     Triangle {
         x1: f32,
@@ -629,8 +627,7 @@ pub enum DrawCommand {
         y4: f32,
     },
     Point {
-        x: f32,
-        y: f32,
+        at: Vec3,
     },
     Arc {
         cx: f32,
@@ -686,6 +683,8 @@ pub enum DrawCommand {
     },
     /// The normal of the vertices that follow in this shape.
     ShapeNormal(Vec3),
+    /// Whether stroke weight is in world units and shrinks with distance.
+    StrokePerspective(bool),
     TextureMode(TextureMode),
     BeginContour,
     EndContour,
