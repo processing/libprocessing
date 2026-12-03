@@ -36,7 +36,7 @@ def setup():
 
 
 def draw():
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.67, 0.37, 0.37)
     fill(1.0, 0.78, 0.78)
     rotate_x(frame_count * angle_inc)

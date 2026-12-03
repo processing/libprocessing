@@ -57,7 +57,7 @@ def setup():
     size(900, 700)
     mode_3d()
 
-    sun = create_directional_light((0.95, 0.9, 0.85), 800.0)
+    sun = create_directional_light((0.95, 0.9, 0.85), 0.25)
 
     gltf = load_gltf("gltf/Duck.glb")
     duck = gltf.geometry("LOD3spShape")
@@ -125,6 +125,7 @@ def draw():
     camera_position(center[0] + cos(t) * r, center[1] - extent * 0.35, center[2] + sin(t) * r)
     camera_look_at(center[0], center[1], center[2])
     background(10, 12, 18)
+    ambient_light(1.0, 0.04)
     light(sun)
 
     material(mat)

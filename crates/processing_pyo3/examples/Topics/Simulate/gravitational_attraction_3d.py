@@ -36,7 +36,7 @@ def setup():
 
 def draw():
     global angle
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.0)
     # Setup the scene
     rotate_y(angle)

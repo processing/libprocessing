@@ -188,6 +188,10 @@ pub struct RenderState {
     pub texture_mode: TextureMode,
     /// stroke weight is in world units instead of pixels
     pub stroke_perspective: bool,
+    /// this frame's ambient light, in linear color
+    pub ambient: Vec3,
+    /// a light was used this frame; the draws after it are lit
+    pub lit: bool,
 }
 
 impl RenderState {
@@ -201,6 +205,8 @@ impl RenderState {
             shape_normal: None,
             texture_mode: TextureMode::default(),
             stroke_perspective: false,
+            ambient: Vec3::ZERO,
+            lit: false,
         }
     }
 
@@ -212,6 +218,7 @@ impl RenderState {
         self.shape_normal = None;
         self.texture_mode = TextureMode::default();
         self.stroke_perspective = false;
+        self.lit = false;
     }
 
     pub fn begin_frame(&mut self) {
@@ -219,6 +226,16 @@ impl RenderState {
         self.style.clear_saved();
         self.shape_builder = None;
         self.clear_depth = true;
+        self.ambient = Vec3::ZERO;
+        self.lit = false;
+    }
+
+    /// The style's material, lit once a light has been used this frame.
+    pub fn material_key(&self) -> MaterialKey {
+        match &self.style.material_key {
+            key @ MaterialKey::Color { .. } if self.lit => key.as_pbr().into(),
+            key => key.clone(),
+        }
     }
 
     pub fn fill_is_transparent(&self) -> bool {
@@ -342,6 +359,7 @@ pub fn flush_draw_commands(
             };
             match cmd {
                 DrawCommand::Light(entity) => {
+                    state.lit = true;
                     if let Ok((light, transform)) = p_lights.get(entity) {
                         let placed = crate::light::place(state.transform.current(), transform);
                         crate::light::spawn_bevy_light(
@@ -352,6 +370,10 @@ pub fn flush_draw_commands(
                             placed,
                         );
                     }
+                }
+                DrawCommand::AmbientLight { color, strength } => {
+                    state.lit = true;
+                    state.ambient += color.to_linear().to_vec3() * strength;
                 }
                 DrawCommand::Fill(color) => {
                     state.style.fill = Fill::Color(in_range(color));
@@ -456,6 +478,7 @@ pub fn flush_draw_commands(
                     }
                 },
                 DrawCommand::Unlit => {
+                    state.lit = false;
                     state.style.material_key = state.style.material_key.as_unlit();
                 }
                 DrawCommand::RectMode(mode) => {
@@ -1201,11 +1224,7 @@ pub fn flush_draw_commands(
                     };
 
                     let material_handle = if let Fill::Buffer(buf_entity) = state.style.fill {
-                        match particles_fill_material(
-                            &mut res,
-                            buf_entity,
-                            &state.style.material_key,
-                        ) {
+                        match particles_fill_material(&mut res, buf_entity, &state.material_key()) {
                             Some(h) => h,
                             None => {
                                 warn!("fill(buffer) entity {:?} not found", buf_entity);
@@ -1592,6 +1611,11 @@ pub fn flush_draw_commands(
         flush_lines(&mut res, &mut batch);
         draws.pool.end(&mut res.commands);
 
+        let ambient = LinearRgba::from_vec3(state.ambient);
+        res.commands
+            .entity(graphics_entity)
+            .insert(crate::light::ambient(ambient, 1.0));
+
         // a pass cut short by a mid-frame `background()` is wiped by the next one, so it
         // must not reach the window
         camera.output_mode = if presents && drained {
@@ -1912,11 +1936,7 @@ fn material_key_with_colors(state: &RenderState, colors: &[Color]) -> Option<Mat
         return None;
     }
     // vertex colors carry the color
-    let key = material_key_with_color(
-        &state.style.material_key,
-        Color::WHITE,
-        state.style.blend_state,
-    );
+    let key = material_key_with_color(&state.material_key(), Color::WHITE, state.style.blend_state);
     let key = if colors.iter().any(|color| color.alpha() < 1.0) {
         key.transparent()
     } else {
@@ -1927,7 +1947,7 @@ fn material_key_with_colors(state: &RenderState, colors: &[Color]) -> Option<Mat
 
 fn material_key_with_fill(state: &RenderState) -> MaterialKey {
     let color = state.style.fill.color().unwrap_or(Color::WHITE);
-    let key = material_key_with_color(&state.style.material_key, color, state.style.blend_state);
+    let key = material_key_with_color(&state.material_key(), color, state.style.blend_state);
     styled(state, key)
 }
 
@@ -2267,7 +2287,7 @@ fn draw_mesh3d(
 
     let (material, tag) = match color {
         None => (None, None),
-        Some(color) => match &state.style.material_key {
+        Some(color) => match &state.material_key() {
             MaterialKey::Custom { entity, .. } => {
                 let Some(untyped) = material_handles.get(*entity).ok() else {
                     warn!("Custom material entity {:?} not found", entity);

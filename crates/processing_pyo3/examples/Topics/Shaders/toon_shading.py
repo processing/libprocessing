@@ -28,7 +28,7 @@ def draw():
     dir_y = (mouse_y / height - 0.5) * 2
     dir_x = (mouse_x / width - 0.5) * 2
     # directionalLight(204, 204, 204, -dirX, -dirY, -1)
-    directional_light((0.8, 0.8, 0.8), 4000.0, look_at=(-dir_x, -dir_y, -1))
+    directional_light(204, look_at=(-dir_x, -dir_y, -1))
     if shader_enabled:
         # the custom material does not see the scene lights: pass the
         # direction toward the light as a uniform

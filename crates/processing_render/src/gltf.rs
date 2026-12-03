@@ -470,6 +470,7 @@ fn scene_light_kind(world: &World, entity: Entity) -> Option<LightKind> {
             intensity: light.intensity,
             range: light.range,
             radius: light.radius,
+            falloff_exponent: light.falloff_exponent,
         });
     }
     let light = world.get::<SpotLight>(entity)?;
@@ -478,6 +479,7 @@ fn scene_light_kind(world: &World, entity: Entity) -> Option<LightKind> {
         intensity: light.intensity,
         range: light.range,
         radius: light.radius,
+        falloff_exponent: light.falloff_exponent,
         inner_angle: light.inner_angle,
         outer_angle: light.outer_angle,
     })
