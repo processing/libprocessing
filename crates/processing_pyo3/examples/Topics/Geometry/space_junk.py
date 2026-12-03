@@ -124,7 +124,7 @@ class Cube:
     def face(self, g, a, b, c, d):
         center = Vec3(self.shift_x + self.w / 4, self.shift_y + self.h / 4, self.shift_z + self.d / 4)
         n = (b - a).cross(c - a)
-        n.normalize()
+        n = n.normalized()
         if n.dot(a - center) < 0:
             n = n * -1
         g.normal(n.x, n.y, n.z)

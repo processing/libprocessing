@@ -182,7 +182,7 @@ class BezierCurve:
         arc_length = 0
 
         prev = Vec2()
-        prev.set(self.v0)
+        prev = self.v0.copy()
 
         # i goes from 0 to SEGMENT_COUNT
         for i in range(self.SEGMENT_COUNT + 1):
@@ -203,7 +203,7 @@ class BezierCurve:
             self.arc_lengths[i] = arc_length
 
             # keep this point to compute length of next segment
-            prev.set(point)
+            prev = point.copy()
 
         # Here we have sum of all segment lengths, which should be
         # very close to the actual length of the curve. The more

@@ -93,8 +93,8 @@ def draw():
             if i % 2 == 1:
                 a = -a
             next_pos = Vec2.from_angle(radians(a))
-            next_pos.set_mag((joints - i) / joints * line_length)
-            next_pos.add(pos)
+            next_pos = next_pos.with_mag((joints - i) / joints * line_length)
+            next_pos += pos
 
             if show_pendulum:
                 no_stroke()

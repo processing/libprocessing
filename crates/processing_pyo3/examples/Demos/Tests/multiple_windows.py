@@ -117,7 +117,7 @@ class Arcball:
 
     def mouse_pressed(self):
         self.v_down = self.mouse_to_sphere(self.p_mouse_x(), self.p_mouse_y())
-        self.q_down.set(self.q_now)
+        self.q_down = self.q_now.copy()
         self.q_drag.reset()
 
     def mouse_dragged(self):
@@ -148,7 +148,7 @@ class Arcball:
 
         m = v.x * v.x + v.y * v.y
         if m > 1.0:
-            v.normalize()
+            v = v.normalized()
         else:
             v.z = sqrt(1.0 - m)
 
@@ -156,7 +156,7 @@ class Arcball:
 
     def constrain_vector(self, vector, axis):
         res = vector - axis * axis.dot(vector)
-        res.normalize()
+        res = res.normalized()
         return res
 
     def apply_quat_2_matrix(self, q):

@@ -4,7 +4,7 @@ use bevy::color::{
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
-use crate::math::{PyVec3, PyVec4, PyVecIter, hash_f32};
+use crate::math::{PyVec3, PyVec4, PyVecIter};
 
 pub use processing::prelude::color::{ColorMode, ColorSpace};
 
@@ -411,17 +411,6 @@ impl PyColor {
     fn __eq__(&self, other: &Self) -> bool {
         // Compare in sRGBA so colors in different spaces can be equal
         self.0.to_srgba() == other.0.to_srgba()
-    }
-
-    fn __hash__(&self) -> u64 {
-        // Hash in sRGBA so equal colors hash the same regardless of space
-        let s = self.0.to_srgba();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hash_f32(s.red, &mut hasher);
-        hash_f32(s.green, &mut hasher);
-        hash_f32(s.blue, &mut hasher);
-        hash_f32(s.alpha, &mut hasher);
-        std::hash::Hasher::finish(&hasher)
     }
 
     fn __len__(&self) -> usize {

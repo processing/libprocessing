@@ -132,7 +132,7 @@ class Pendulum:
             i += 1
 
     def update(self, heading):
-        self.end.set(self.origin.x + self.size * sin(self.angle), self.origin.y + self.size * cos(self.angle))
+        self.end = Vec2(self.origin.x + self.size * sin(self.angle), self.origin.y + self.size * cos(self.angle))
 
         self.angular_acceleration = (-self.gravity / self.size) * sin(self.angle + heading)
         self.angle += self.angular_velocity
@@ -147,14 +147,14 @@ class Pendulum:
             pendulum_trail_paths = []
 
         offset = offset.copy()
-        offset.add(self.end)
+        offset += self.end
 
         for pendulum_arm in self.pendulum_arms:
             if len(pendulum_arm.pendulum_arms) > 0:
                 pendulum_arm.get_trail(offset, pendulum_trail_paths)
             else:
                 trail = offset.copy()
-                trail.add(pendulum_arm.end)
+                trail += pendulum_arm.end
                 pendulum_trail_paths.append(trail)
 
         return pendulum_trail_paths

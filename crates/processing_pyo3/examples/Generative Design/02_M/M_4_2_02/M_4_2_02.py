@@ -84,7 +84,7 @@ class Node:
             s = pow(d / self.radius, 1 / self.ramp)
             f = s * 9 * self.strength * (1 / (s + 1) + ((s - 3) / 4)) / d
             df = Vec3(self.x - the_node.x, self.y - the_node.y, self.z - the_node.z)
-            df.mult(f)
+            df *= f
 
             the_node.velocity.x += df.x
             the_node.velocity.y += df.y
@@ -93,7 +93,7 @@ class Node:
     # ------ update positions ------
     def update(self, the_lock_x=False, the_lock_y=False, the_lock_z=False):
 
-        self.velocity.limit(self.max_velocity)
+        self.velocity = self.velocity.limited(self.max_velocity)
 
         self.p_velocity = self.velocity.copy()
 
@@ -125,7 +125,7 @@ class Node:
             self.z = self.max_z - (self.z - self.max_z)
             self.velocity.z = -self.velocity.z
 
-        self.velocity.mult(1 - self.damping)
+        self.velocity *= 1 - self.damping
 
     # ------ getters and setters ------
     def set_id(self, the_id):
