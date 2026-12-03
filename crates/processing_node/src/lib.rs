@@ -1343,6 +1343,42 @@ pub fn js_perspective(
     ))
 }
 
+#[napi(js_name = "frustum")]
+pub fn js_frustum(
+    graphics_id: BigInt,
+    left: f64,
+    right: f64,
+    bottom: f64,
+    top: f64,
+    near: f64,
+    far: f64,
+) -> Result<()> {
+    check(graphics_frustum(
+        ent(graphics_id),
+        left as f32,
+        right as f32,
+        bottom as f32,
+        top as f32,
+        near as f32,
+        far as f32,
+    ))
+}
+
+#[napi(js_name = "depthTest")]
+pub fn js_depth_test(graphics_id: BigInt, value: bool) -> Result<()> {
+    check(graphics_depth_test(ent(graphics_id), value))
+}
+
+#[napi(js_name = "depthWrite")]
+pub fn js_depth_write(graphics_id: BigInt, value: bool) -> Result<()> {
+    check(graphics_depth_write(ent(graphics_id), value))
+}
+
+#[napi(js_name = "curveTightness")]
+pub fn js_curve_tightness(graphics_id: BigInt, tightness: f64) -> Result<()> {
+    record(graphics_id, DrawCommand::CurveTightness(tightness as f32))
+}
+
 #[napi(js_name = "ortho")]
 pub fn js_ortho(
     graphics_id: BigInt,
@@ -2141,6 +2177,11 @@ pub fn js_material_set_unlit(mat_id: BigInt, value: bool) -> Result<()> {
 #[napi(js_name = "materialSetDepthWrite")]
 pub fn js_material_set_depth_write(mat_id: BigInt, value: bool) -> Result<()> {
     check(material_set_depth_write(ent(mat_id), value))
+}
+
+#[napi(js_name = "materialSetDepthTest")]
+pub fn js_material_set_depth_test(mat_id: BigInt, value: bool) -> Result<()> {
+    check(material_set_depth_test(ent(mat_id), value))
 }
 
 #[napi(js_name = "materialSetCustomBlendMode")]

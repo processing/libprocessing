@@ -38,6 +38,7 @@ use bevy::shader::Shader;
 use bevy::render::storage::ShaderBuffer;
 
 use crate::geometry::Topology;
+use crate::render::material::Depth;
 
 const SURFACE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
@@ -85,6 +86,7 @@ pub struct ParticleRasterDraw {
     pub normal: Option<Handle<ShaderBuffer>>,
     /// The sketch's blend mode at draw time (`None` = opaque).
     pub blend: Option<BlendState>,
+    pub depth: Depth,
 }
 
 #[derive(Resource)]
@@ -103,6 +105,7 @@ struct RasterKey {
     has_color: bool,
     has_normal: bool,
     blend: Option<BlendState>,
+    depth: Depth,
     format: TextureFormat,
 }
 
@@ -144,10 +147,13 @@ impl Specializer<RenderPipeline> for RasterSpecializer {
             target.format = key.format;
             target.blend = key.blend;
         }
-        if key.blend.is_some()
-            && let Some(depth) = descriptor.depth_stencil.as_mut()
-        {
-            depth.depth_write_enabled = Some(false);
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            if key.blend.is_some() || key.depth.sorted() {
+                depth.depth_write_enabled = Some(false);
+            }
+            if !key.depth.test {
+                depth.depth_compare = Some(CompareFunction::Always);
+            }
         }
         Ok(key)
     }
@@ -347,7 +353,9 @@ fn queue_particle_raster(
 
             let draw = raster_draws.get(*render_entity).ok();
             let topology = draw.map(|d| d.topology).unwrap_or(Topology::PointList);
-            let blended = draw.is_some_and(|d| d.blend.is_some());
+            let depth = draw.map(|d| d.depth).unwrap_or_default();
+            // the sorted phase, after the draws that write depth
+            let blended = draw.is_some_and(|d| d.blend.is_some()) || depth.sorted();
             let indexed = draw.is_some_and(|d| d.index.is_some());
 
             let Ok(pipeline_id) = pipeline.variants.specialize(
@@ -358,6 +366,7 @@ fn queue_particle_raster(
                     has_color: draw.is_some_and(|d| d.color.is_some()),
                     has_normal: draw.is_some_and(|d| d.normal.is_some()),
                     blend: draw.and_then(|d| d.blend),
+                    depth,
                     format: view.target_format,
                 },
             ) else {
