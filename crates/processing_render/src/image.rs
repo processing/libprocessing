@@ -46,6 +46,7 @@ impl Plugin for ImagePlugin {
 
 /// The image a `background(img)` paints over this camera's target before its next pass
 #[derive(Component, Clone, Default, ExtractComponent)]
+#[extract_app(RenderApp)]
 pub struct BackgroundBlit(pub Option<Handle<bevy::image::Image>>);
 
 /// `background(img)` applies to one pass only
@@ -618,6 +619,7 @@ pub fn readback(
     let bytes_per_row = p_image.size.width as usize * px_size;
     let data: Vec<u8> = buffer_slice
         .get_mapped_range()
+        .expect("Failed to get mapped range for readback")
         .chunks_exact(padded_bytes_per_row)
         .take(p_image.size.height as usize)
         .flat_map(|row| row[..bytes_per_row].iter().copied())

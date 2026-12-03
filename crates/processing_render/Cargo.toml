@@ -16,7 +16,7 @@ x11 = ["bevy/x11"]
 bevy = { workspace = true }
 bevy_naga_reflect = { workspace = true }
 # direct wgpu dep to reach `wgpu::util::TextureBlitter` (unifies to bevy's wgpu)
-wgpu = "29"
+wgpu = "30"
 naga = { workspace = true }
 wesl = { workspace = true }
 lyon = "1.0"
@@ -32,7 +32,7 @@ png = "0.18"
 processing_core = { workspace = true }
 
 [build-dependencies]
-wesl = { workspace = true, features = ["package"] }
+serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy = { workspace = true, features = ["file_watcher"] }
