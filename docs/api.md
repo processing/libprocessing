@@ -91,6 +91,11 @@ While materials are typically defined in terms of their interaction with light i
 implementation of a shader is simply a fragment shader that is applied to a full-screen quad. In this way, materials
 can also be used to implement 2D image processing effects, etc.
 
+A material's blend mode sets how it combines with what is behind it; a material without one follows the blend mode it
+is drawn with. Its mask is separate: fragments with alpha below the cutoff are discarded, with or without blending. A
+custom shader takes part by importing `processing::material` and calling `mask(alpha)`, or by reading `mask_cutoff`
+itself. Material bindings from 100 up are the engine's; a shader declares its own below that.
+
 ### Shader
 
 [//]: # (TODO: Document Shader API object, do we even need this with a sufficiently robust Material API?)

@@ -46,6 +46,7 @@ impl From<&ParticlesExtension> for ParticlesExtensionKey {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(ParticlesExtensionKey)]
 pub struct ParticlesExtension {
+    // the first of the engine's material bindings, `material::custom::ENGINE_BINDINGS`
     #[storage(100, read_only)]
     pub colors: Option<Handle<ShaderBuffer>>,
     #[storage(101, read_only)]
