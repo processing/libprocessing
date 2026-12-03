@@ -1034,9 +1034,23 @@ pub mod processing_py {
         NOISE.with(|n| n.borrow_mut().detail(octaves, falloff));
     }
 
+    /// Any number; equal whole numbers seed alike (`5` and `5.0`).
     #[pyfunction]
-    fn noise_seed(seed: u64) {
+    fn noise_seed(seed: &Bound<'_, PyAny>) -> PyResult<()> {
+        let seed = if let Ok(seed) = seed.extract::<i64>() {
+            seed as u64
+        } else if let Ok(seed) = seed.extract::<u64>() {
+            seed
+        } else {
+            let seed = seed.extract::<f64>()?;
+            if seed.fract() == 0.0 && seed.abs() < i64::MAX as f64 {
+                seed as i64 as u64
+            } else {
+                seed.to_bits()
+            }
+        };
         NOISE.with(|n| n.borrow_mut().seed(seed));
+        Ok(())
     }
 
     #[pyfunction]
