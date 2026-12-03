@@ -924,12 +924,12 @@ pub fn js_end_contour(graphics_id: BigInt) -> Result<()> {
 
 #[napi(js_name = "loadFont")]
 pub fn js_load_font(path: String) -> Result<BigInt> {
-    check(font_load(&path)).map(id)
+    check(font_load(&path, None)).map(id)
 }
 
 #[napi(js_name = "createFont")]
 pub fn js_create_font(name: String) -> Result<BigInt> {
-    check(font_create(&name)).map(id)
+    check(font_create(&name, None)).map(id)
 }
 
 #[napi(js_name = "fontVariationCount")]

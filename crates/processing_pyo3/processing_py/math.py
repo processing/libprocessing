@@ -1,6 +1,7 @@
 """Processing math methods and vector/quaternion types."""
 import math as _math
 import random as _random
+from decimal import Decimal as _Decimal
 from .processing_py import math as _native_math
 
 # extend native math so glob imports work
@@ -151,6 +152,46 @@ def random_gaussian(mean=0.0, sd=1.0):
 
 def random_seed(seed):
     _random.seed(seed)
+
+
+def _nf(num, left, right, group=False, plus=""):
+    if isinstance(num, (list, tuple)):
+        return [_nf(n, left, right, group, plus) for n in num]
+    if num != num or num in (float("inf"), float("-inf")):
+        return str(num)
+    sign = "-" if num < 0 else plus
+    num = abs(num)
+    if right is not None:
+        text = f"{num:.{int(right)}f}"
+    elif float(num).is_integer():
+        text = str(int(num))
+    else:
+        text = format(_Decimal(repr(float(num))), "f")
+    whole, _, fraction = text.partition(".")
+    whole = whole.zfill(int(left or 0))
+    if group:
+        whole = f"{int(whole):,}"
+    return sign + whole + ("." + fraction if fraction else "")
+
+
+def nf(num, left=None, right=None):
+    """Number to text: at least `left` digits before the point (zero padded), exactly `right` after."""
+    return _nf(num, left, right)
+
+
+def nfc(num, right=None):
+    """Like `nf()`, with commas between thousands."""
+    return _nf(num, None, right, group=True)
+
+
+def nfp(num, left=None, right=None):
+    """Like `nf()`, with a `+` in front of positive numbers."""
+    return _nf(num, left, right, plus="+")
+
+
+def nfs(num, left=None, right=None):
+    """Like `nf()`, with a space in front of positive numbers."""
+    return _nf(num, left, right, plus=" ")
 
 
 def bezier_point(a, b, c, d, t):

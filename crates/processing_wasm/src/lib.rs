@@ -794,12 +794,12 @@ pub fn js_end_contour(graphics_id: u64) -> Result<(), JsValue> {
 
 #[wasm_bindgen(js_name = "loadFont")]
 pub fn js_load_font(path: &str) -> Result<u64, JsValue> {
-    check(font_load(path).map(|e| e.to_bits()))
+    check(font_load(path, None).map(|e| e.to_bits()))
 }
 
 #[wasm_bindgen(js_name = "createFont")]
 pub fn js_create_font(name: &str) -> Result<u64, JsValue> {
-    check(font_create(name).map(|e| e.to_bits()))
+    check(font_create(name, None).map(|e| e.to_bits()))
 }
 
 #[wasm_bindgen(js_name = "fontVariationCount")]

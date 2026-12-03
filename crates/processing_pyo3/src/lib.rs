@@ -2269,8 +2269,8 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn text_size(module: &Bound<'_, PyModule>, size: f32) -> PyResult<()> {
+    #[pyo3(pass_module, signature = (size=None))]
+    fn text_size(module: &Bound<'_, PyModule>, size: Option<f32>) -> PyResult<Option<f32>> {
         graphics!(module).text_size(size)
     }
 
@@ -2287,9 +2287,13 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (font=None))]
-    fn text_font(module: &Bound<'_, PyModule>, font: Option<&Font>) -> PyResult<()> {
-        graphics!(module).text_font(font)
+    #[pyo3(pass_module, signature = (font=None, size=None))]
+    fn text_font(
+        module: &Bound<'_, PyModule>,
+        font: Option<&Bound<'_, PyAny>>,
+        size: Option<f32>,
+    ) -> PyResult<()> {
+        graphics!(module).text_font(font, size)
     }
 
     #[pyfunction]
@@ -2391,15 +2395,15 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn load_font(module: &Bound<'_, PyModule>, path: &str) -> PyResult<Font> {
-        graphics!(module).load_font(path)
+    #[pyo3(pass_module, signature = (path, size=None))]
+    fn load_font(module: &Bound<'_, PyModule>, path: &str, size: Option<f32>) -> PyResult<Font> {
+        graphics!(module).load_font(path, size)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn create_font(module: &Bound<'_, PyModule>, name: &str) -> PyResult<Font> {
-        graphics!(module).create_font(name)
+    #[pyo3(pass_module, signature = (name, size=None))]
+    fn create_font(module: &Bound<'_, PyModule>, name: &str, size: Option<f32>) -> PyResult<Font> {
+        graphics!(module).create_font(name, size)
     }
 
     #[pyfunction]
