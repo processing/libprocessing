@@ -1779,16 +1779,49 @@ impl Graphics {
     /// Changes a renderer setting (Processing `hint`).
     pub fn hint(&self, which: &str) -> PyResult<()> {
         use processing::prelude::constants as consts;
-        let perspective = match () {
-            _ if which.eq_ignore_ascii_case(consts::ENABLE_STROKE_PERSPECTIVE) => true,
-            _ if which.eq_ignore_ascii_case(consts::DISABLE_STROKE_PERSPECTIVE) => false,
+        let is = |name: &str| which.eq_ignore_ascii_case(name);
+        let command = match () {
+            _ if is(consts::ENABLE_STROKE_PERSPECTIVE) => DrawCommand::StrokePerspective(true),
+            _ if is(consts::DISABLE_STROKE_PERSPECTIVE) => DrawCommand::StrokePerspective(false),
+            _ if is(consts::ENABLE_DEPTH_SORT) => DrawCommand::DepthSort(true),
+            _ if is(consts::DISABLE_DEPTH_SORT) => DrawCommand::DepthSort(false),
+            _ if is(consts::ENABLE_DEPTH_TEST) => return self.depth_test(true),
+            _ if is(consts::DISABLE_DEPTH_TEST) => return self.depth_test(false),
+            _ if is(consts::ENABLE_DEPTH_MASK) => return self.depth_write(true),
+            _ if is(consts::DISABLE_DEPTH_MASK) => return self.depth_write(false),
             _ => {
                 return Err(PyValueError::new_err(format!(
                     "unsupported hint: {which:?}"
                 )));
             }
         };
-        graphics_record_command(self.entity, DrawCommand::StrokePerspective(perspective))
+        graphics_record_command(self.entity, command)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Whether the translucent shapes that follow are drawn back to front, whatever their order.
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_sort(&self, value: bool) -> PyResult<()> {
+        graphics_record_command(self.entity, DrawCommand::DepthSort(value))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Whether the shapes that follow are hidden by what is in front of them.
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_test(&self, value: bool) -> PyResult<()> {
+        graphics_depth_test(self.entity, value).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Whether the shapes that follow hide what is drawn behind them afterwards.
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_write(&self, value: bool) -> PyResult<()> {
+        graphics_depth_write(self.entity, value)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// How tightly `curve()` and `curve_vertex()` fit their points: 0 is the default curve, 1 straight lines.
+    pub fn curve_tightness(&self, tightness: f32) -> PyResult<()> {
+        graphics_record_command(self.entity, DrawCommand::CurveTightness(tightness))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -2976,6 +3009,22 @@ impl Graphics {
             far.unwrap_or(defaults.far),
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// A perspective view through a window at distance `near`, which need not be centered;
+    /// `bottom` and `top` are heights above the view axis, as in Processing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frustum(
+        &self,
+        left: f32,
+        right: f32,
+        bottom: f32,
+        top: f32,
+        near: f32,
+        far: f32,
+    ) -> PyResult<()> {
+        graphics_frustum(self.entity, left, right, bottom, top, near, far)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn orbit_camera(&self) -> PyResult<()> {

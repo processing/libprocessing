@@ -261,6 +261,29 @@ pub fn bake_transform(
     }
 }
 
+/// Orders a mesh's triangles from far to near along `forward`, so they blend back to front.
+pub fn sort_triangles(mesh: &mut Mesh, forward: Vec3) {
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return;
+    };
+    let Some(Indices::U32(indices)) = mesh.indices() else {
+        return;
+    };
+    let depth = |triangle: &[u32; 3]| {
+        let sum: Vec3 = triangle
+            .iter()
+            .map(|&index| Vec3::from(positions[index as usize]))
+            .sum();
+        sum.dot(forward)
+    };
+    let mut triangles = indices.as_chunks::<3>().0.to_vec();
+    // stable, so triangles at one depth keep the order they were drawn in
+    triangles.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
+    mesh.insert_indices(Indices::U32(triangles.into_flattened()));
+}
+
 pub fn empty_mesh() -> Mesh {
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -274,4 +297,35 @@ pub fn empty_mesh() -> Mesh {
     mesh.insert_indices(Indices::U32(Vec::new()));
 
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::PrimitiveTopology;
+
+    #[test]
+    fn sorting_draws_the_farthest_triangle_first_and_keeps_ties_in_order() {
+        // four triangles at z = 0, -5, 0 and 3, seen looking down -z
+        let depths = [0.0, -5.0, 0.0, 3.0];
+        let positions: Vec<[f32; 3]> = depths
+            .iter()
+            .flat_map(|&z| [[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]])
+            .collect();
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_indices(Indices::U32((0..12).collect()));
+
+        sort_triangles(&mut mesh, Vec3::NEG_Z);
+
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("the mesh keeps its indices");
+        };
+        let order: Vec<u32> = indices.iter().step_by(3).map(|first| first / 3).collect();
+        assert_eq!(order, [1, 0, 2, 3]);
+    }
 }

@@ -7,8 +7,12 @@ use bevy::math::Affine3A;
 use bevy::mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, BlendState, ShaderType, VertexFormat};
+use bevy::render::render_resource::{
+    AsBindGroup, BlendState, CompareFunction, ShaderType, VertexFormat,
+};
 use bevy::shader::{ShaderDefVal, ShaderRef};
+
+use super::material::Depth;
 
 /// The far end of the segment a vertex belongs to.
 pub const ATTRIBUTE_OTHER_END: MeshVertexAttribute =
@@ -32,8 +36,14 @@ impl Plugin for LineMaterialPlugin {
         app.add_plugins(MaterialPlugin::<LineMaterial>::default());
 
         let mut materials = app.world_mut().resource_mut::<Assets<LineMaterial>>();
-        let mut add =
-            |blended, perspective| materials.add(LineMaterial::new(blended, None, perspective));
+        let mut add = |blended, perspective| {
+            materials.add(LineMaterial::new(
+                blended,
+                None,
+                perspective,
+                Depth::DEFAULT,
+            ))
+        };
         let handles = LineMaterials {
             screen: [add(false, false), add(true, false)],
             perspective: [add(false, true), add(true, true)],
@@ -78,12 +88,14 @@ pub struct LineMaterial {
     pub blended: bool,
     /// a `blend_mode()` other than the default
     pub blend_state: Option<BlendState>,
+    pub depth: Depth,
 }
 
 #[derive(Eq, PartialEq, Hash, Copy, Clone)]
 pub struct LineMaterialKey {
     blended: bool,
     blend_state: Option<BlendState>,
+    depth_test: bool,
 }
 
 impl From<&LineMaterial> for LineMaterialKey {
@@ -91,12 +103,18 @@ impl From<&LineMaterial> for LineMaterialKey {
         Self {
             blended: material.is_blended(),
             blend_state: material.blend_state,
+            depth_test: material.depth.test,
         }
     }
 }
 
 impl LineMaterial {
-    pub fn new(blended: bool, blend_state: Option<BlendState>, perspective: bool) -> Self {
+    pub fn new(
+        blended: bool,
+        blend_state: Option<BlendState>,
+        perspective: bool,
+        depth: Depth,
+    ) -> Self {
         Self {
             uniform: LineUniform {
                 perspective: perspective as u32,
@@ -104,11 +122,13 @@ impl LineMaterial {
             },
             blended,
             blend_state,
+            depth,
         }
     }
 
+    /// Drawn in the sorted phase, which writes no depth.
     fn is_blended(&self) -> bool {
-        self.blended || self.blend_state.is_some()
+        self.blended || self.blend_state.is_some() || self.depth.sorted()
     }
 }
 
@@ -154,6 +174,11 @@ impl Material for LineMaterial {
         descriptor.vertex.buffers = vertex_layout;
         // the quads face the camera whichever way the segment runs
         descriptor.primitive.cull_mode = None;
+        if !key.bind_group_data.depth_test
+            && let Some(depth_stencil) = &mut descriptor.depth_stencil
+        {
+            depth_stencil.depth_compare = Some(CompareFunction::Always);
+        }
 
         // one source for both stages
         let def = if key.bind_group_data.blended {

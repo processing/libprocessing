@@ -63,7 +63,7 @@ use bevy_naga_reflect::dynamic_shader::DynamicShader;
 
 use bevy::shader::Shader as ShaderAsset;
 
-use crate::render::material::UntypedMaterial;
+use crate::render::material::{Depth, SOLID, UntypedMaterial};
 use crate::shader_value::ShaderValue;
 use processing_core::config::{Config, ConfigKey};
 use processing_core::error::{ProcessingError, Result};
@@ -74,6 +74,7 @@ struct CustomMaterialKey {
     blend_state: Option<BlendState>,
     double_sided: Option<bool>,
     depth_write: Option<bool>,
+    depth_test: Option<bool>,
     instance_fill: bool,
     vertex_inputs: u32,
 }
@@ -100,7 +101,12 @@ fn specialize(
 ) -> std::result::Result<(), SpecializedMeshPipelineError> {
     // the first argument is bevy's `MaterialPipeline`; the material key rides in the pipeline key
     let key: CustomMaterialKey = pipeline_key.material_key.to_key();
-    crate::material::apply_pipeline_state(descriptor, key.blend_state, key.depth_write);
+    crate::material::apply_pipeline_state(
+        descriptor,
+        key.blend_state,
+        key.depth_write,
+        key.depth_test,
+    );
     // two-sided unless asked otherwise, like every other material
     descriptor.primitive.cull_mode = match key.double_sided {
         Some(false) => Some(Face::Back),
@@ -147,6 +153,7 @@ pub struct CustomMaterial {
     pub alpha_mode: AlphaMode,
     pub double_sided: Option<bool>,
     pub depth_write: Option<bool>,
+    pub depth_test: Option<bool>,
     /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
     pub instance_fill: bool,
 }
@@ -156,6 +163,7 @@ pub struct CustomMaterial {
 pub(crate) struct VariantKey {
     pub blend_state: Option<BlendState>,
     pub instance_fill: bool,
+    pub depth: Depth,
 }
 
 /// Copies of materials for the draws that need them changed, kept in step with the originals.
@@ -230,6 +238,11 @@ impl CustomMaterial {
             self.blend_state = key.blend_state;
         }
         self.instance_fill = key.instance_fill;
+        let sorted = key.depth.apply(&mut self.depth_test, &mut self.depth_write);
+        // a blend equation puts the material in the sorted phase
+        if sorted && self.alpha_mode == AlphaMode::Opaque {
+            self.blend_state.get_or_insert(SOLID);
+        }
     }
 }
 
@@ -846,6 +859,7 @@ pub fn create_custom(
         alpha_mode: AlphaMode::Opaque,
         double_sided: None,
         depth_write: None,
+        depth_test: None,
         instance_fill: true,
     };
     let handle = custom_materials.add(material);
@@ -1252,6 +1266,7 @@ impl ErasedRenderAsset for CustomMaterial {
                 blend_state,
                 double_sided: source_asset.double_sided,
                 depth_write: source_asset.depth_write,
+                depth_test: source_asset.depth_test,
                 instance_fill: source_asset.instance_fill,
                 vertex_inputs: source_asset.vertex_inputs,
             }),
@@ -1398,6 +1413,7 @@ mod tests {
             alpha_mode: AlphaMode::Opaque,
             double_sided: None,
             depth_write: None,
+            depth_test: None,
             instance_fill: true,
         }
     }
@@ -1405,6 +1421,7 @@ mod tests {
     const PARTICLES: VariantKey = VariantKey {
         blend_state: None,
         instance_fill: false,
+        depth: Depth::DEFAULT,
     };
 
     /// Bevy's modules as shipped to editors, which is all an import can reach.

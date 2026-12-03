@@ -2007,6 +2007,48 @@ pub extern "C" fn processing_perspective(
     });
 }
 
+/// A perspective view through an off-center window on the near plane.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_frustum(
+    graphics_id: u64,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| graphics_frustum(graphics_entity, left, right, bottom, top, near, far));
+}
+
+/// Whether the draws that follow are hidden by what is in front of them.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_depth_test(graphics_id: u64, value: bool) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| graphics_depth_test(graphics_entity, value));
+}
+
+/// Whether the draws that follow hide what is drawn behind them afterwards.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_depth_write(graphics_id: u64, value: bool) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| graphics_depth_write(graphics_entity, value));
+}
+
+/// How tightly curves fit their points; 0 is Catmull-Rom.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_curve_tightness(graphics_id: u64, tightness: f32) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| {
+        graphics_record_command(graphics_entity, DrawCommand::CurveTightness(tightness))
+    });
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_ortho(
     graphics_id: u64,
@@ -3045,6 +3087,12 @@ pub extern "C" fn processing_material_set_unlit(mat_id: u64, value: bool) {
 pub extern "C" fn processing_material_set_depth_write(mat_id: u64, value: bool) {
     error::clear_error();
     error::check(|| material_set_depth_write(Entity::from_bits(mat_id), value));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_set_depth_test(mat_id: u64, value: bool) {
+    error::clear_error();
+    error::check(|| material_set_depth_test(Entity::from_bits(mat_id), value));
 }
 
 #[unsafe(no_mangle)]

@@ -303,7 +303,7 @@ def setup():
     global my_attractor
     size(1000, 1000)
     mode_3d()
-    hint(DISABLE_DEPTH_TEST)  # GAP: hint(DISABLE_DEPTH_TEST) (draw without depth testing) is missing
+    hint(DISABLE_DEPTH_TEST)
 
     # init attractor
     my_attractor = Attractor()

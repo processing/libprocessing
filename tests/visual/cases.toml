@@ -50,6 +50,10 @@ name = "py_curves"
 python = "curves.py"
 
 [[case]]
+name = "py_depth"
+python = "depth.py"
+
+[[case]]
 name = "py_custom_material"
 python = "custom_material.py"
 

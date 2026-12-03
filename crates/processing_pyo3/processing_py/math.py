@@ -1,6 +1,7 @@
 """Processing math methods and vector/quaternion types."""
 import math as _math
 import random as _random
+from . import processing_py as _native
 from .processing_py import math as _native_math
 
 # extend native math so glob imports work
@@ -158,15 +159,32 @@ def bezier_tangent(a, b, c, d, t):
     return 3 * t * t * (-a + 3 * b - 3 * c + d) + 6 * t * (a - 2 * b + c) + 3 * (-a + b)
 
 
-# Catmull-Rom, matching `curve()` (Processing's curveTightness(0))
-def curve_point(a, b, c, d, t):
-    return 0.5 * (
-        2 * b
-        + (-a + c) * t
-        + (2 * a - 5 * b + 4 * c - d) * t * t
-        + (-a + 3 * b - 3 * c + d) * t * t * t
+_curve_tightness = 0.0
+
+
+def curve_tightness(tightness):
+    """How tightly `curve()` and `curve_vertex()` fit their points: 0 is the default curve, 1 straight lines."""
+    global _curve_tightness
+    _curve_tightness = tightness
+    _native.curve_tightness(tightness)
+
+
+# the cubic that `curve()` draws between b and c, as coefficients of t^3, t^2, t and 1
+def _curve_terms(a, b, c, d):
+    s = _curve_tightness
+    return (
+        ((s - 1) * a + (s + 3) * b - (s + 3) * c + (1 - s) * d) / 2,
+        (1 - s) * a - (s + 5) * b / 2 + (s + 2) * c + (s - 1) * d / 2,
+        (1 - s) * (c - a) / 2,
+        b,
     )
 
 
+def curve_point(a, b, c, d, t):
+    t3, t2, t1, t0 = _curve_terms(a, b, c, d)
+    return t3 * t * t * t + t2 * t * t + t1 * t + t0
+
+
 def curve_tangent(a, b, c, d, t):
-    return 0.5 * ((-a + c) + 2 * (2 * a - 5 * b + 4 * c - d) * t + 3 * (-a + 3 * b - 3 * c + d) * t * t)
+    t3, t2, t1, _ = _curve_terms(a, b, c, d)
+    return 3 * t3 * t * t + 2 * t2 * t + t1

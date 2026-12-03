@@ -3,7 +3,7 @@ pub mod pbr;
 
 use crate::compute;
 use crate::render::command::Blend;
-use crate::render::material::{UntypedMaterial, blended_alpha_mode};
+use crate::render::material::{SOLID, UntypedMaterial, blended_alpha_mode};
 use crate::shader_value::ShaderValue;
 use bevy::material::descriptor::RenderPipelineDescriptor;
 use bevy::material::specialize::SpecializedMeshPipelineError;
@@ -12,7 +12,7 @@ use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
 };
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, BlendState, Face};
+use bevy::render::render_resource::{AsBindGroup, BlendState, CompareFunction, Face};
 use bevy::shader::ShaderRef;
 use bevy_naga_reflect::reflect::ParameterCategory;
 use processing_core::error::{self, ProcessingError};
@@ -212,6 +212,14 @@ pub(crate) fn apply_pbr_variant(material: &mut PbrMaterial, key: custom::Variant
         material.extension.blend_state = key.blend_state;
         material.base.alpha_mode = blended_alpha_mode(key.blend_state, false);
     }
+    let extension = &mut material.extension;
+    let sorted = key
+        .depth
+        .apply(&mut extension.depth_test, &mut extension.depth_write);
+    if sorted && material.base.alpha_mode == AlphaMode::Opaque {
+        material.base.alpha_mode = AlphaMode::Blend;
+        extension.blend_state.get_or_insert(SOLID);
+    }
 }
 
 /// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
@@ -325,6 +333,35 @@ pub fn set_depth_write(
     )
 }
 
+pub fn set_depth_test(
+    In((entity, value)): In<(Entity, bool)>,
+    material_handles: Query<&UntypedMaterial>,
+    mut pbr: ResMut<Assets<PbrMaterial>>,
+    mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
+    mut custom: ResMut<Assets<custom::CustomMaterial>>,
+) -> error::Result<()> {
+    edit_material(
+        entity,
+        &material_handles,
+        &mut pbr,
+        &mut particles,
+        &mut custom,
+        |m| match m {
+            MaterialMut::Pbr(mat) => {
+                mat.extension.depth_test = Some(value);
+                Ok(())
+            }
+            MaterialMut::Particles(_) => Err(ProcessingError::InvalidArgument(
+                "depth-test is not yet configurable on particle materials".to_string(),
+            )),
+            MaterialMut::Custom(mat) => {
+                mat.depth_test = Some(value);
+                Ok(())
+            }
+        },
+    )
+}
+
 /// How a material combines with what is behind it; `None` follows the current blend mode.
 pub fn set_blend_mode(
     In((entity, blend)): In<(Entity, Option<Blend>)>,
@@ -394,6 +431,7 @@ pub struct ProcessingMaterial {
     /// no blend mode of its own, so it follows the current one when drawn
     pub inherit_blend: bool,
     pub depth_write: Option<bool>,
+    pub depth_test: Option<bool>,
     /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
     pub instance_fill: bool,
 }
@@ -403,6 +441,7 @@ pub struct ProcessingMaterial {
 pub struct ProcessingMaterialKey {
     blend_state: Option<BlendState>,
     depth_write: Option<bool>,
+    depth_test: Option<bool>,
     instance_fill: bool,
 }
 
@@ -411,6 +450,7 @@ impl From<&ProcessingMaterial> for ProcessingMaterialKey {
         ProcessingMaterialKey {
             blend_state: mat.blend_state,
             depth_write: mat.depth_write,
+            depth_test: mat.depth_test,
             instance_fill: mat.instance_fill,
         }
     }
@@ -435,6 +475,7 @@ impl MaterialExtension for ProcessingMaterial {
             descriptor,
             key.bind_group_data.blend_state,
             key.bind_group_data.depth_write,
+            key.bind_group_data.depth_test,
         );
         // the prepass has a vertex stage of its own
         if key.bind_group_data.instance_fill && uses_processing_vertex(descriptor) {
@@ -487,6 +528,7 @@ pub(crate) fn apply_pipeline_state(
     descriptor: &mut RenderPipelineDescriptor,
     blend_state: Option<BlendState>,
     depth_write: Option<bool>,
+    depth_test: Option<bool>,
 ) {
     apply_processing_winding(descriptor);
     if let Some(blend_state) = blend_state
@@ -496,16 +538,23 @@ pub(crate) fn apply_pipeline_state(
             target.blend = Some(blend_state);
         }
     }
-    if let Some(depth_write) = depth_write
-        && let Some(depth_stencil) = &mut descriptor.depth_stencil
-    {
+    let Some(depth_stencil) = &mut descriptor.depth_stencil else {
+        return;
+    };
+    if let Some(depth_write) = depth_write {
         depth_stencil.depth_write_enabled = Some(depth_write);
+    }
+    if depth_test == Some(false) {
+        depth_stencil.depth_compare = Some(CompareFunction::Always);
+        // like OpenGL, nothing is written without the test unless asked for
+        depth_stencil.depth_write_enabled = Some(depth_write == Some(true));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::material::Depth;
     use custom::VariantKey;
 
     fn material(blend_state: Option<BlendState>) -> PbrMaterial {
@@ -522,6 +571,7 @@ mod tests {
         let key = VariantKey {
             blend_state: None,
             instance_fill: true,
+            depth: Depth::DEFAULT,
         };
         apply_pbr_variant(&mut variant, key);
         assert!(variant.extension.instance_fill);
@@ -539,10 +589,86 @@ mod tests {
         let key = VariantKey {
             blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             instance_fill: false,
+            depth: Depth::DEFAULT,
         };
         apply_pbr_variant(&mut variant, key);
         assert_eq!(variant.extension.blend_state, key.blend_state);
         assert_eq!(variant.base.alpha_mode, AlphaMode::Premultiplied);
         assert_eq!(variant.base.alpha_cutoff, Some(0.5));
+    }
+
+    fn drawn_with(depth: Depth) -> VariantKey {
+        VariantKey {
+            blend_state: None,
+            instance_fill: false,
+            depth,
+        }
+    }
+
+    #[test]
+    fn a_solid_material_drawn_without_the_depth_test_is_sorted() {
+        let mut variant = material(None);
+        let depth = Depth {
+            test: false,
+            write: true,
+        };
+        apply_pbr_variant(&mut variant, drawn_with(depth));
+        assert_eq!(variant.extension.depth_test, Some(false));
+        assert_eq!(variant.extension.depth_write, None);
+        assert_eq!(variant.base.alpha_mode, AlphaMode::Blend);
+        assert_eq!(variant.extension.blend_state, Some(SOLID));
+    }
+
+    #[test]
+    fn a_materials_own_depth_settings_win_over_the_draws() {
+        let mut variant = material(Some(BlendState::ALPHA_BLENDING));
+        variant.extension.depth_write = Some(true);
+        variant.extension.depth_test = Some(true);
+        let depth = Depth {
+            test: false,
+            write: false,
+        };
+        apply_pbr_variant(&mut variant, drawn_with(depth));
+        assert_eq!(variant.extension.depth_write, Some(true));
+        assert_eq!(variant.extension.depth_test, Some(true));
+        assert_eq!(
+            variant.extension.blend_state,
+            Some(BlendState::ALPHA_BLENDING)
+        );
+    }
+
+    fn depth_state(depth_write: Option<bool>, depth_test: Option<bool>) -> (bool, CompareFunction) {
+        use bevy::render::render_resource::{DepthStencilState, TextureFormat};
+        let mut descriptor = RenderPipelineDescriptor {
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::GreaterEqual),
+                stencil: default(),
+                bias: default(),
+            }),
+            ..default()
+        };
+        apply_pipeline_state(&mut descriptor, None, depth_write, depth_test);
+        let depth_stencil = descriptor.depth_stencil.unwrap();
+        (
+            depth_stencil.depth_write_enabled.unwrap(),
+            depth_stencil.depth_compare.unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_pipeline_without_the_depth_test_writes_depth_only_when_asked() {
+        let tested = CompareFunction::GreaterEqual;
+        assert_eq!(depth_state(None, None), (true, tested));
+        assert_eq!(depth_state(Some(false), None), (false, tested));
+        assert_eq!(
+            depth_state(None, Some(false)),
+            (false, CompareFunction::Always)
+        );
+        assert_eq!(
+            depth_state(Some(true), Some(false)),
+            (true, CompareFunction::Always)
+        );
     }
 }

@@ -1143,6 +1143,49 @@ pub fn js_perspective(
     ))
 }
 
+#[wasm_bindgen(js_name = "frustum")]
+pub fn js_frustum(
+    graphics_id: u64,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_frustum(
+        graphics_entity,
+        left,
+        right,
+        bottom,
+        top,
+        near,
+        far,
+    ))
+}
+
+#[wasm_bindgen(js_name = "depthTest")]
+pub fn js_depth_test(graphics_id: u64, value: bool) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_depth_test(graphics_entity, value))
+}
+
+#[wasm_bindgen(js_name = "depthWrite")]
+pub fn js_depth_write(graphics_id: u64, value: bool) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_depth_write(graphics_entity, value))
+}
+
+#[wasm_bindgen(js_name = "curveTightness")]
+pub fn js_curve_tightness(graphics_id: u64, tightness: f32) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_record_command(
+        graphics_entity,
+        DrawCommand::CurveTightness(tightness),
+    ))
+}
+
 #[wasm_bindgen(js_name = "ortho")]
 pub fn js_ortho(
     graphics_id: u64,
