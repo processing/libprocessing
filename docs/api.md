@@ -40,7 +40,17 @@ not guaranteed to be the same as a user-created image.
 `create_point_light` and `create_spot_light` return a `Light` that `light(l)` adds to the frame. Both use the current
 matrix. A `Light` belongs to the graphics that created it.
 
-A light also lights shapes drawn before it in the frame, unless a flush (such as `filter`) came between them.
+A light's strength is a plain number: at 1, a white matte surface facing a directional light renders white. The color
+is separate, and strengths add up in linear light. `ambient_light` lights every surface evenly, and `lights()` is an
+ambient light plus a directional light along the -z axis. There is no light until a sketch adds one.
+
+Point and spot lights are equally strong at every distance unless `reach` is given, which is the distance at which the
+light has its stated strength; `falloff` is the exponent it dims by with distance (2 is physical) and `range`
+cuts it off. A spot light's `angle` runs from its axis to the edge of the cone, and `softness` fades that much of it.
+
+Shapes drawn after a light in the frame are lit; `no_lights()` turns that off for the shapes that follow. A shape with
+a material property set (such as `roughness`) is lit wherever it is drawn, also by lights that come later in the frame,
+unless a flush (such as `filter`) came between them.
 
 ### Image
 

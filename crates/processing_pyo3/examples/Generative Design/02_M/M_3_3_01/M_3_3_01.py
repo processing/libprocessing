@@ -650,8 +650,8 @@ def setup():
     fill(0.0)
 
     # setup lights
-    directional_light((200 / 255, 200 / 255, 200 / 255), 4000.0, look_at=(-0.25, -0.25, 1))  # GAP: a light added in setup() does not light the shapes drawn in setup()
-    directional_light((200 / 255, 200 / 255, 200 / 255), 4000.0, look_at=(0.25, 0.25, -1))  # GAP: a light added in setup() does not light the shapes drawn in setup()
+    directional_light(200 / 255, look_at=(-0.25, -0.25, 1))  # GAP: a light added in setup() does not light the shapes drawn in setup()
+    directional_light(200 / 255, look_at=(0.25, 0.25, -1))  # GAP: a light added in setup() does not light the shapes drawn in setup()
     roughness(0.6)  # GAP: no light_specular() / specular() / shininess(); roughness() stands in for lightSpecular(230, 230, 230), specular(color(200)), shininess(5.0)
 
     # setup view

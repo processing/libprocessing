@@ -97,7 +97,7 @@ def draw():
         no_stroke()
 
     background(1.0)
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
 
     # ------ set view ------
     push_matrix()

@@ -48,7 +48,14 @@ impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderLayersManager>()
             .add_systems(First, crate::image::clear_background_blits)
-            .add_systems(PostUpdate, sync_to_surface);
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_to_surface,
+                    cluster_view_range
+                        .before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
+                ),
+            );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,
@@ -352,6 +359,9 @@ pub fn create(
             dirty: None,
         },
     ));
+    // no ambient light until a sketch asks for one
+    entity_commands.insert(crate::light::ambient(LinearRgba::BLACK, 0.0));
+    entity_commands.insert(bevy::light::cluster::ClusterConfig::default());
 
     if is_hdr {
         entity_commands.insert(Hdr);
@@ -413,6 +423,24 @@ pub fn sync_to_surface(
             "Graphics Readback Buffer",
         )
         .expect("Failed to reallocate readback buffer");
+    }
+}
+
+/// Light clusters span the view's depth range; Bevy's default lags frames behind a new light.
+fn cluster_view_range(
+    mut cameras: Query<
+        (&Projection, &mut bevy::light::cluster::ClusterConfig),
+        (Changed<Projection>, With<Graphics>),
+    >,
+) {
+    use bevy::light::cluster::{ClusterConfig, ClusterFarZMode};
+    for (projection, mut config) in &mut cameras {
+        let far = ClusterFarZMode::Constant(projection.far());
+        if let ClusterConfig::XYZ { z_config, .. } | ClusterConfig::FixedZ { z_config, .. } =
+            &mut *config
+        {
+            z_config.far_z_mode = far;
+        }
     }
 }
 

@@ -14,7 +14,7 @@ def setup():
 
 
 def draw():
-    directional_light((0.8, 0.8, 0.8), 4000.0, look_at=(0, 0, -1))
+    directional_light(204, look_at=(0, 0, -1))
     background(0.0)
     # A smoother (less rough) material gives a stronger specular highlight
     s = mouse_x / width

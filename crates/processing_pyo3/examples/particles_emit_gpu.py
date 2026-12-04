@@ -22,7 +22,7 @@ def setup():
     size(900, 700)
     mode_3d()
 
-    sun = create_directional_light((0.95, 0.9, 0.85), 800.0)
+    sun = create_directional_light((0.95, 0.9, 0.85), 0.25)
 
     particle = Geometry.sphere(0.12, 8, 6)
 
@@ -51,6 +51,7 @@ def draw():
     camera_position(0.0, -4.0, 16.0)
     camera_look_at(0.0, -2.0, 0.0)
     background(10, 10, 18)
+    ambient_light(1.0, 0.04)
     light(sun)
 
     material(mat)

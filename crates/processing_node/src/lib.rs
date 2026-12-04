@@ -1977,13 +1977,13 @@ pub fn js_light_create_directional(
     c3: f64,
     a: f64,
     space: u8,
-    illuminance: f64,
+    strength: f64,
 ) -> Result<BigInt> {
     let graphics = ent(graphics_id);
     let color = Color::new(c1, c2, c3, a, space);
     check((|| {
         let mode = graphics_get_color_mode(graphics)?;
-        light_create_directional(graphics, color.resolve(&mode), illuminance as f32)
+        light_create_directional(graphics, color.resolve(&mode), strength as f32)
     })())
     .map(id)
 }
@@ -1996,8 +1996,10 @@ pub fn js_light_create_point(
     c3: f64,
     a: f64,
     space: u8,
-    intensity: f64,
-    range: f64,
+    strength: f64,
+    reach: Option<f64>,
+    falloff: f64,
+    range: Option<f64>,
     radius: f64,
 ) -> Result<BigInt> {
     let graphics = ent(graphics_id);
@@ -2007,8 +2009,12 @@ pub fn js_light_create_point(
         light_create_point(
             graphics,
             color.resolve(&mode),
-            intensity as f32,
-            range as f32,
+            strength as f32,
+            light::Falloff {
+                reach: reach.map(|v| v as f32),
+                exponent: falloff as f32,
+                range: range.map(|v| v as f32),
+            },
             radius as f32,
         )
     })())
@@ -2023,11 +2029,13 @@ pub fn js_light_create_spot(
     c3: f64,
     a: f64,
     space: u8,
-    intensity: f64,
-    range: f64,
+    strength: f64,
+    reach: Option<f64>,
+    falloff: f64,
+    range: Option<f64>,
     radius: f64,
-    inner_angle: f64,
-    outer_angle: f64,
+    angle: f64,
+    softness: f64,
 ) -> Result<BigInt> {
     let graphics = ent(graphics_id);
     let color = Color::new(c1, c2, c3, a, space);
@@ -2036,11 +2044,15 @@ pub fn js_light_create_spot(
         light_create_spot(
             graphics,
             color.resolve(&mode),
-            intensity as f32,
-            range as f32,
+            strength as f32,
+            light::Falloff {
+                reach: reach.map(|v| v as f32),
+                exponent: falloff as f32,
+                range: range.map(|v| v as f32),
+            },
             radius as f32,
-            inner_angle as f32,
-            outer_angle as f32,
+            angle as f32,
+            softness as f32,
         )
     })())
     .map(id)
