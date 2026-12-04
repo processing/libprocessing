@@ -4346,6 +4346,27 @@ pub extern "C" fn processing_pmouse_y(surface_id: u64) -> f32 {
     error::check(|| input_pmouse_y(Entity::from_bits(surface_id))).unwrap_or(0.0)
 }
 
+/// Whether the cursor is over the surface.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_mouse_inside(surface_id: u64) -> bool {
+    error::clear_error();
+    error::check(|| input_mouse_inside(Entity::from_bits(surface_id))).unwrap_or(false)
+}
+
+/// Whether the cursor came onto the surface since the last input flush.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_mouse_entered(surface_id: u64) -> bool {
+    error::clear_error();
+    error::check(|| input_mouse_entered(Entity::from_bits(surface_id))).unwrap_or(false)
+}
+
+/// Whether the cursor left the surface since the last input flush.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_mouse_exited(surface_id: u64) -> bool {
+    error::clear_error();
+    error::check(|| input_mouse_exited(Entity::from_bits(surface_id))).unwrap_or(false)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_mouse_is_pressed() -> bool {
     error::clear_error();

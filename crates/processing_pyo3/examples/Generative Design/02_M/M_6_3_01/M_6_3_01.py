@@ -739,7 +739,7 @@ class WikipediaGraph:
 
                 # double click right -> open page in browser
                 if mouse_event.get_click_count() == 2:  # GAP: no click count on mouse events (mouseEvent.getClickCount())
-                    link("http://en.wikipedia.org/wiki/" + self.encode_url(self.clicked_node.id))  # GAP: link(url) (open a URL in the browser) is missing
+                    link("http://en.wikipedia.org/wiki/" + self.encode_url(self.clicked_node.id))
                 return True
 
         return False
@@ -890,11 +890,11 @@ def mouse_released():
     dragging = False
 
 
-def mouse_entered():  # GAP: no mouse_entered() callback
+def mouse_entered():
     loop()
 
 
-def mouse_exited():  # GAP: no mouse_exited() callback
+def mouse_exited():
     no_loop()
 
 

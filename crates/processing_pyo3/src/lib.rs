@@ -313,6 +313,16 @@ fn dispatch_event_callbacks(
         call_event_callback(module, locals, "window_resized", no_event)?;
     }
 
+    let surface = get_graphics(module)?
+        .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
+        .surface
+        .entity;
+    if input_mouse_entered(surface).map_err(err)? {
+        call_event_callback(module, locals, "mouse_entered", mouse_event)?;
+    }
+    if input_mouse_exited(surface).map_err(err)? {
+        call_event_callback(module, locals, "mouse_exited", mouse_event)?;
+    }
     if input_mouse_any_just_pressed().map_err(err)? {
         update_events(&|s| s.click_pending = true);
         call_event_callback(module, locals, "mouse_pressed", mouse_event)?;
@@ -1059,6 +1069,61 @@ pub mod processing_py {
         graphics!(module).cursor(kind)
     }
 
+    /// Hands a dialog's answer to the sketch: returned, and passed to `callback` if there is one.
+    fn selected(
+        path: Option<std::path::PathBuf>,
+        callback: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<Option<String>> {
+        let path = path.map(|path| path.to_string_lossy().into_owned());
+        if let Some(callback) = callback {
+            callback.call1((path.clone(),))?;
+        }
+        Ok(path)
+    }
+
+    /// Asks for a file to open and returns its path, or `None` if the dialog is cancelled.
+    #[pyfunction]
+    #[pyo3(signature = (prompt="Select a file", callback=None, *, folder=None))]
+    fn select_input(
+        prompt: &str,
+        callback: Option<Bound<'_, PyAny>>,
+        folder: Option<std::path::PathBuf>,
+    ) -> PyResult<Option<String>> {
+        let path = processing_glfw::desktop::select_input(prompt, folder.as_deref());
+        selected(path, callback)
+    }
+
+    /// Asks where to save a file and returns the path, or `None` if the dialog is cancelled.
+    #[pyfunction]
+    #[pyo3(signature = (prompt="Save as", callback=None, *, folder=None, name=None))]
+    fn select_output(
+        prompt: &str,
+        callback: Option<Bound<'_, PyAny>>,
+        folder: Option<std::path::PathBuf>,
+        name: Option<&str>,
+    ) -> PyResult<Option<String>> {
+        let path = processing_glfw::desktop::select_output(prompt, folder.as_deref(), name);
+        selected(path, callback)
+    }
+
+    /// Asks for a folder and returns its path, or `None` if the dialog is cancelled.
+    #[pyfunction]
+    #[pyo3(signature = (prompt="Select a folder", callback=None, *, folder=None))]
+    fn select_folder(
+        prompt: &str,
+        callback: Option<Bound<'_, PyAny>>,
+        folder: Option<std::path::PathBuf>,
+    ) -> PyResult<Option<String>> {
+        let path = processing_glfw::desktop::select_folder(prompt, folder.as_deref());
+        selected(path, callback)
+    }
+
+    /// Opens a web page in the default browser.
+    #[pyfunction]
+    fn link(url: &str) -> PyResult<()> {
+        processing_glfw::desktop::link(url).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     #[pyfunction]
     #[pyo3(pass_module)]
     fn no_cursor(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -1325,6 +1390,8 @@ pub mod processing_py {
                             break;
                         }
                     }
+                    // callbacks read this poll's input, not the last frame's
+                    sync_globals(module, &globals)?;
                     dispatch_event_callbacks(module, locals)?;
                     if exit_requested() {
                         break;
@@ -1375,6 +1442,8 @@ pub mod processing_py {
                     }
                 }
 
+                // callbacks read this poll's input, not the last frame's
+                sync_globals(module, &globals)?;
                 if let Err(e) = dispatch_event_callbacks(module, locals) {
                     if hot.is_none() {
                         return Err(e);
