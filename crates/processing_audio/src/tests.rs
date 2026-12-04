@@ -16,7 +16,7 @@ use processing_core::config::{Config, ConfigKey};
 use crate::device::{self, AudioDeviceState, AudioStatus};
 use crate::graph::{self, AudioNodeKind, AudioPorts};
 use crate::native::{self, AudioBackend};
-use crate::sample;
+use crate::{patchbay, sample};
 
 const MOCK_RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
 const MOCK_CHANNELS: usize = 2;
@@ -167,7 +167,7 @@ fn connect_makes_exactly_the_given_edges() {
     let output = graph::graph_output(world).unwrap();
     let filter = graph::node_create(In((AudioNodeKind::Lowpass, 1)), world).unwrap();
 
-    // in 5 -> filter -> out 7, and in 4 -> out 4 untouched (CV passthrough)
+    // in 5 -> filter -> out 7; in 4 -> out 4 passthrough
     graph::connect(In((input, filter, vec![(5, 0)])), world).unwrap();
     graph::connect(In((filter, output, vec![(0, 7)])), world).unwrap();
     graph::connect(In((input, output, vec![(4, 4)])), world).unwrap();
@@ -284,10 +284,68 @@ fn sample_plays_through_a_sampler_to_completion() {
 }
 
 #[test]
+fn meter_reads_a_signal() {
+    let mut app = test_app(2);
+    let world = app.world_mut();
+    let noise = graph::node_create(In((AudioNodeKind::WhiteNoise, 1)), world).unwrap();
+    let meter = graph::node_create(In((AudioNodeKind::Meter, 1)), world).unwrap();
+    let silent = graph::node_create(In((AudioNodeKind::Meter, 1)), world).unwrap();
+    graph::connect(In((noise, meter, vec![(0, 0)])), world).unwrap();
+
+    let began = std::time::Instant::now();
+    let mut level = 0.0;
+    while level == 0.0 && began.elapsed() < std::time::Duration::from_secs(3) {
+        app.update();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        level = graph::meter_level(In(meter), app.world_mut()).unwrap();
+    }
+    assert!(level > 0.01, "meter never saw the noise (level {level})");
+    assert_eq!(
+        graph::meter_level(In(silent), app.world_mut()).unwrap(),
+        0.0
+    );
+    assert!(graph::meter_level(In(noise), app.world_mut()).is_err());
+}
+
+#[test]
+fn jacks_pass_signal_through_and_meter_it() {
+    let mut app = test_app(4);
+    let world = app.world_mut();
+    let out2 = patchbay::jack_output(In(2), world).unwrap();
+    assert!(patchbay::jack_output(In(4), world).is_err());
+    assert!(patchbay::jack_input(In(3), world).is_ok());
+
+    // noise -> meter -> jack 2
+    let noise = graph::node_create(In((AudioNodeKind::WhiteNoise, 1)), world).unwrap();
+    let inline = graph::node_create(In((AudioNodeKind::Meter, 1)), world).unwrap();
+    graph::connect(In((noise, inline, vec![(0, 0)])), world).unwrap();
+    graph::connect(In((inline, out2, vec![(0, 0)])), world).unwrap();
+
+    let output = graph::graph_output(world).unwrap();
+    let began = std::time::Instant::now();
+    let mut levels = patchbay::AudioJackLevels::default();
+    while began.elapsed() < std::time::Duration::from_secs(3) {
+        app.update();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        levels = patchbay::jack_levels(app.world_mut()).unwrap();
+        if levels.outputs[2] > 0.0 {
+            break;
+        }
+    }
+    assert_eq!(levels.inputs.len(), 4);
+    assert_eq!(levels.outputs.len(), 4);
+    assert!(levels.outputs[2] > 0.01, "no signal on jack 2: {levels:?}");
+    assert_eq!(levels.outputs[0], 0.0);
+
+    // and the jack is wired to graph output port 2
+    let (j, o) = (node_id(&app, out2), node_id(&app, output));
+    assert!(edges(&mut app).contains(&(j, 0, o, 2)));
+}
+
+#[test]
 fn unwired_nodes_are_not_auto_connected() {
     let mut app = test_app(2);
     let world = app.world_mut();
-    // auto-connect target
     let output = graph::graph_output(world).unwrap();
     let bus = world
         .spawn((MainBus, VolumeNode::default(), ChannelMapping::Discrete))
@@ -341,6 +399,32 @@ fn startup_opens_the_stream() {
     assert_eq!(world.resource::<AudioDeviceState>().want_input, None);
 }
 
+#[test]
+fn restart_keeps_the_patch() {
+    let mut app = test_app(8);
+    let world = app.world_mut();
+    let input = graph::graph_input(world).unwrap();
+    let output = graph::graph_output(world).unwrap();
+    let filter = graph::node_create(In((AudioNodeKind::Lowpass, 1)), world).unwrap();
+    graph::connect(In((input, filter, vec![(1, 0)])), world).unwrap();
+    graph::connect(In((filter, output, vec![(0, 3)])), world).unwrap();
+    app.update();
+    let before = edges(&mut app);
+    assert_eq!(before.len(), 2);
+
+    stop_mock_stream(app.world_mut());
+    let world = app.world_mut();
+    let extra = graph::node_create(In((AudioNodeKind::Meter, 1)), world).unwrap();
+    graph::connect(In((input, extra, vec![(2, 0)])), world).unwrap();
+    app.update();
+
+    start_mock_stream(app.world_mut());
+    app.update();
+    let after = edges(&mut app);
+    assert_eq!(after.len(), 3);
+    assert!(before.iter().all(|e| after.contains(e)));
+}
+
 fn heartbeat(app: &mut App) -> i64 {
     app.world_mut()
         .resource_mut::<AudioContext>()
@@ -362,6 +446,12 @@ fn assert_processing(app: &mut App, context: &str) {
 #[test]
 fn restart_with_new_block_sizes_keeps_running() {
     let mut app = test_app(2);
+    let world = app.world_mut();
+    let noise = graph::node_create(In((AudioNodeKind::WhiteNoise, 1)), world).unwrap();
+    let filter = graph::node_create(In((AudioNodeKind::Lowpass, 1)), world).unwrap();
+    let meter = graph::node_create(In((AudioNodeKind::Meter, 1)), world).unwrap();
+    graph::connect(In((noise, filter, vec![(0, 0)])), world).unwrap();
+    graph::connect(In((filter, meter, vec![(0, 0)])), world).unwrap();
     app.update();
     assert_processing(&mut app, "before any restart");
 
@@ -369,9 +459,17 @@ fn restart_with_new_block_sizes_keeps_running() {
         let world = app.world_mut();
         world.resource_mut::<AudioDeviceState>().block_frames = frames;
         restart(world);
-        // again, before the processor has run
         restart(world);
         assert_processing(&mut app, &format!("after restarting at {frames} frames"));
         app.update();
     }
+
+    let began = Instant::now();
+    let mut level = 0.0;
+    while level == 0.0 && began.elapsed() < Duration::from_secs(3) {
+        app.update();
+        std::thread::sleep(Duration::from_millis(10));
+        level = graph::meter_level(In(meter), app.world_mut()).unwrap();
+    }
+    assert!(level > 0.01, "patch lost across restarts (level {level})");
 }
