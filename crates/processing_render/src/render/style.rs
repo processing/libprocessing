@@ -31,6 +31,8 @@ pub struct Style {
     pub stroke_config: StrokeConfig,
     pub material_key: MaterialKey,
     pub blend_state: Option<BlendState>,
+    /// `blend_mode(OPAQUE)`: nothing blends, whatever its alpha
+    pub opaque: bool,
     pub tint_color: Option<Color>,
     pub image_mode: ShapeMode,
     /// the size of the current texture, which `TextureMode::Image` coordinates are in
@@ -72,6 +74,7 @@ impl Default for Style {
                 blend_state: None,
             },
             blend_state: None,
+            opaque: false,
             tint_color: None,
             image_mode: ShapeMode::Corner,
             texture_size: None,

@@ -33,7 +33,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("THRESHOLD", crate::filter::THRESHOLD_U8)?;
     m.add("POSTERIZE", crate::filter::POSTERIZE_U8)?;
     m.add("BLUR", crate::filter::BLUR_U8)?;
-    m.add("OPAQUE", crate::filter::OPAQUE_U8)?;
     m.add("ERODE", crate::filter::ERODE_U8)?;
     m.add("DILATE", crate::filter::DILATE_U8)?;
 
@@ -192,6 +191,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MULTIPLY", PyBlendMode::from_preset(BlendMode::Multiply))?;
     m.add("SCREEN", PyBlendMode::from_preset(BlendMode::Screen))?;
     m.add("REPLACE", PyBlendMode::from_preset(BlendMode::Replace))?;
+    // also the `filter(OPAQUE)` constant
+    m.add("OPAQUE", PyBlendMode::from_preset(BlendMode::Opaque))?;
+    m.add(
+        "PREMULTIPLIED",
+        PyBlendMode::from_preset(BlendMode::Premultiplied),
+    )?;
 
     Ok(())
 }

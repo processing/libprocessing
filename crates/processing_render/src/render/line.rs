@@ -239,6 +239,8 @@ impl Segments {
 pub struct LineMesh {
     opaque: Segments,
     blended: Segments,
+    /// nothing goes in the blended mesh
+    solid: bool,
     /// physical pixels per logical pixel of the graphics
     pixel_density: f32,
     /// weights are in world units instead of pixels
@@ -252,11 +254,12 @@ pub struct LineMesh {
 }
 
 impl LineMesh {
-    /// Strokes for a graphics of `pixel_density`.
-    pub fn new(pixel_density: f32, perspective: bool) -> Self {
+    /// Strokes for a graphics of `pixel_density`; `solid` draws translucent ones solid too.
+    pub fn new(pixel_density: f32, perspective: bool, solid: bool) -> Self {
         let mut mesh = Self {
             opaque: Segments::default(),
             blended: Segments::default(),
+            solid,
             pixel_density,
             perspective,
             transform: Affine3A::IDENTITY,
@@ -300,7 +303,7 @@ impl LineMesh {
         {
             return;
         }
-        let translucent = ends.iter().any(|end| end.color.alpha() < 1.0);
+        let translucent = !self.solid && ends.iter().any(|end| end.color.alpha() < 1.0);
         let segments = if translucent {
             &mut self.blended
         } else {

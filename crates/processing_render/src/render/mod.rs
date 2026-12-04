@@ -24,7 +24,7 @@ use bevy::{
     render::render_resource::BlendState,
     window::WindowRef,
 };
-use command::{CommandBuffer, DrawCommand, ShapeMode, TextureMode};
+use command::{Blend, CommandBuffer, DrawCommand, ShapeMode, TextureMode};
 use line::{LineEnd, LineMaterial, LineMaterials, LineMesh};
 use material::{MaterialKey, ProcessingExtendedMaterial};
 use pool::{DrawCaches, DrawPool, MaterialDesc, PooledDraw, ShapeKey, WireframeKey};
@@ -44,7 +44,7 @@ use crate::{
     image::Image,
     light::ProcessingLight,
     material::ProcessingMaterial,
-    material::custom::{CustomMaterial, CustomVariants, VariantKey},
+    material::custom::{CustomMaterial, CustomVariants, VariantKey, Variants},
     particles::{Particles, ParticlesDraw},
     render::{material::UntypedMaterial, primitive::rect},
     text::font::TextContext,
@@ -77,6 +77,7 @@ pub struct RenderResources<'w, 's> {
     materials: ResMut<'w, Assets<ProcessingExtendedMaterial>>,
     custom_materials: ResMut<'w, Assets<CustomMaterial>>,
     custom_variants: ResMut<'w, CustomVariants>,
+    pbr_variants: ResMut<'w, Variants<ProcessingExtendedMaterial>>,
     line_materials: Res<'w, LineMaterials>,
     line_material_assets: ResMut<'w, Assets<LineMaterial>>,
     wireframe_materials: ResMut<'w, Assets<WireframeMaterial>>,
@@ -105,6 +106,7 @@ struct BatchState {
 struct LineBatch {
     mesh: LineMesh,
     blend_state: Option<BlendState>,
+    opaque: bool,
     perspective: bool,
 }
 
@@ -287,6 +289,8 @@ pub fn flush_draw_commands(
     let materials_changed = res.custom_materials.is_changed();
     res.custom_variants
         .begin(materials_changed, &res.custom_materials);
+    let materials_changed = res.materials.is_changed();
+    res.pbr_variants.begin(materials_changed, &res.materials);
 
     for (
         graphics_entity,
@@ -975,12 +979,15 @@ pub fn flush_draw_commands(
                     };
 
                     let tint = state.style.tint_color.unwrap_or(Color::WHITE);
-                    let material_key = MaterialKey::Color {
-                        transparent: tint.alpha() < 1.0 || p_image.translucent,
-                        background_image: Some(p_image.handle.clone()),
-                        uv_transform: uv_xform,
-                        blend_state: state.style.blend_state,
-                    };
+                    let material_key = styled(
+                        &state,
+                        MaterialKey::Color {
+                            transparent: tint.alpha() < 1.0 || p_image.translucent,
+                            background_image: Some(p_image.handle.clone()),
+                            uv_transform: uv_xform,
+                            blend_state: state.style.blend_state,
+                        },
+                    );
                     let stroke_config = state.style.stroke_config;
 
                     flush_batch(&mut res, &mut batch, &p_material_handles);
@@ -1271,8 +1278,12 @@ pub fn flush_draw_commands(
 
                     batch.draw_index += 1;
                 }
-                DrawCommand::BlendMode(blend_state) => {
-                    state.style.blend_state = blend_state;
+                DrawCommand::BlendMode(blend) => {
+                    state.style.opaque = blend == Some(Blend::Opaque);
+                    state.style.blend_state = match blend {
+                        Some(Blend::Equation(blend_state)) => Some(blend_state),
+                        Some(Blend::Opaque) | None => None,
+                    };
                 }
                 DrawCommand::Material(entity) => {
                     state.style.material_key = MaterialKey::Custom {
@@ -1639,7 +1650,7 @@ fn spawn_mesh(
     // the matrix is baked into the vertices
     let transform = Transform::from_xyz(0.0, 0.0, z_offset);
 
-    let mut custom_shader = false;
+    let mut takes_fill = false;
     let material_handle = match key {
         MaterialKey::Custom {
             entity,
@@ -1649,8 +1660,8 @@ fn spawn_mesh(
                 warn!("Custom material entity {:?} not found", entity);
                 return;
             };
-            custom_shader = is_custom_shader(&untyped.0);
-            material_variant(res, &untyped.0, *blend_state, true)
+            takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
+            material_variant(res, &untyped.0, *blend_state, takes_fill)
         }
         _ => key.to_material(&mut res.materials, sort_bias(batch.draw_index)),
     };
@@ -1662,7 +1673,7 @@ fn spawn_mesh(
         transform,
         batch.render_layers.clone(),
     ));
-    if custom_shader {
+    if takes_fill {
         // the vertices carry the fill
         entity.insert(MeshTag::new(WHITE_FILL));
     }
@@ -1752,34 +1763,69 @@ fn is_custom_shader(material: &UntypedHandle) -> bool {
     material.type_id() == std::any::TypeId::of::<CustomMaterial>()
 }
 
+fn is_pbr_material(material: &UntypedHandle) -> bool {
+    material.type_id() == std::any::TypeId::of::<ProcessingExtendedMaterial>()
+}
+
 /// The custom material as a draw needs it; the original when nothing differs.
-/// A sketch's custom material as a draw needs it; the original when nothing differs.
+/// `key` under the current blend mode's override, if it has one.
+fn styled(state: &RenderState, key: MaterialKey) -> MaterialKey {
+    if state.style.opaque {
+        key.opaque()
+    } else {
+        key
+    }
+}
+
+/// A sketch's material as a draw needs it; the original when nothing differs.
 fn material_variant(
     res: &mut RenderResources,
     original: &UntypedHandle,
     blend_state: Option<BlendState>,
     instance_fill: bool,
 ) -> UntypedHandle {
-    let Ok(handle) = original.clone().try_typed::<CustomMaterial>() else {
-        return original.clone();
-    };
-    let Some(material) = res.custom_materials.get(&handle) else {
-        return original.clone();
-    };
-    if blend_state.is_none() && material.instance_fill == instance_fill {
-        return original.clone();
+    if let Ok(handle) = original.clone().try_typed::<CustomMaterial>() {
+        let Some(material) = res.custom_materials.get(&handle) else {
+            return original.clone();
+        };
+        // a material with a blend mode of its own keeps it
+        let blend_state = blend_state.filter(|_| material.inherit_blend);
+        if blend_state.is_none() && material.instance_fill == instance_fill {
+            return original.clone();
+        }
+        let key = VariantKey {
+            blend_state,
+            instance_fill,
+        };
+        let variant = res.custom_variants.get(
+            &mut res.custom_materials,
+            &handle,
+            key,
+            CustomMaterial::apply_variant,
+        );
+        return variant.map_or_else(|| original.clone(), Handle::untyped);
     }
-    let key = VariantKey {
-        blend_state,
-        instance_fill,
-    };
-    let variant = res.custom_variants.get(
-        &mut res.custom_materials,
-        &handle,
-        key,
-        CustomMaterial::apply_variant,
-    );
-    variant.map_or_else(|| original.clone(), Handle::untyped)
+    if let Ok(handle) = original.clone().try_typed::<ProcessingExtendedMaterial>() {
+        let Some(material) = res.materials.get(&handle) else {
+            return original.clone();
+        };
+        let blend_state = blend_state.filter(|_| material.extension.inherit_blend);
+        if blend_state.is_none() && material.extension.instance_fill == instance_fill {
+            return original.clone();
+        }
+        let key = VariantKey {
+            blend_state,
+            instance_fill,
+        };
+        let variant = res.pbr_variants.get(
+            &mut res.materials,
+            &handle,
+            key,
+            crate::material::apply_pbr_variant,
+        );
+        return variant.map_or_else(|| original.clone(), Handle::untyped);
+    }
+    original.clone()
 }
 
 fn material_key_with_color(
@@ -1881,16 +1927,18 @@ fn material_key_with_colors(state: &RenderState, colors: &[Color]) -> Option<Mat
         Color::WHITE,
         state.style.blend_state,
     );
-    Some(if colors.iter().any(|color| color.alpha() < 1.0) {
+    let key = if colors.iter().any(|color| color.alpha() < 1.0) {
         key.transparent()
     } else {
         key
-    })
+    };
+    Some(styled(state, key))
 }
 
 fn material_key_with_fill(state: &RenderState) -> MaterialKey {
     let color = state.style.fill.color().unwrap_or(Color::WHITE);
-    material_key_with_color(&state.style.material_key, color, state.style.blend_state)
+    let key = material_key_with_color(&state.style.material_key, color, state.style.blend_state);
+    styled(state, key)
 }
 
 fn add_fill(
@@ -1975,12 +2023,13 @@ fn line_batch<'a>(
 ) -> &'a mut LineMesh {
     let transform = state.transform.current();
     let blend_state = state.style.blend_state;
+    let opaque = state.style.opaque;
     let perspective = state.stroke_perspective;
-    if batch
-        .lines
-        .as_ref()
-        .is_some_and(|lines| lines.blend_state != blend_state || lines.perspective != perspective)
-    {
+    if batch.lines.as_ref().is_some_and(|lines| {
+        lines.blend_state != blend_state
+            || lines.opaque != opaque
+            || lines.perspective != perspective
+    }) {
         flush_lines(res, batch);
     }
     let pixel_density = res
@@ -1992,8 +2041,9 @@ fn line_batch<'a>(
         })
         .unwrap_or(1.0);
     let lines = batch.lines.get_or_insert_with(|| LineBatch {
-        mesh: LineMesh::new(pixel_density, perspective),
+        mesh: LineMesh::new(pixel_density, perspective, opaque),
         blend_state,
+        opaque,
         perspective,
     });
     lines.mesh.set_transform(transform, matrix_scale(transform));
@@ -2233,9 +2283,16 @@ fn draw_mesh3d(
                     warn!("Custom material entity {:?} not found", entity);
                     return;
                 };
-                let material = material_variant(res, &untyped.0, state.style.blend_state, true);
-                let tag = if !is_custom_shader(&untyped.0) {
+                // a particle material reads its tag as a particle index, not a fill
+                let takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
+                let material =
+                    material_variant(res, &untyped.0, state.style.blend_state, takes_fill);
+                let lines = matches!(draw.paint, MeshPaint::Lines);
+                let tag = if !takes_fill {
                     None
+                } else if lines && is_pbr_material(&untyped.0) {
+                    // the stroke decides whether lines draw; the material colors them
+                    Some(WHITE_FILL)
                 } else if let Some(tag) = fill_tag(color, draws.quantize_fill) {
                     Some(tag)
                 } else {
@@ -2260,6 +2317,7 @@ fn draw_mesh3d(
                     key = key.transparent();
                 }
                 let (key, tag) = instance_fill(key, color, draws.quantize_fill);
+                let key = styled(state, key);
                 // an unlit fill the tag cannot carry goes in the material
                 let base_color = match (&key, tag) {
                     (MaterialKey::Color { .. }, None) => Some(color),
@@ -2289,8 +2347,8 @@ fn draw_mesh3d(
                             base,
                             extension: ProcessingMaterial {
                                 blend_state: key.blend_state(),
-                                depth_write: None,
                                 instance_fill: tag.is_some(),
+                                ..default()
                             },
                         })
                         .untyped()

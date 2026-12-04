@@ -12,7 +12,7 @@ pub use processing_midi::{
 };
 pub use processing_render::{
     render::command::{
-        ArcMode, BlendMode, DrawCommand, LightKind, ShapeKind, ShapeMode, StrokeCapMode,
+        ArcMode, Blend, BlendMode, DrawCommand, LightKind, ShapeKind, ShapeMode, StrokeCapMode,
         StrokeJoinMode, TextAlignH, TextAlignV, TextStyle, TextWrapMode, TextureMode,
         custom_blend_state,
     },

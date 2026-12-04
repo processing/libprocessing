@@ -40,6 +40,17 @@ pub enum MaterialKey {
     },
 }
 
+/// The alpha mode for a blend equation, or for a translucent color without one.
+pub(crate) fn blended_alpha_mode(blend_state: Option<BlendState>, translucent: bool) -> AlphaMode {
+    match blend_state {
+        // bevy's own alpha mode for this equation
+        Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING) => AlphaMode::Premultiplied,
+        Some(_) => AlphaMode::Blend,
+        None if translucent => AlphaMode::Blend,
+        None => AlphaMode::Opaque,
+    }
+}
+
 // float fields: a NaN or -0.0 key only misses the cache
 impl Eq for MaterialKey {}
 
@@ -199,8 +210,7 @@ impl MaterialKey {
         }
     }
 
-    /// The same key, but rendered in the blended phase (translucent vertex colors). Custom
-    /// materials own their blend state and are returned unchanged.
+    /// The same key, but rendered in the blended phase (translucent vertex colors).
     pub fn transparent(self) -> MaterialKey {
         match self {
             MaterialKey::Color {
@@ -219,6 +229,7 @@ impl MaterialKey {
                 pbr.transparent = true;
                 pbr.into()
             }
+            // a custom material's own alpha mode decides how it blends
             custom => custom,
         }
     }
@@ -233,6 +244,33 @@ impl MaterialKey {
                 base_color_texture, ..
             } => base_color_texture.is_some(),
             MaterialKey::Custom { .. } => false,
+        }
+    }
+
+    /// The same key drawn solid, whatever alpha its colors have.
+    pub fn opaque(self) -> MaterialKey {
+        match self {
+            MaterialKey::Color {
+                background_image,
+                uv_transform,
+                ..
+            } => MaterialKey::Color {
+                transparent: false,
+                background_image,
+                uv_transform,
+                blend_state: None,
+            },
+            MaterialKey::Pbr { .. } => {
+                let mut pbr = self.as_pbr();
+                pbr.transparent = false;
+                pbr.albedo[3] = 255;
+                pbr.blend_state = None;
+                pbr.into()
+            }
+            MaterialKey::Custom { entity, .. } => MaterialKey::Custom {
+                entity,
+                blend_state: None,
+            },
         }
     }
 
@@ -287,11 +325,7 @@ impl MaterialKey {
                 cull_mode: None,
                 base_color_texture: background_image.clone(),
                 uv_transform: *uv_transform,
-                alpha_mode: if blend_state.is_some() || *transparent {
-                    AlphaMode::Blend
-                } else {
-                    AlphaMode::Opaque
-                },
+                alpha_mode: blended_alpha_mode(*blend_state, *transparent),
                 ..default()
             },
             MaterialKey::Pbr {
@@ -316,11 +350,7 @@ impl MaterialKey {
                     unlit: false,
                     cull_mode: None,
                     double_sided: *two_sided,
-                    alpha_mode: if blend_state.is_some() || albedo[3] < 255 || *transparent {
-                        AlphaMode::Blend
-                    } else {
-                        AlphaMode::Opaque
-                    },
+                    alpha_mode: blended_alpha_mode(*blend_state, albedo[3] < 255 || *transparent),
                     perceptual_roughness: *roughness as f32 / 255.0,
                     metallic: *metallic as f32 / 255.0,
                     emissive: LinearRgba::new(
@@ -350,8 +380,7 @@ impl MaterialKey {
             base,
             extension: ProcessingMaterial {
                 blend_state,
-                depth_write: None,
-                instance_fill: false,
+                ..default()
             },
         };
         materials.add(extended).untyped()

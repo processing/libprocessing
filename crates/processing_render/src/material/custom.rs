@@ -25,7 +25,7 @@ use bevy::{
         lifetimeless::{SRes, SResMut},
     },
     material::{
-        MaterialProperties, RenderPhaseType,
+        MaterialProperties,
         descriptor::RenderPipelineDescriptor,
         key::{ErasedMaterialKey, ErasedMaterialPipelineKey, ErasedMeshPipelineKey},
         specialize::SpecializedMeshPipelineError,
@@ -141,6 +141,9 @@ pub struct CustomMaterial {
     /// the vertex input locations the vertex stage cannot do without, as bits
     pub vertex_inputs: u32,
     pub blend_state: Option<BlendState>,
+    /// no blend mode of its own, so it follows the current one when drawn
+    pub inherit_blend: bool,
+    pub mask: Option<f32>,
     pub alpha_mode: AlphaMode,
     pub double_sided: Option<bool>,
     pub depth_write: Option<bool>,
@@ -343,6 +346,17 @@ pub struct ShaderPackage {
     pub files: Vec<(String, Cow<'static, str>)>,
 }
 
+/// An error's message followed by the messages of what caused it.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message += &format!(": {error}");
+        cause = error.source();
+    }
+    message
+}
+
 /// The package a module belongs to.
 fn package_of(module: &ShaderModule) -> &'static str {
     module.path.split("::").next().unwrap()
@@ -489,6 +503,7 @@ impl Compiled {
         let engine = engine_modules(shaders);
         let (wgsl, module) = compile_shader_with_features(source, features, &engine)?;
         check_stages(&module)?;
+        check_bindings(&module)?;
         // what the vertex stage still reads when `processing::mesh` defaults all it can
         let vertex_inputs = if has_stage(&module, naga::ShaderStage::Vertex) {
             let features: Vec<_> = features.iter().copied().chain(MISSING_FEATURES).collect();
@@ -727,6 +742,7 @@ fn reload_shaders(
                     }
                 }
                 material.shader = shader;
+                apply_mask(&mut material);
                 material.shader_handle = new.material_handle.clone();
                 material.compiled = compiled;
                 material.has_vertex = has_stage(&module, naga::ShaderStage::Vertex);
@@ -744,6 +760,48 @@ pub fn destroy_shader(In(entity): In<Entity>, mut commands: Commands) -> Result<
 
 /// The bind group a material's own parameters live in.
 const MATERIAL_GROUP: u32 = 3;
+
+/// Material bindings from here up are the engine's; a sketch's shader declares its own below.
+pub(crate) const ENGINE_BINDINGS: u32 = 100;
+
+/// Where `processing::material` declares the mask cutoff; 100 and 101 are the particle buffers.
+const MASK_CUTOFF_BINDING: u32 = ENGINE_BINDINGS + 2;
+
+/// A shader's own material bindings stay below the engine's.
+fn check_bindings(module: &naga::Module) -> Result<()> {
+    for (_, variable) in module.global_variables.iter() {
+        let Some(binding) = &variable.binding else {
+            continue;
+        };
+        if binding.group != MATERIAL_GROUP || binding.binding < ENGINE_BINDINGS {
+            continue;
+        }
+        let name = variable.name.as_deref().unwrap_or_default();
+        // what a built-in module declares arrives under its package's name
+        if !name.starts_with("processing_") {
+            return Err(ProcessingError::ShaderCompilationError(format!(
+                "`{name}` is at @binding({}); a material's own bindings are below {ENGINE_BINDINGS}",
+                binding.binding
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the material's mask where a shader that imports `processing::material` reads it.
+pub(crate) fn apply_mask(material: &mut CustomMaterial) {
+    let name = material
+        .shader
+        .reflection()
+        .parameters()
+        .find(|p| p.group() == MATERIAL_GROUP && p.binding() == MASK_CUTOFF_BINDING)
+        .and_then(|p| p.name().map(str::to_string));
+    if let Some(name) = name
+        && let Some(field) = material.shader.field_mut(&name)
+    {
+        apply_field_coerced(field, &material.mask.unwrap_or(0.0));
+    }
+}
 
 /// Gives the material's parameters their defaults; the engine's bindings are not its to set.
 fn init_material_fields(shader: &mut DynamicShader) {
@@ -772,7 +830,7 @@ pub fn create_custom(
     let has_fragment = has_stage(&program.module, naga::ShaderStage::Fragment);
 
     let mut shader = DynamicShader::new(program.module.clone())
-        .map_err(|e| ProcessingError::ShaderCompilationError(e.to_string()))?;
+        .map_err(|e| ProcessingError::ShaderCompilationError(with_causes(&e)))?;
     init_material_fields(&mut shader);
 
     let material = CustomMaterial {
@@ -783,6 +841,8 @@ pub fn create_custom(
         has_fragment,
         vertex_inputs: program.vertex_inputs,
         blend_state: None,
+        inherit_blend: true,
+        mask: None,
         alpha_mode: AlphaMode::Opaque,
         double_sided: None,
         depth_write: None,
@@ -1197,14 +1257,11 @@ impl ErasedRenderAsset for CustomMaterial {
             }),
             user_specialize: Some(specialize),
             alpha_mode,
-            render_phase_type: match alpha_mode {
-                AlphaMode::Blend
-                | AlphaMode::Premultiplied
-                | AlphaMode::Add
-                | AlphaMode::Multiply => RenderPhaseType::Transparent,
-                AlphaMode::Mask(_) => RenderPhaseType::AlphaMask,
-                AlphaMode::Opaque | AlphaMode::AlphaToCoverage => RenderPhaseType::Opaque,
-            },
+            alpha_cutoff: source_asset.mask,
+            render_phase_type: bevy::pbr::alpha_mode_render_phase_type(
+                alpha_mode,
+                source_asset.mask,
+            ),
             ..Default::default()
         };
         properties.add_draw_function(MainPassOpaqueDrawFunction, opaque_draw);
@@ -1336,6 +1393,8 @@ mod tests {
             has_fragment: true,
             vertex_inputs: 0,
             blend_state: None,
+            inherit_blend: true,
+            mask: None,
             alpha_mode: AlphaMode::Opaque,
             double_sided: None,
             depth_write: None,
@@ -1354,6 +1413,89 @@ mod tests {
             .iter()
             .map(|module| (module.path.to_string(), Cow::Borrowed(module.source)))
             .collect()
+    }
+
+    #[test]
+    fn a_shader_that_imports_the_mask_reads_the_materials_cutoff() {
+        const MASKED: &str = "
+            import { processing::material::mask };
+            @fragment
+            fn fragment() -> @location(0) vec4<f32> {
+                mask(0.3);
+                return vec4(1.0);
+            }
+        ";
+        let (_, module) = compile_shader_with_features(MASKED, &[], &exported_engine()).unwrap();
+        let mut masked = material();
+        masked.shader = DynamicShader::new(module).unwrap();
+        init_material_fields(&mut masked.shader);
+        let cutoff = |material: &CustomMaterial| {
+            let name = material
+                .shader
+                .reflection()
+                .parameters()
+                .find(|p| p.binding() == MASK_CUTOFF_BINDING)
+                .and_then(|p| p.name().map(str::to_string))
+                .expect("the cutoff is one of the shader's parameters");
+            material
+                .shader
+                .field(&name)
+                .and_then(|field| field.try_downcast_ref::<f32>().copied())
+        };
+
+        masked.mask = Some(0.5);
+        apply_mask(&mut masked);
+        assert_eq!(cutoff(&masked), Some(0.5));
+        // no mask cuts nothing
+        masked.mask = None;
+        apply_mask(&mut masked);
+        assert_eq!(cutoff(&masked), Some(0.0));
+
+        // a shader that never asks is left alone
+        let mut plain = material();
+        plain.mask = Some(0.5);
+        apply_mask(&mut plain);
+    }
+
+    #[test]
+    fn a_shaders_own_bindings_stay_below_the_engines() {
+        let compile = |source: &str| {
+            let (_, module) =
+                compile_shader_with_features(source, &[], &exported_engine()).unwrap();
+            check_bindings(&module)
+        };
+        assert!(compile(SOURCE).is_ok());
+        // the engine's own binding, reached through its module
+        assert!(
+            compile(
+                "import { processing::material::mask_cutoff };
+                @fragment
+                fn fragment() -> @location(0) vec4<f32> {
+                    return vec4(mask_cutoff);
+                }"
+            )
+            .is_ok()
+        );
+        let error = compile(
+            "@group(3) @binding(100) var<uniform> tint: vec4<f32>;
+            @fragment
+            fn fragment() -> @location(0) vec4<f32> {
+                return tint;
+            }",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("below 100"));
+        // another group is not the material's
+        assert!(
+            compile(
+                "@group(2) @binding(100) var<uniform> tint: vec4<f32>;
+                @fragment
+                fn fragment() -> @location(0) vec4<f32> {
+                    return tint;
+                }"
+            )
+            .is_ok()
+        );
     }
 
     #[test]
