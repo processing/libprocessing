@@ -1664,7 +1664,7 @@ fn spawn_mesh(
     ));
     if custom_shader {
         // the vertices carry the fill
-        entity.insert(MeshTag(WHITE_FILL));
+        entity.insert(MeshTag::new(WHITE_FILL));
     }
 }
 
@@ -2313,6 +2313,7 @@ fn draw_mesh3d(
                 color,
                 line_width,
                 topology,
+                xray_mode: false,
             })
         })
     });

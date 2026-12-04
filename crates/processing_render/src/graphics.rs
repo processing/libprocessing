@@ -188,7 +188,7 @@ impl CameraProjection for ProcessingProjection {
     fn get_clip_from_view(&self) -> Mat4 {
         // far/near swapped for reverse-z, which the depth compare (GreaterEqual) assumes
         Y_FLIP
-            * Mat4::orthographic_rh(
+            * bevy::math::proj::orthographic(
                 self.left,
                 self.right,
                 self.bottom,
@@ -1210,7 +1210,10 @@ pub fn readback_raw(
 
     r.recv().expect("Failed to receive the map_async message");
 
-    let data = buffer_slice.get_mapped_range().to_vec();
+    let data = buffer_slice
+        .get_mapped_range()
+        .expect("Failed to get mapped range for readback")
+        .to_vec();
 
     graphics.readback_buffer.unmap();
 

@@ -7,11 +7,13 @@ from processing_py import *
 from random import seed, uniform
 
 points = None
+instances = None
+instance = None
 mat = None
 
 
 def setup():
-    global points, mat
+    global points, instances, instance, mat
     size(800, 600)
     mode_3d()
 
@@ -24,6 +26,13 @@ def setup():
     for _ in range(count):
         positions.append([220 + uniform(-60, 60), 120 + uniform(-60, 60), uniform(-60, 60)])
     points.buffer("position").write(positions)
+
+    instances = create_particles(7, attributes=[Attribute.position()])
+    positions = []
+    for i in range(7):
+        positions.append([-150 + i * 50, -30, 0])
+    instances.buffer("position").write(positions)
+    instance = Geometry.sphere(16, 12, 8)
 
 
 def draw():
@@ -70,6 +79,9 @@ def draw():
 
     # particle points
     particles(points)
+
+    # instanced particles
+    particles(instances, instance)
 
 
 run()

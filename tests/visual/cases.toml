@@ -72,7 +72,8 @@ python = "flocking_duck.py"
 [[case]]
 name = "py_flocking_gpu"
 python = "flocking_gpu.py"
-frame = 1 # neighbor sampling is racy from frame 2 on
+frame = 1
+max_diff_percent = 1.0 # neighbor sampling is racy; runs differ by about 0.4%
 
 [[case]]
 name = "py_geometry_methods"
