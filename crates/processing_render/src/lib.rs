@@ -2789,7 +2789,7 @@ pub fn font_load(path: &str, size: Option<f32>) -> error::Result<Entity> {
                 let source = server.get_source(source).map_err(|e| failed(&e))?;
                 let mut reader = source
                     .reader()
-                    .read(asset_path.path())
+                    .read(asset_path.path_cow().clone_owned())
                     .await
                     .map_err(|e| failed(&e))?;
                 let mut data = Vec::new();
