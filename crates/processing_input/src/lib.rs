@@ -16,7 +16,7 @@ use processing_core::app_mut;
 use processing_core::error;
 
 pub use keys::{key_code_from_u32, key_code_to_u32};
-pub use state::{CursorPosition, LastKey, LastMouseButton};
+pub use state::{CursorHover, CursorPosition, LastKey, LastMouseButton};
 
 pub struct InputPlugin;
 
@@ -38,6 +38,7 @@ impl Plugin for InputPlugin {
                     state::snapshot_cursor,
                     (
                         state::track_cursor_position,
+                        state::track_cursor_hover,
                         state::track_last_key,
                         state::track_last_mouse_button,
                     )
@@ -142,6 +143,7 @@ pub fn input_set_char(surface: Entity, key_code: KeyCode, character: char) -> er
 
 pub fn input_set_cursor_enter(surface: Entity) -> error::Result<()> {
     app_mut(|app| {
+        track_hover(app.world_mut(), surface);
         app.world_mut()
             .write_message(bevy::window::CursorEntered { window: surface });
         Ok(())
@@ -150,10 +152,45 @@ pub fn input_set_cursor_enter(surface: Entity) -> error::Result<()> {
 
 pub fn input_set_cursor_leave(surface: Entity) -> error::Result<()> {
     app_mut(|app| {
+        track_hover(app.world_mut(), surface);
         app.world_mut()
             .write_message(bevy::window::CursorLeft { window: surface });
         Ok(())
     })
+}
+
+/// Gives a surface the hover state its enter and leave events update.
+fn track_hover(world: &mut World, surface: Entity) {
+    if world.get::<CursorHover>(surface).is_none()
+        && let Ok(mut entity) = world.get_entity_mut(surface)
+    {
+        entity.insert(CursorHover::default());
+    }
+}
+
+fn hover(surface: Entity) -> error::Result<CursorHover> {
+    app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<CursorHover>(surface)
+            .copied()
+            .unwrap_or_default())
+    })
+}
+
+/// Whether the cursor is over the surface.
+pub fn input_mouse_inside(surface: Entity) -> error::Result<bool> {
+    Ok(hover(surface)?.inside)
+}
+
+/// Whether the cursor came onto the surface since the last flush.
+pub fn input_mouse_entered(surface: Entity) -> error::Result<bool> {
+    Ok(hover(surface)?.entered)
+}
+
+/// Whether the cursor left the surface since the last flush.
+pub fn input_mouse_exited(surface: Entity) -> error::Result<bool> {
+    Ok(hover(surface)?.exited)
 }
 
 pub fn input_set_focus(surface: Entity, focused: bool) -> error::Result<()> {
