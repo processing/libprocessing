@@ -29,6 +29,11 @@ pub fn pmouse_y(surface: Entity, height: u32) -> PyResult<f32> {
     Ok(raw.clamp(0.0, height as f32))
 }
 
+pub fn mouse_inside(surface: Entity) -> PyResult<bool> {
+    processing::prelude::input_mouse_inside(surface)
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+}
+
 pub fn mouse_is_pressed() -> PyResult<bool> {
     processing::prelude::input_mouse_is_pressed()
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
@@ -98,6 +103,7 @@ pub fn sync_globals(
     set_tracked(globals, "pmouse_x", pmouse_x(surface, canvas_width)?)?;
     set_tracked(globals, "pmouse_y", pmouse_y(surface, canvas_height)?)?;
     set_tracked(globals, "mouse_is_pressed", mouse_is_pressed()?)?;
+    set_tracked(globals, "mouse_inside", mouse_inside(surface)?)?;
     set_tracked(globals, "mouse_button", mouse_button()?)?;
     set_tracked(globals, "moved_x", moved_x()?)?;
     set_tracked(globals, "moved_y", moved_y()?)?;

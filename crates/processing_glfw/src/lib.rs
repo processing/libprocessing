@@ -1,3 +1,5 @@
+pub mod desktop;
+
 use bevy::input::keyboard::{KeyCode, NativeKeyCode};
 use bevy::input::mouse::MouseButton;
 use bevy::math::{IRect, IVec2};
@@ -370,6 +372,10 @@ impl GlfwContext {
         };
 
         self.windows[idx].surface = Some(entity);
+        // a window that opens under the cursor gets no enter event; a capture run ignores the mouse
+        if !processing_render::ci::enabled() && self.windows[idx].window.is_hovered() {
+            input_set_cursor_enter(entity)?;
+        }
         Ok(entity)
     }
 

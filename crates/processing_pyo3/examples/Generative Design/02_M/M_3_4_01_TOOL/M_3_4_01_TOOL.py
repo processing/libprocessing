@@ -802,11 +802,11 @@ def mouse_pressed():
     click_rotation_y = rotation_y
 
 
-def mouse_entered():  # GAP: no mouse_entered() callback
+def mouse_entered():
     loop()
 
 
-def mouse_exited():  # GAP: no mouse_exited() callback
+def mouse_exited():
     no_loop()
 
 
