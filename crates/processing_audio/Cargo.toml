@@ -6,7 +6,12 @@ rust-version.workspace = true
 
 [dependencies]
 bevy = { workspace = true }
+processing_core = { workspace = true }
 bevy_seedling = { git = "https://github.com/catilac/bevy_seedling", branch = "processing-dev" }
+
+[dev-dependencies]
+# mock backend for tests
+audioadapter-buffers = { version = "5.0", default-features = false }
 
 [lints]
 workspace = true
