@@ -10,6 +10,8 @@ use bevy::prelude::*;
 mod device;
 #[cfg(not(target_arch = "wasm32"))]
 mod graph;
+#[cfg(not(target_arch = "wasm32"))]
+mod sample;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
@@ -38,6 +40,7 @@ impl Plugin for AudioPlugin {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::path::PathBuf;
     use std::time::Duration;
 
     use bevy::prelude::*;
@@ -54,7 +57,7 @@ mod native {
     pub use crate::graph::{AudioNodeKind, AudioPorts};
 
     use crate::device::{self, AudioDeviceState};
-    use crate::graph;
+    use crate::{graph, sample};
 
     #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum AudioBackend {
@@ -84,7 +87,8 @@ mod native {
             .insert_resource(context_config)
             .insert_resource(DiffRate(Duration::ZERO))
             .insert_resource(state)
-            .insert_resource(backend);
+            .insert_resource(backend)
+            .init_resource::<sample::NextSamplerId>();
 
         // stream is managed in `device`
         app.add_plugins(SeedlingPlugins.build().disable::<CpalPlatformPlugin>());
@@ -253,6 +257,25 @@ mod native {
 
     pub fn audio_disconnect(src: Entity, dst: Entity, ports: &[(u32, u32)]) -> Result<()> {
         with_audio(|world| graph::disconnect(In((src, dst, ports.to_vec())), world))
+    }
+
+    // --- samples ---
+
+    pub fn audio_sample_load(path: impl Into<PathBuf>) -> Result<Entity> {
+        let path = path.into();
+        with_audio(|world| sample::sample_load(In(path), world))
+    }
+
+    pub fn audio_sampler_create(channels: u32, voices: usize) -> Result<Entity> {
+        with_audio(|world| sample::sampler_create(In((channels, voices)), world))
+    }
+
+    pub fn audio_sample_play(sampler: Entity, sample: Entity, volume: f32) -> Result<Entity> {
+        with_audio(|world| sample::sample_play(In((sampler, sample, volume)), world))
+    }
+
+    pub fn audio_sample_stop(playback: Entity) -> Result<()> {
+        with_audio(|world| sample::sample_stop(In(playback), world))
     }
 }
 
