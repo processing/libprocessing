@@ -86,4 +86,14 @@ pub enum ProcessingError {
     AudioDeviceIndexNotFound(usize),
     #[error("Audio isn't enabled; set ConfigKey::AudioEnabled to \"true\" before init()")]
     AudioNotEnabled,
+    #[error("Audio node not found")]
+    AudioNodeNotFound,
+    #[error("Audio port {port} out of range on {side}; the node has {count}")]
+    AudioPortOutOfRange {
+        side: &'static str,
+        port: u32,
+        count: u32,
+    },
+    #[error("Audio node has no parameter {0:?}")]
+    AudioParamNotFound(String),
 }

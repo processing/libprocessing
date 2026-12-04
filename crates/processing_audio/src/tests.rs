@@ -7,13 +7,14 @@ use audioadapter_buffers::direct::InterleavedSlice;
 use bevy::prelude::*;
 use bevy_seedling::context::SampleRate;
 use bevy_seedling::firewheel::backend::BackendProcessInfo;
-use bevy_seedling::firewheel::node::StreamStatus;
+use bevy_seedling::firewheel::node::{NodeID, StreamStatus};
 use bevy_seedling::firewheel::{ActivateInfo, FirewheelContext};
 use bevy_seedling::prelude::*;
 
 use processing_core::config::{Config, ConfigKey};
 
 use crate::device::{self, AudioDeviceState, AudioStatus};
+use crate::graph::{self, AudioNodeKind, AudioPorts};
 use crate::native::{self, AudioBackend};
 
 const MOCK_RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
@@ -22,7 +23,7 @@ const MOCK_CHANNELS: usize = 2;
 #[derive(Resource)]
 struct MockStream(Arc<AtomicBool>);
 
-/// Like seedling's `MockBackendPlugin`, but at the configured block size.
+/// `MockBackendPlugin` at the configured block size.
 pub(crate) fn start_mock_stream(world: &mut World) {
     let block_frames = world.resource::<AudioDeviceState>().block_frames as usize;
     let stop = world
@@ -119,6 +120,132 @@ fn restart(world: &mut World) {
     start_mock_stream(world);
 }
 
+fn node_id(app: &App, e: Entity) -> NodeID {
+    app.world()
+        .get::<FirewheelNode>(e)
+        .expect("node acquired")
+        .0
+}
+
+/// (src, src_port, dst, dst_port)
+fn edges(app: &mut App) -> Vec<(NodeID, u32, NodeID, u32)> {
+    let mut edges = app.world_mut().resource_mut::<AudioContext>().with(|cx| {
+        cx.edges()
+            .map(|e| (e.src_node, e.src_port, e.dst_node, e.dst_port))
+            .collect::<Vec<_>>()
+    });
+    edges.sort_by_key(|&(_, sp, _, dp)| (sp, dp));
+    edges
+}
+
+#[test]
+fn graph_width_follows_config() {
+    let mut app = test_app(8);
+    let world = app.world_mut();
+    let input = graph::graph_input(world).unwrap();
+    let output = graph::graph_output(world).unwrap();
+    assert_eq!(world.get::<AudioPorts>(input).unwrap().outputs, 8);
+    assert_eq!(world.get::<AudioPorts>(output).unwrap().inputs, 8);
+
+    let (ins, outs) = world.resource_mut::<AudioContext>().with(|cx| {
+        let i = cx.node_info(cx.graph_in_node_id()).unwrap();
+        let o = cx.node_info(cx.graph_out_node_id()).unwrap();
+        (
+            i.info.channel_config.num_outputs.get(),
+            o.info.channel_config.num_inputs.get(),
+        )
+    });
+    assert_eq!((ins, outs), (8, 8));
+}
+
+#[test]
+fn connect_makes_exactly_the_given_edges() {
+    let mut app = test_app(8);
+    let world = app.world_mut();
+    let input = graph::graph_input(world).unwrap();
+    let output = graph::graph_output(world).unwrap();
+    let filter = graph::node_create(In((AudioNodeKind::Lowpass, 1)), world).unwrap();
+
+    // in 5 -> filter -> out 7, and in 4 -> out 4 untouched (CV passthrough)
+    graph::connect(In((input, filter, vec![(5, 0)])), world).unwrap();
+    graph::connect(In((filter, output, vec![(0, 7)])), world).unwrap();
+    graph::connect(In((input, output, vec![(4, 4)])), world).unwrap();
+    app.update();
+
+    let (i, f, o) = (
+        node_id(&app, input),
+        node_id(&app, filter),
+        node_id(&app, output),
+    );
+    assert_eq!(
+        edges(&mut app),
+        vec![(f, 0, o, 7), (i, 4, o, 4), (i, 5, f, 0)]
+    );
+
+    let world = app.world_mut();
+    graph::disconnect(In((input, output, vec![(4, 4)])), world).unwrap();
+    app.update();
+    assert_eq!(edges(&mut app), vec![(f, 0, o, 7), (i, 5, f, 0)]);
+}
+
+#[test]
+fn out_of_range_ports_are_errors() {
+    let mut app = test_app(8);
+    let world = app.world_mut();
+    let input = graph::graph_input(world).unwrap();
+    let filter = graph::node_create(In((AudioNodeKind::Svf, 2)), world).unwrap();
+    assert!(graph::connect(In((input, filter, vec![(8, 0)])), world).is_err());
+    assert!(graph::connect(In((input, filter, vec![(0, 2)])), world).is_err());
+    assert!(graph::connect(In((input, filter, vec![(7, 1)])), world).is_ok());
+}
+
+#[test]
+fn set_param_by_name() {
+    let mut app = test_app(2);
+    let world = app.world_mut();
+    let svf = graph::node_create(In((AudioNodeKind::Svf, 3)), world).unwrap();
+    graph::node_set(In((svf, "cutoff_hz".into(), 1234.0)), world).unwrap();
+    graph::node_set_variant(In((svf, "filter_type".into(), "Bandpass".into())), world).unwrap();
+    assert_eq!(
+        graph::node_get(In((svf, "cutoff_hz".into())), world).unwrap(),
+        1234.0
+    );
+    let node = world.get::<SvfNode<3>>(svf).unwrap();
+    assert_eq!(
+        node.filter_type,
+        bevy_seedling::firewheel::nodes::svf::SvfType::Bandpass
+    );
+    assert!(graph::node_set(In((svf, "nope".into(), 1.0)), world).is_err());
+
+    let vol = graph::node_create(In((AudioNodeKind::Volume, 8)), world).unwrap();
+    graph::node_set(In((vol, "volume".into(), 0.5)), world).unwrap();
+    assert_eq!(
+        world.get::<VolumeNode>(vol).unwrap().volume,
+        Volume::Linear(0.5)
+    );
+}
+
+#[test]
+fn unwired_nodes_are_not_auto_connected() {
+    let mut app = test_app(2);
+    let world = app.world_mut();
+    // auto-connect target
+    let output = graph::graph_output(world).unwrap();
+    let bus = world
+        .spawn((MainBus, VolumeNode::default(), ChannelMapping::Discrete))
+        .id();
+    world.commands().entity(bus).connect(output);
+    world.flush();
+    let noise = graph::node_create(In((AudioNodeKind::WhiteNoise, 1)), world).unwrap();
+    for _ in 0..3 {
+        app.update();
+    }
+
+    let n = node_id(&app, noise);
+    let leaks: Vec<_> = edges(&mut app).into_iter().filter(|e| e.0 == n).collect();
+    assert!(leaks.is_empty(), "unwired nodes got edges: {leaks:?}");
+}
+
 #[test]
 fn audio_is_off_unless_enabled() {
     let mut app = base_app(Config::new());
@@ -129,6 +256,7 @@ fn audio_is_off_unless_enabled() {
     let world = app.world_mut();
     assert!(!world.contains_resource::<AudioContext>());
     assert!(!world.contains_resource::<AudioDeviceState>());
+    assert!(graph::graph_output(world).is_err());
 }
 
 #[test]
@@ -145,6 +273,9 @@ fn startup_opens_the_stream() {
             .resource_mut::<AudioContext>()
             .with(|cx| cx.is_active())
     );
+    let output = graph::graph_output(world).unwrap();
+    assert_eq!(world.get::<AudioPorts>(output).unwrap().inputs, 8);
+    // no microphone unless asked for
     assert_eq!(world.resource::<AudioDeviceState>().want_input, None);
 }
 
