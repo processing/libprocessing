@@ -69,6 +69,20 @@ use crate::render::command::DrawCommand;
 #[derive(Component)]
 pub struct Flush;
 
+/// Registers one of the renderer's own shaders under `$handle` while the app is built.
+macro_rules! internal_shader {
+    ($app:expr, $handle:expr, $path:literal) => {{
+        let _ = $app
+            .world_mut()
+            .resource_mut::<bevy::asset::Assets<bevy::shader::Shader>>()
+            .insert(
+                $handle.id(),
+                bevy::shader::Shader::from_wgsl(include_str!($path), concat!(file!(), "/", $path)),
+            );
+    }};
+}
+pub(crate) use internal_shader;
+
 pub struct ProcessingRenderPlugin;
 
 impl Plugin for ProcessingRenderPlugin {
@@ -767,10 +781,13 @@ pub fn graphics_get_color_mode(graphics_entity: Entity) -> error::Result<color::
 
 /// Record a drawing command for a window
 pub fn graphics_record_command(graphics_entity: Entity, cmd: DrawCommand) -> error::Result<()> {
+    // no system dispatch: called once per draw command
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(graphics::record_command, (graphics_entity, cmd))
-            .unwrap()
+            .get_mut::<render::command::CommandBuffer>(graphics_entity)
+            .ok_or(error::ProcessingError::GraphicsNotFound)?
+            .push(cmd);
+        Ok(())
     })
 }
 

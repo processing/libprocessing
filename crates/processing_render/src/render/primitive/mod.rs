@@ -12,14 +12,15 @@ mod triangle;
 pub use arc::{arc_fill, arc_stroke};
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{Indices, PrimitiveTopology},
+    math::{Affine3A, Vec3A},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
 };
 pub use curves::{bezier, curve};
 pub use ellipse::ellipse;
 pub use line::line;
 use lyon::{
-    path::Path,
+    path::{Path, PathEvent},
     tessellation::{
         FillOptions, FillRule, FillTessellator, LineCap, LineJoin, StrokeOptions, StrokeTessellator,
     },
@@ -36,6 +37,7 @@ pub use shape3d::{
 pub use triangle::triangle;
 
 use super::command::{StrokeCapMode, StrokeJoinMode};
+use super::line::{LineEnd, LineMesh};
 use super::mesh_builder::{MeshBuilder, MeshVertex};
 
 pub enum TessellationMode {
@@ -77,6 +79,70 @@ impl StrokeJoinMode {
             Self::Round => LineJoin::Round,
             Self::Miter => LineJoin::Miter,
             Self::Bevel => LineJoin::Bevel,
+        }
+    }
+}
+
+/// Where a primitive's path is drawn: a batch mesh or a line mesh.
+pub trait PathSink {
+    fn path(
+        &mut self,
+        path: &Path,
+        color: Color,
+        mode: TessellationMode,
+        stroke_config: &StrokeConfig,
+    );
+
+    /// The batch mesh, for a primitive that writes a simple fill directly.
+    fn mesh(&mut self) -> Option<&mut Mesh> {
+        None
+    }
+}
+
+impl PathSink for Mesh {
+    fn path(
+        &mut self,
+        path: &Path,
+        color: Color,
+        mode: TessellationMode,
+        stroke_config: &StrokeConfig,
+    ) {
+        tessellate_path(self, path, color, mode, stroke_config);
+    }
+
+    fn mesh(&mut self) -> Option<&mut Mesh> {
+        Some(self)
+    }
+}
+
+impl PathSink for LineMesh {
+    /// Strokes only: segments along the flattened path.
+    fn path(
+        &mut self,
+        path: &Path,
+        color: Color,
+        mode: TessellationMode,
+        _stroke_config: &StrokeConfig,
+    ) {
+        let TessellationMode::Stroke(weight) = mode else {
+            return;
+        };
+        let end = |point: lyon::math::Point| LineEnd {
+            position: Vec3::new(point.x, point.y, 0.0),
+            color,
+            weight,
+        };
+        use lyon::path::iterator::PathIterator;
+        for event in path.iter().flattened(self.flatten_tolerance()) {
+            match event {
+                PathEvent::Line { from, to } => self.segment(end(from), end(to)),
+                PathEvent::End {
+                    last,
+                    first,
+                    close: true,
+                } => self.segment(end(last), end(first)),
+                _ => {}
+            }
         }
     }
 }
@@ -152,6 +218,47 @@ pub fn tessellate_colored_stroke(
     StrokeTessellator::new()
         .tessellate_with_ids(path.id_iter(), path, Some(path), &options, &mut builder)
         .unwrap_or_else(|error| debug!("shape not tessellated: {error:?}"));
+}
+
+/// Applies `transform` to the geometry from `first_vertex` and `first_index` on.
+pub fn bake_transform(
+    mesh: &mut Mesh,
+    first_vertex: usize,
+    first_index: usize,
+    transform: Affine3A,
+) {
+    if transform == Affine3A::IDENTITY {
+        return;
+    }
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for position in positions.iter_mut().skip(first_vertex) {
+            *position = transform.transform_point3(Vec3::from(*position)).to_array();
+        }
+    }
+    let determinant = transform.matrix3.determinant();
+    // normals follow the inverse transpose; a matrix that flattens space has none
+    if determinant != 0.0
+        && let Some(VertexAttributeValues::Float32x3(normals)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
+    {
+        let normal_matrix = transform.matrix3.inverse().transpose();
+        for normal in normals.iter_mut().skip(first_vertex) {
+            *normal = (normal_matrix * Vec3A::from(*normal))
+                .normalize_or_zero()
+                .to_array();
+        }
+    }
+    // a mirroring matrix turns triangles inside out
+    if determinant < 0.0
+        && let Some(Indices::U32(indices)) = mesh.indices_mut()
+    {
+        let first_index = first_index.min(indices.len());
+        for triangle in indices[first_index..].as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
+        }
+    }
 }
 
 pub fn empty_mesh() -> Mesh {

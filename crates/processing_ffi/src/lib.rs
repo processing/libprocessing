@@ -714,7 +714,15 @@ pub extern "C" fn processing_circle(graphics_id: u64, cx: f32, cy: f32, d: f32) 
 pub extern "C" fn processing_line(graphics_id: u64, x1: f32, y1: f32, x2: f32, y2: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_record_command(graphics_entity, DrawCommand::Line { x1, y1, x2, y2 }));
+    error::check(|| {
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::Line {
+                from: Vec3::new(x1, y1, 0.0),
+                to: Vec3::new(x2, y2, 0.0),
+            },
+        )
+    });
 }
 
 /// Draw a triangle.
@@ -782,7 +790,14 @@ pub extern "C" fn processing_quad(
 pub extern "C" fn processing_point(graphics_id: u64, x: f32, y: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_record_command(graphics_entity, DrawCommand::Point { x, y }));
+    error::check(|| {
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::Point {
+                at: Vec3::new(x, y, 0.0),
+            },
+        )
+    });
 }
 
 /// Draw a square.

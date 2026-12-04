@@ -16,10 +16,20 @@ use bevy::shader::ShaderRef;
 use bevy_naga_reflect::reflect::ParameterCategory;
 use processing_core::error::{self, ProcessingError};
 
+/// The mesh vertex stage that reads the per-instance fill.
+pub(crate) const PROCESSING_VERTEX_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("6f1f3c1e-2b7a-4d0e-9a53-8c2f4be7a901");
+
+/// The fragment stage of a custom material that has none.
+pub(crate) const PROCESSING_FRAGMENT_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("0b9d7c52-41e6-4f3a-8d27-5a1c9e6f2b04");
+
 pub struct ProcessingMaterialPlugin;
 
 impl Plugin for ProcessingMaterialPlugin {
     fn build(&self, app: &mut App) {
+        crate::internal_shader!(app, PROCESSING_VERTEX_SHADER, "vertex.wgsl");
+        crate::internal_shader!(app, PROCESSING_FRAGMENT_SHADER, "fragment.wgsl");
         app.add_plugins(bevy::pbr::MaterialPlugin::<
             ExtendedMaterial<StandardMaterial, ProcessingMaterial>,
         >::default());
@@ -54,6 +64,7 @@ pub fn create_pbr(
         extension: ProcessingMaterial {
             blend_state: None,
             depth_write: None,
+            instance_fill: false,
         },
     });
     commands.spawn(UntypedMaterial(handle.untyped())).id()
@@ -387,6 +398,8 @@ pub fn destroy(
 pub struct ProcessingMaterial {
     pub blend_state: Option<BlendState>,
     pub depth_write: Option<bool>,
+    /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
+    pub instance_fill: bool,
 }
 
 #[repr(C)]
@@ -394,6 +407,7 @@ pub struct ProcessingMaterial {
 pub struct ProcessingMaterialKey {
     blend_state: Option<BlendState>,
     depth_write: Option<bool>,
+    instance_fill: bool,
 }
 
 impl From<&ProcessingMaterial> for ProcessingMaterialKey {
@@ -401,13 +415,14 @@ impl From<&ProcessingMaterial> for ProcessingMaterialKey {
         ProcessingMaterialKey {
             blend_state: mat.blend_state,
             depth_write: mat.depth_write,
+            instance_fill: mat.instance_fill,
         }
     }
 }
 
 impl MaterialExtension for ProcessingMaterial {
     fn vertex_shader() -> ShaderRef {
-        <StandardMaterial as Material>::vertex_shader()
+        PROCESSING_VERTEX_SHADER.into()
     }
 
     fn fragment_shader() -> ShaderRef {
@@ -417,7 +432,7 @@ impl MaterialExtension for ProcessingMaterial {
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> std::result::Result<(), SpecializedMeshPipelineError> {
         apply_pipeline_state(
@@ -425,8 +440,39 @@ impl MaterialExtension for ProcessingMaterial {
             key.bind_group_data.blend_state,
             key.bind_group_data.depth_write,
         );
+        // the prepass has a vertex stage of its own
+        if key.bind_group_data.instance_fill && uses_processing_vertex(descriptor) {
+            descriptor.vertex.shader_defs.push("INSTANCE_FILL".into());
+            if !layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
+                output_missing_colors(descriptor);
+            }
+        }
         Ok(())
     }
+}
+
+pub(crate) fn uses_processing_vertex(descriptor: &RenderPipelineDescriptor) -> bool {
+    descriptor.vertex.shader == PROCESSING_VERTEX_SHADER
+}
+
+/// Has the vertex stage output a white color for a mesh that has none.
+pub(crate) fn output_missing_colors(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor
+        .vertex
+        .shader_defs
+        .extend(["VERTEX_COLORS".into(), "MESH_COLORS_MISSING".into()]);
+    if let Some(fragment) = &mut descriptor.fragment {
+        fragment.shader_defs.push("VERTEX_COLORS".into());
+    }
+}
+
+/// Has the vertex stage output a zero uv for a mesh that has none.
+pub(crate) fn output_missing_uvs(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor.vertex.shader_defs.extend([
+        "VERTEX_UVS".into(),
+        "VERTEX_UVS_A".into(),
+        "MESH_UVS_MISSING".into(),
+    ]);
 }
 
 /// The projection's y flip (`graphics::Y_FLIP`) mirrors triangle winding, so clockwise is the

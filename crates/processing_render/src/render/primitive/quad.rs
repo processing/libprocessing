@@ -4,7 +4,7 @@ use bevy::{
 };
 use lyon::{geom::Point, path::Path};
 
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode};
 
 fn quad_path(x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32, x4: f32, y4: f32) -> Path {
     let mut b = Path::builder();
@@ -17,7 +17,7 @@ fn quad_path(x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32, x4: f32, y4: 
 }
 
 pub fn quad(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     x1: f32,
     y1: f32,
     x2: f32,
@@ -30,11 +30,13 @@ pub fn quad(
     mode: TessellationMode,
     stroke_config: &StrokeConfig,
 ) {
-    if matches!(mode, TessellationMode::Fill) {
+    if matches!(mode, TessellationMode::Fill)
+        && let Some(mesh) = sink.mesh()
+    {
         simple_quad(mesh, x1, y1, x2, y2, x3, y3, x4, y4, color);
     } else {
         let path = quad_path(x1, y1, x2, y2, x3, y3, x4, y4);
-        tessellate_path(mesh, &path, color, mode, stroke_config);
+        sink.path(&path, color, mode, stroke_config);
     }
 }
 

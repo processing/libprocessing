@@ -171,7 +171,7 @@ fn shader_defs_for(key: PackPipelineKey) -> Vec<ShaderDefVal> {
 
 fn get_or_create_pipeline(
     pipelines: &mut ParticlesPackPipelines,
-    pipeline_cache: &PipelineCache,
+    pipeline_cache: &mut PipelineCache,
     shader: &Handle<Shader>,
     key: PackPipelineKey,
 ) -> CachedComputePipelineId {
@@ -206,6 +206,8 @@ fn get_or_create_pipeline(
             pipeline,
         },
     );
+    // compile before the first draw, or that frame skips these particles
+    pipeline_cache.process_queue();
     pipelines.by_key.get(&key).unwrap().pipeline
 }
 
@@ -261,7 +263,7 @@ fn extract_particles_draws(
 fn prepare_pack_bind_groups(
     shader: Res<ParticlesPackShader>,
     mut pipelines: ResMut<ParticlesPackPipelines>,
-    pipeline_cache: Res<PipelineCache>,
+    mut pipeline_cache: ResMut<PipelineCache>,
     extracted: Res<ExtractedParticlesDraws>,
     reservations: Res<GpuInstanceBatchReservations>,
     batched_instance_buffers: Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
@@ -305,7 +307,7 @@ fn prepare_pack_bind_groups(
         }
 
         let pipeline_id =
-            get_or_create_pipeline(&mut pipelines, &pipeline_cache, &shader.0, data.key);
+            get_or_create_pipeline(&mut pipelines, &mut pipeline_cache, &shader.0, data.key);
         if !matches!(
             pipeline_cache.get_compute_pipeline_state(pipeline_id),
             CachedPipelineState::Ok(_)

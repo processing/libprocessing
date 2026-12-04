@@ -334,6 +334,7 @@ pub fn material(
             extension: ProcessingMaterial {
                 blend_state: None,
                 depth_write: None,
+                instance_fill: false,
             },
         });
     let entity = world.spawn(UntypedMaterial(handle.untyped())).id();

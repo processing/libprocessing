@@ -1,5 +1,6 @@
 use processing_glfw::GlfwContext;
 
+use bevy::math::Vec3;
 use processing::prelude::*;
 use processing_render::render::command::DrawCommand;
 
@@ -89,10 +90,8 @@ fn sketch() -> error::Result<()> {
             graphics_record_command(
                 graphics,
                 DrawCommand::Line {
-                    x1: 0.0,
-                    y1: y,
-                    x2: 800.0,
-                    y2: y,
+                    from: Vec3::new(0.0, y, 0.0),
+                    to: Vec3::new(800.0, y, 0.0),
                 },
             )?;
         }

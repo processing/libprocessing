@@ -38,6 +38,9 @@ pub const ITALIC: &str = "italic";
 pub const BOLD: &str = "bold";
 pub const BOLD_ITALIC: &str = "bold_italic";
 
+pub const ENABLE_STROKE_PERSPECTIVE: &str = "enable_stroke_perspective"; // hint
+pub const DISABLE_STROKE_PERSPECTIVE: &str = "disable_stroke_perspective";
+
 pub const WORD: &str = "word"; // text wrap mode
 pub const CHAR: &str = "char";
 
