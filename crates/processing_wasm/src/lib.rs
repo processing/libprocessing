@@ -1086,6 +1086,22 @@ pub async fn js_image_load(path: &str) -> Result<u64, JsValue> {
     check(image_load(path).await.map(|e| e.to_bits()))
 }
 
+#[wasm_bindgen(js_name = "imageRequest")]
+pub fn js_image_request(path: &str) -> Result<u64, JsValue> {
+    check(image_request(path).map(|e| e.to_bits()))
+}
+
+/// 0 when the image has loaded, 1 while it loads, 2 if the load failed
+#[wasm_bindgen(js_name = "imageLoadStatus")]
+pub fn js_image_load_status(image_id: u64) -> Result<u8, JsValue> {
+    check(image_load_status(Entity::from_bits(image_id)).map(|status| status as u8))
+}
+
+#[wasm_bindgen(js_name = "imageCopy")]
+pub fn js_image_copy(image_id: u64) -> Result<u64, JsValue> {
+    check(image_copy(Entity::from_bits(image_id)).map(|e| e.to_bits()))
+}
+
 #[wasm_bindgen(js_name = "imageResize")]
 pub fn js_image_resize(image_id: u64, new_width: u32, new_height: u32) -> Result<(), JsValue> {
     let image_entity = Entity::from_bits(image_id);

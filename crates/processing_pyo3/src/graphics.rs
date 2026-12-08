@@ -125,11 +125,39 @@ fn normalize_src_rect(entity: Entity, rect: Option<[f32; 4]>) -> PyResult<[f32; 
     }
 }
 
-/// Run the built-in composite filter: blend the `src` texture into the `dst`
-/// graphics target using `mode`, with normalized src/dst rects. This is the
+/// What a filter writes: a graphics, or an image's own pixels.
+#[derive(Clone, Copy)]
+enum FilterTarget {
+    Graphics(Entity),
+    Image(Entity),
+}
+
+impl FilterTarget {
+    fn apply(self, filter: Entity) -> PyResult<()> {
+        match self {
+            FilterTarget::Graphics(entity) => graphics_apply_filter(entity, filter),
+            FilterTarget::Image(entity) => image_apply_filter(entity, filter),
+        }
+        .map_err(rt_err)
+    }
+
+    fn is(self, other: &Bound<'_, PyAny>) -> bool {
+        match self {
+            FilterTarget::Graphics(entity) => other
+                .extract::<PyRef<Graphics>>()
+                .is_ok_and(|g| g.entity == entity),
+            FilterTarget::Image(entity) => other
+                .extract::<PyRef<Image>>()
+                .is_ok_and(|i| i.entity == entity),
+        }
+    }
+}
+
+/// Run the built-in composite filter: blend the `src` texture into `dst`
+/// using `mode`, with normalized src/dst rects. This is the
 /// shader-based composite pass shared by `copy`/`blend`/`mask`.
 fn composite_apply(
-    dst: Entity,
+    dst: FilterTarget,
     src: Entity,
     mode: u32,
     src_rect: [f32; 4],
@@ -143,7 +171,77 @@ fn composite_apply(
     filter_set(filter, "opacity", ShaderValue::Float(opacity)).map_err(rt_err)?;
     filter_set(filter, "src_rect", ShaderValue::Float4(src_rect)).map_err(rt_err)?;
     filter_set(filter, "dst_rect", ShaderValue::Float4(dst_rect)).map_err(rt_err)?;
-    graphics_apply_filter(dst, filter).map_err(rt_err)
+    dst.apply(filter)
+}
+
+/// `blend()` onto a `width` x `height` target.
+fn blend_into(
+    dst: FilterTarget,
+    (width, height): (f32, f32),
+    src: &Bound<'_, PyAny>,
+    mode: &PyBlendMode,
+    src_rect: Option<[f32; 4]>,
+    dst_rect: Option<[f32; 4]>,
+    opacity: f32,
+) -> PyResult<()> {
+    let code = mode.composite_mode().ok_or_else(|| {
+        PyValueError::new_err(
+            "blend(): custom blend modes are unsupported here; use a named mode \
+             (BLEND, ADD, SUBTRACT, DARKEST, LIGHTEST, DIFFERENCE, EXCLUSION, \
+             MULTIPLY, SCREEN, REPLACE)",
+        )
+    })?;
+    let src_entity = src.extract::<ImageRef>()?.texture()?;
+    let sr = normalize_src_rect(src_entity, src_rect)?;
+    let dr = normalize_rect(dst_rect, width, height);
+    composite_apply(dst, src_entity, code, sr, dr, opacity)
+}
+
+/// `copy()` onto a `width` x `height` target, from a source or from the target itself.
+fn copy_into(
+    dst: FilterTarget,
+    (width, height): (f32, f32),
+    src: Option<Bound<'_, PyAny>>,
+    rects: Option<[f32; 8]>,
+    src_rect: Option<[f32; 4]>,
+    dst_rect: Option<[f32; 4]>,
+) -> PyResult<()> {
+    let (src_rect, dst_rect) = match rects {
+        Some([sx, sy, sw, sh, dx, dy, dw, dh]) => (Some([sx, sy, sw, sh]), Some([dx, dy, dw, dh])),
+        None => (src_rect, dst_rect),
+    };
+    let dr = normalize_rect(dst_rect, width, height);
+
+    // the target as its own source
+    let own = match &src {
+        None => true,
+        Some(src) => dst.is(src),
+    };
+    if own {
+        use shader_value::ShaderValue;
+        let sr = normalize_rect(src_rect, width, height);
+        let filter = filter_copy_region().map_err(rt_err)?;
+        filter_set(filter, "src_rect", ShaderValue::Float4(sr)).map_err(rt_err)?;
+        filter_set(filter, "dst_rect", ShaderValue::Float4(dr)).map_err(rt_err)?;
+        return dst.apply(filter);
+    }
+
+    let src_entity = src.unwrap().extract::<ImageRef>()?.texture()?;
+    let sr = normalize_src_rect(src_entity, src_rect)?;
+    composite_apply(dst, src_entity, COMPOSITE_MODE_REPLACE, sr, dr, 1.0)
+}
+
+/// `mask()`: the brightness of `mask` becomes the target's alpha.
+fn mask_into(dst: FilterTarget, mask: &Bound<'_, PyAny>) -> PyResult<()> {
+    let src_entity = mask.extract::<ImageRef>()?.texture()?;
+    composite_apply(
+        dst,
+        src_entity,
+        COMPOSITE_MODE_MASK,
+        [0.0, 0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+        1.0,
+    )
 }
 
 /// Write raw sRGB RGBA bytes to a PNG file on disk.
@@ -593,6 +691,23 @@ impl Image {
             pixel_cache: Mutex::new(None),
         }
     }
+
+    /// Processing's sizes: 0 while loading, -1 after a failed load
+    fn dimensions(&self) -> PyResult<(i64, i64)> {
+        use processing::prelude::image::LoadStatus;
+        match image_load_status(self.entity).map_err(rt_err)? {
+            LoadStatus::Failed => Ok((-1, -1)),
+            _ => {
+                let (w, h) = image_size(self.entity).map_err(rt_err)?;
+                Ok((w as i64, h as i64))
+            }
+        }
+    }
+
+    fn size(&self) -> PyResult<(f32, f32)> {
+        let (w, h) = image_size(self.entity).map_err(rt_err)?;
+        Ok((w as f32, h as f32))
+    }
 }
 
 /// Anything that can be sampled as an image: an `Image`, a `Webcam`, or an
@@ -698,20 +813,93 @@ impl Image {
         .map_err(rt_err)
     }
 
-    /// Image width in pixels.
+    /// Image width in pixels; 0 while a `request_image()` loads, -1 if it failed.
     #[getter]
-    fn width(&self) -> PyResult<u32> {
-        image_size(self.entity)
-            .map(|(w, _)| w)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    fn width(&self) -> PyResult<i64> {
+        self.dimensions().map(|(w, _)| w)
     }
 
-    /// Image height in pixels.
+    /// Image height in pixels; 0 while a `request_image()` loads, -1 if it failed.
     #[getter]
-    fn height(&self) -> PyResult<u32> {
-        image_size(self.entity)
-            .map(|(_, h)| h)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    fn height(&self) -> PyResult<i64> {
+        self.dimensions().map(|(_, h)| h)
+    }
+
+    /// `copy()` returns a new `Image` with the same pixels; with a source and/or
+    /// `sx, sy, sw, sh, dx, dy, dw, dh` it copies pixels onto this image.
+    #[pyo3(signature = (*args, src_rect=None, dst_rect=None))]
+    fn copy(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        src_rect: Option<[f32; 4]>,
+        dst_rect: Option<[f32; 4]>,
+    ) -> PyResult<Option<Py<Image>>> {
+        let (src, rects) = match args.len() {
+            0 if src_rect.is_none() && dst_rect.is_none() => {
+                let entity = image_copy(self.entity).map_err(rt_err)?;
+                return Ok(Some(Py::new(py, Image::wrap(entity))?));
+            }
+            0 => (None, None),
+            1 => (Some(args.get_item(0)?), None),
+            8 => (None, Some(args.extract::<[f32; 8]>()?)),
+            9 => (
+                Some(args.get_item(0)?),
+                Some(args.get_slice(1, 9).extract::<[f32; 8]>()?),
+            ),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "copy() takes nothing, src, or sx, sy, sw, sh, dx, dy, dw, dh, or src followed by those eight",
+                ));
+            }
+        };
+        copy_into(
+            FilterTarget::Image(self.entity),
+            self.size()?,
+            src,
+            rects,
+            src_rect,
+            dst_rect,
+        )?;
+        Ok(None)
+    }
+
+    /// Composites a source onto this image with a blend mode.
+    #[pyo3(signature = (src, mode, *, src_rect=None, dst_rect=None, opacity=1.0))]
+    fn blend(
+        &self,
+        src: &Bound<'_, PyAny>,
+        mode: &PyBlendMode,
+        src_rect: Option<[f32; 4]>,
+        dst_rect: Option<[f32; 4]>,
+        opacity: f32,
+    ) -> PyResult<()> {
+        blend_into(
+            FilterTarget::Image(self.entity),
+            self.size()?,
+            src,
+            mode,
+            src_rect,
+            dst_rect,
+            opacity,
+        )
+    }
+
+    /// Applies a filter to this image's pixels, like `filter()` does to the canvas.
+    #[pyo3(signature = (kind, *args, **kwargs))]
+    fn filter(
+        &self,
+        kind: Bound<'_, PyAny>,
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let filter = crate::filter::resolve_filter(&kind, args, kwargs)?;
+        FilterTarget::Image(self.entity).apply(filter)
+    }
+
+    /// Uses the brightness of `mask` as this image's alpha channel.
+    fn mask(&self, mask: &Bound<'_, PyAny>) -> PyResult<()> {
+        mask_into(FilterTarget::Image(self.entity), mask)
     }
 
     /// `get(x, y)` reads one pixel as a `Color`; `get(x, y, w, h)` copies a block into a new `Image`.
@@ -2249,6 +2437,11 @@ impl Graphics {
         }
     }
 
+    /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
+    pub fn request_image(&self, file: &str) -> PyResult<Image> {
+        image_request(file).map(Image::wrap).map_err(rt_err)
+    }
+
     /// Draws an image to the screen.
     ///
     /// Optional `d_width` and `d_height` resize the image on screen. If omitted,
@@ -2794,17 +2987,15 @@ impl Graphics {
         dst_rect: Option<[f32; 4]>,
         opacity: f32,
     ) -> PyResult<()> {
-        let code = mode.composite_mode().ok_or_else(|| {
-            PyValueError::new_err(
-                "blend(): custom blend modes are unsupported here; use a named mode \
-                 (BLEND, ADD, SUBTRACT, DARKEST, LIGHTEST, DIFFERENCE, EXCLUSION, \
-                 MULTIPLY, SCREEN, REPLACE)",
-            )
-        })?;
-        let src_entity = src.extract::<ImageRef>()?.texture()?;
-        let sr = normalize_src_rect(src_entity, src_rect)?;
-        let dr = normalize_rect(dst_rect, self.width as f32, self.height as f32);
-        composite_apply(self.entity, src_entity, code, sr, dr, opacity)
+        blend_into(
+            FilterTarget::Graphics(self.entity),
+            (self.width as f32, self.height as f32),
+            src,
+            mode,
+            src_rect,
+            dst_rect,
+            opacity,
+        )
     }
 
     /// Copies pixels onto this graphics from an `Image`, webcam, `Graphics` or itself.
@@ -2829,33 +3020,14 @@ impl Graphics {
                 ));
             }
         };
-        let (src_rect, dst_rect) = match rects {
-            Some([sx, sy, sw, sh, dx, dy, dw, dh]) => {
-                (Some([sx, sy, sw, sh]), Some([dx, dy, dw, dh]))
-            }
-            None => (src_rect, dst_rect),
-        };
-        let dr = normalize_rect(dst_rect, self.width as f32, self.height as f32);
-
-        // this graphics as its own source
-        let own = match &src {
-            None => true,
-            Some(src) => src
-                .extract::<PyRef<Graphics>>()
-                .is_ok_and(|g| g.entity == self.entity),
-        };
-        if own {
-            use shader_value::ShaderValue;
-            let sr = normalize_rect(src_rect, self.width as f32, self.height as f32);
-            let filter = filter_copy_region().map_err(rt_err)?;
-            filter_set(filter, "src_rect", ShaderValue::Float4(sr)).map_err(rt_err)?;
-            filter_set(filter, "dst_rect", ShaderValue::Float4(dr)).map_err(rt_err)?;
-            return graphics_apply_filter(self.entity, filter).map_err(rt_err);
-        }
-
-        let src_entity = src.unwrap().extract::<ImageRef>()?.texture()?;
-        let sr = normalize_src_rect(src_entity, src_rect)?;
-        composite_apply(self.entity, src_entity, COMPOSITE_MODE_REPLACE, sr, dr, 1.0)
+        copy_into(
+            FilterTarget::Graphics(self.entity),
+            (self.width as f32, self.height as f32),
+            src,
+            rects,
+            src_rect,
+            dst_rect,
+        )
     }
 
     /// Feedback pass: re-samples this graphics' previous frame with a
@@ -2876,15 +3048,7 @@ impl Graphics {
     /// Applies a mask source's brightness as this graphics' alpha channel
     /// (Processing `mask`). `mask` may be an `Image`, webcam, or `Graphics`.
     pub fn mask(&self, mask: &Bound<'_, PyAny>) -> PyResult<()> {
-        let src_entity = mask.extract::<ImageRef>()?.texture()?;
-        composite_apply(
-            self.entity,
-            src_entity,
-            COMPOSITE_MODE_MASK,
-            [0.0, 0.0, 1.0, 1.0],
-            [0.0, 0.0, 1.0, 1.0],
-            1.0,
-        )
+        mask_into(FilterTarget::Graphics(self.entity), mask)
     }
 
     #[pyo3(name = "color_mode", signature = (mode, max1=None, max2=None, max3=None, max_alpha=None))]

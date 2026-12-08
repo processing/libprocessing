@@ -1652,6 +1652,56 @@ pub unsafe extern "C" fn processing_image_load(path: *const std::ffi::c_char) ->
         .unwrap_or(0)
 }
 
+/// Start loading an image; it has no size until `processing_image_load_status` returns 0.
+///
+/// # Safety
+/// - Init has been called.
+/// - path is a valid null-terminated C string.
+/// - This is called from the same thread as init.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn processing_image_request(path: *const std::ffi::c_char) -> u64 {
+    error::clear_error();
+
+    // SAFETY: Caller guarantees path is a valid C string
+    let c_str = unsafe { std::ffi::CStr::from_ptr(path) };
+    let path_str = match c_str.to_str() {
+        Ok(s) => s,
+        Err(_) => {
+            error::set_error("Invalid UTF-8 in image path");
+            return 0;
+        }
+    };
+
+    error::check(|| image_request(path_str))
+        .map(|entity| entity.to_bits())
+        .unwrap_or(0)
+}
+
+/// 0 when the image has loaded, 1 while it loads, 2 if the load failed.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_image_load_status(image_id: u64) -> u8 {
+    error::clear_error();
+    error::check(|| image_load_status(Entity::from_bits(image_id)))
+        .map(|status| status as u8)
+        .unwrap_or(2)
+}
+
+/// A new image with the same pixels.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_image_copy(image_id: u64) -> u64 {
+    error::clear_error();
+    error::check(|| image_copy(Entity::from_bits(image_id)))
+        .map(|entity| entity.to_bits())
+        .unwrap_or(0)
+}
+
+/// Apply a filter to an image's own pixels.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_image_apply_filter(image_id: u64, filter_id: u64) {
+    error::clear_error();
+    error::check(|| image_apply_filter(Entity::from_bits(image_id), Entity::from_bits(filter_id)));
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_image_resize(image_id: u64, new_width: u32, new_height: u32) {
     error::clear_error();

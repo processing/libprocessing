@@ -36,6 +36,7 @@ pub struct ImagePlugin;
 impl Plugin for ImagePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ExtractComponentPlugin::<BackgroundBlit>::default());
+        app.add_systems(PreUpdate, finish_requests);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.init_resource::<BlitterCache>();
             render_app.add_systems(Render, blit_backgrounds.in_set(RenderSystems::Prepare));
@@ -390,48 +391,154 @@ pub fn from_handle(
         .id())
 }
 
-pub fn load(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
+/// `path` in the asset root when one is configured
+fn asset_path(world: &mut World, path: PathBuf) -> AssetPath<'static> {
     let config = world.resource_mut::<Config>();
-    let path: AssetPath = match config.get(ConfigKey::AssetRootPath) {
+    match config.get(ConfigKey::AssetRootPath) {
         Some(_) => {
             AssetPath::from_path_buf(path).with_source(AssetSourceId::from("assets_directory"))
         }
         None => AssetPath::from_path_buf(path),
-    };
+    }
+}
 
+pub fn load(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
+    let path = asset_path(world, path);
     let handle: Handle<bevy::image::Image> = world.get_asset_server().load(path);
 
     while let LoadState::Loading = world.get_asset_server().load_state(&handle) {
         world.run_system_once(handle_internal_asset_events).unwrap();
     }
-    let images = world.resource::<Assets<bevy::image::Image>>();
-    let image = images.get(&handle).ok_or(ProcessingError::ImageNotFound)?;
+    world.run_system_cached_with(from_handle, handle).unwrap()
+}
 
-    let size = image.texture_descriptor.size;
-    let texture_format = image.texture_descriptor.format;
-    let translucent = image_translucent(image);
-    let coherence = Coherence::of_asset(image);
+/// An image whose file is still being read; it has no size until then
+#[derive(Component)]
+pub struct Loading;
 
-    let render_device = world.resource::<RenderDevice>();
+/// An image whose file could not be read
+#[derive(Component)]
+pub struct LoadFailed;
+
+/// Where a requested image is in its load
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoadStatus {
+    Loaded = 0,
+    Loading = 1,
+    Failed = 2,
+}
+
+/// Starts loading `path` and returns its image at once; `finish_requests` fills it in
+pub fn request(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
+    let path = asset_path(world, path);
+    let handle: Handle<bevy::image::Image> = world.get_asset_server().load(path);
+    let texture_format = TextureFormat::Rgba8UnormSrgb;
     let readback_buffer = create_readback_buffer(
-        render_device,
-        size.width,
-        size.height,
+        world.resource::<RenderDevice>(),
+        1,
+        1,
         texture_format,
         "Image Readback Buffer",
     )?;
-
     Ok(world
-        .spawn(Image {
-            handle: handle.clone(),
-            readback_buffer,
-            texture_format,
-            size,
-            translucent,
-            coherence,
-            bound_rw: false,
-        })
+        .spawn((
+            Image {
+                handle,
+                readback_buffer,
+                texture_format,
+                size: Extent3d {
+                    width: 0,
+                    height: 0,
+                    depth_or_array_layers: 1,
+                },
+                translucent: false,
+                coherence: Coherence::InSync,
+                bound_rw: false,
+            },
+            Loading,
+        ))
         .id())
+}
+
+/// Gives each requested image its size and pixels once its file has loaded
+pub fn finish_requests(
+    mut commands: Commands,
+    mut requests: Query<(Entity, &mut Image), With<Loading>>,
+    asset_server: Res<AssetServer>,
+    images: Res<Assets<bevy::image::Image>>,
+    render_device: Res<RenderDevice>,
+) {
+    for (entity, mut p_image) in &mut requests {
+        match asset_server.load_state(&p_image.handle) {
+            LoadState::Loaded => {}
+            // the asset server has already logged why
+            LoadState::Failed(_) => {
+                commands
+                    .entity(entity)
+                    .remove::<Loading>()
+                    .insert(LoadFailed);
+                continue;
+            }
+            _ => continue,
+        }
+        let Some(image) = images.get(&p_image.handle) else {
+            continue;
+        };
+        let size = image.texture_descriptor.size;
+        let texture_format = image.texture_descriptor.format;
+        match create_readback_buffer(
+            &render_device,
+            size.width,
+            size.height,
+            texture_format,
+            "Image Readback Buffer",
+        ) {
+            Ok(buffer) => p_image.readback_buffer = buffer,
+            Err(err) => {
+                error!("request_image failed: {err}");
+                commands
+                    .entity(entity)
+                    .remove::<Loading>()
+                    .insert(LoadFailed);
+                continue;
+            }
+        }
+        p_image.size = size;
+        p_image.texture_format = texture_format;
+        p_image.translucent = image_translucent(image);
+        p_image.coherence = Coherence::of_asset(image);
+        commands.entity(entity).remove::<Loading>();
+    }
+}
+
+pub fn load_status(world: &World, entity: Entity) -> Result<LoadStatus> {
+    let entity = world
+        .get_entity(entity)
+        .map_err(|_| ProcessingError::ImageNotFound)?;
+    if !entity.contains::<Image>() {
+        return Err(ProcessingError::ImageNotFound);
+    }
+    Ok(if entity.contains::<Loading>() {
+        LoadStatus::Loading
+    } else if entity.contains::<LoadFailed>() {
+        LoadStatus::Failed
+    } else {
+        LoadStatus::Loaded
+    })
+}
+
+/// An error for pixel work on an image that has no pixels
+pub fn check_loaded(world: &World, entity: Entity) -> Result<()> {
+    match load_status(world, entity)? {
+        LoadStatus::Loaded => Ok(()),
+        LoadStatus::Loading => Err(ProcessingError::InvalidArgument(
+            "the image is still loading".to_string(),
+        )),
+        LoadStatus::Failed => Err(ProcessingError::InvalidArgument(
+            "the image failed to load".to_string(),
+        )),
+    }
 }
 
 /// Scales on the GPU with bilinear filtering, halving first so a large shrink averages

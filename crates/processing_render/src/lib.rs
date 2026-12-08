@@ -1282,9 +1282,68 @@ pub async fn image_load(path: &str) -> error::Result<Entity> {
     })
 }
 
+/// Start loading an image and return it at once; its size is 0 until the file is read.
+pub fn image_request(path: &str) -> error::Result<Entity> {
+    let path = PathBuf::from(path);
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(image::request, path)
+            .unwrap()
+    })
+}
+
+/// Whether a requested image has loaded, is loading or failed.
+pub fn image_load_status(entity: Entity) -> error::Result<image::LoadStatus> {
+    app_mut(|app| image::load_status(app.world(), entity))
+}
+
 /// Resize an existing image to new size.
 pub fn image_resize(entity: Entity, new_size: Extent3d) -> error::Result<()> {
-    app_mut(|app| image::resize(app, entity, new_size))
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        image::resize(app, entity, new_size)
+    })
+}
+
+/// A new image with the same pixels.
+pub fn image_copy(entity: Entity) -> error::Result<Entity> {
+    let (width, height) = image_size(entity)?;
+    image_get_region(entity, 0, 0, width, height)
+}
+
+/// Apply a filter to an image's own pixels.
+pub fn image_apply_filter(entity: Entity, filter_entity: Entity) -> error::Result<()> {
+    use render::filter::builtin;
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        render::filter::apply_to_image(app, entity, filter_entity)?;
+
+        let registry = app.world().resource::<render::filter::FilterRegistry>();
+        let is = |source: &'static str| registry.builtins.get(source) == Some(&filter_entity);
+        let opaque = is(builtin::OPAQUE);
+        // these leave alpha alone; any other shader may have written it
+        let keeps_alpha = [
+            builtin::INVERT,
+            builtin::GRAY,
+            builtin::THRESHOLD,
+            builtin::POSTERIZE,
+            builtin::ERODE,
+            builtin::DILATE,
+            builtin::BLUR,
+        ]
+        .into_iter()
+        .any(is);
+        let mut p_image = app
+            .world_mut()
+            .get_mut::<image::Image>(entity)
+            .ok_or(error::ProcessingError::ImageNotFound)?;
+        if opaque {
+            p_image.translucent = false;
+        } else if !keeps_alpha {
+            p_image.translucent = true;
+        }
+        Ok(())
+    })
 }
 
 /// Get the pixel dimensions `(width, height)` of an image.
@@ -1301,6 +1360,10 @@ pub fn image_size(entity: Entity) -> error::Result<(u32, u32)> {
 /// render target (which is flushed first so its latest content is copied).
 pub fn image_copy_from(dst: Entity, src: Entity, src_is_graphics: bool) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), dst)?;
+        if !src_is_graphics {
+            image::check_loaded(app.world(), src)?;
+        }
         let source = if src_is_graphics {
             crate::graphics::flush(app, src)?;
             image::BlitSource::Graphics(src)
@@ -1341,6 +1404,9 @@ pub fn image_copy_from(dst: Entity, src: Entity, src_is_graphics: bool) -> error
 /// One pixel of an image; `None` outside it, where Processing's `get` is transparent black
 pub fn image_get_pixel(entity: Entity, x: i64, y: i64) -> error::Result<Option<LinearRgba>> {
     app_mut(|app| {
+        if image::load_status(app.world(), entity)? != image::LoadStatus::Loaded {
+            return Ok(None);
+        }
         image::sync_cpu(app, entity)?;
         image::cpu_pixel(app.world(), entity, x, y)
     })
@@ -1360,6 +1426,7 @@ pub fn image_get_region(
         ));
     }
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         image::sync_cpu(app, entity)?;
         let (data, format) = image::cpu_region(app.world(), entity, x, y, width, height)?;
         let size = Extent3d {
@@ -1377,6 +1444,9 @@ pub fn image_get_region(
 /// The image's pixels; served from the CPU copy unless the GPU wrote the texture
 pub fn image_readback(entity: Entity) -> error::Result<Vec<LinearRgba>> {
     app_mut(|app| {
+        if image::load_status(app.world(), entity)? != image::LoadStatus::Loaded {
+            return Ok(Vec::new());
+        }
         image::sync_cpu(app, entity)?;
         image::cpu_pixels(app.world(), entity)
     })
@@ -1385,6 +1455,7 @@ pub fn image_readback(entity: Entity) -> error::Result<Vec<LinearRgba>> {
 /// Replace every pixel of an image.
 pub fn image_update(entity: Entity, pixels: &[LinearRgba]) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         let world = app.world_mut();
         let size = world
             .get::<image::Image>(entity)
@@ -1403,6 +1474,7 @@ pub fn image_update(entity: Entity, pixels: &[LinearRgba]) -> error::Result<()> 
 /// format.
 pub fn image_update_raw(entity: Entity, data: &[u8]) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         let world = app.world_mut();
         image::cpu_write(world, entity, data.to_vec())?;
         let mut p_image = world
@@ -1425,6 +1497,7 @@ pub fn image_update_region(
     pixels: &[LinearRgba],
 ) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         image::sync_cpu(app, entity)?;
         let world = app.world_mut();
         image::cpu_write_region(world, entity, x, y, width, height, pixels)?;

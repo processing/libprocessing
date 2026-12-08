@@ -34,7 +34,7 @@ def draw():
             # Hack to fill gaps. Raise value of fill_gap if you increase frequency
             filler = 0
             while filler < fill_gap:
-                gradient.set(int(j - filler), int(py) - filler, c)  # GAP: Image.set raises on out-of-range coordinates (Processing ignores them) and fails in the frame the image was created
+                gradient.set(int(j - filler), int(py) - filler, c)
                 gradient.set(int(j), int(py), c)
                 gradient.set(int(j + filler), int(py) + filler, c)
                 filler += 1

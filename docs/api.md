@@ -74,6 +74,10 @@ simultaneously as GPU resources and CPU-side data structures and have a lifecycl
 from the GPU to the CPU before accessing pixel data directly and to flush pixel data from the CPU to the GPU after
 modifying pixel data directly.
 
+An image can be the target of the same filters and composites as a graphics: `filter`, `mask`, `blend` and `copy`
+rewrite its own pixels. `request_image` returns an image at once and loads its file in the background; until then its
+size is 0, and a failed load leaves it at -1 in Python.
+
 ### Font
 
 [//]: # (TODO: Document Font API object)
