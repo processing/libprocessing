@@ -101,7 +101,10 @@ pub fn resolve_filter(
         ERODE_U8 => reject_params(args, kwargs, "ERODE")?,
         DILATE_U8 => reject_params(args, kwargs, "DILATE")?,
         THRESHOLD_U8 => {
-            let cutoff = parse_scalar(args, kwargs, "THRESHOLD", "cutoff", Some(0.5))?;
+            let cutoff = match threshold_color(args, kwargs)? {
+                Some(cutoff) => cutoff,
+                None => parse_scalar(args, kwargs, "THRESHOLD", "cutoff", Some(0.5))?,
+            };
             set("cutoff", ShaderValue::Float(cutoff))?;
         }
         POSTERIZE_U8 => {
@@ -142,6 +145,28 @@ fn reject_params(
         )));
     }
     Ok(())
+}
+
+/// A `Color` cutoff as the stored value its brightest channel has; a number is used as it is.
+fn threshold_color(
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<f32>> {
+    let from_kw = kwargs.and_then(|kw| kw.get_item("cutoff").ok().flatten());
+    let value = match (args.len(), from_kw) {
+        (1, None) => args.get_item(0)?,
+        (0, Some(value)) => value,
+        _ => return Ok(None),
+    };
+    let Ok(color) = value.extract::<PyRef<crate::color::PyColor>>() else {
+        return Ok(None);
+    };
+    let srgb = bevy::color::Srgba::from(color.0);
+    let level = srgb.red.max(srgb.green).max(srgb.blue);
+    // half an 8-bit step lower, so a pixel drawn in this color passes despite storage rounding
+    let level = level - 0.5 / 255.0;
+    let cutoff = bevy::color::Srgba::new(level, level, level, 1.0);
+    Ok(Some(bevy::color::LinearRgba::from(cutoff).red))
 }
 
 fn parse_scalar(

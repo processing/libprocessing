@@ -92,6 +92,10 @@ name = "py_mask"
 python = "mask.py"
 
 [[case]]
+name = "py_filters"
+python = "filters.py"
+
+[[case]]
 name = "py_materials"
 python = "materials.py"
 
