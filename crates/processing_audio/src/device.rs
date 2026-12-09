@@ -24,7 +24,7 @@ use processing_core::error::{ProcessingError, Result};
 
 /// ~5 ms at 48 kHz.
 pub const DEFAULT_BLOCK_FRAMES: u32 = 256;
-/// Minimum graph ports, so patches survive narrower devices.
+/// Minimum graph ports.
 pub const DEFAULT_GRAPH_CHANNELS: u32 = 8;
 pub const MAX_GRAPH_CHANNELS: u32 = 64;
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
@@ -76,12 +76,10 @@ pub enum AudioEvent {
     InputRestored {
         device: String,
     },
-    /// Graph is kept.
     StreamRestarted {
         sample_rate: u32,
         block_frames: u32,
     },
-    /// Retried.
     StreamFailed {
         message: String,
     },
@@ -102,9 +100,7 @@ pub struct AudioInfo {
     pub block_frames: u32,
     pub device_inputs: u32,
     pub device_outputs: u32,
-    /// Fixed at init.
     pub graph_inputs: u32,
-    /// Fixed at init.
     pub graph_outputs: u32,
     /// Seconds.
     pub input_to_output_latency: f64,
@@ -148,7 +144,6 @@ impl AudioDeviceState {
             .unwrap_or(AudioDevice::Default);
         let want_input = match get(ConfigKey::AudioInputDevice) {
             Some(value) => parse_device(value),
-            // no microphone unless asked for
             None => None,
         };
         let parse_u32 = |key| get(key).and_then(|s| s.trim().parse::<u32>().ok());
@@ -308,7 +303,7 @@ pub(crate) fn device_by_index(index: usize, input: bool) -> Result<AudioDevice> 
         .ok_or(ProcessingError::AudioDeviceIndexNotFound(index))
 }
 
-/// So typos fail instead of looking like a lost device.
+/// Fail fast on typos.
 pub(crate) fn check_device_exists(want: &AudioDevice, input: bool) -> Result<()> {
     let AudioDevice::Named(name) = want else {
         return Ok(());
@@ -334,7 +329,7 @@ pub(crate) fn check_device_exists(want: &AudioDevice, input: bool) -> Result<()>
     ))
 }
 
-// cpal streams aren't always `Send`, so the stream lives on seedling's audio thread.
+// Cpal streams may not be `Send`.
 thread_local! {
     static STREAM: RefCell<Option<CpalStream>> = const { RefCell::new(None) };
 }
@@ -380,7 +375,7 @@ fn release_stream(cx: &mut FirewheelContext, slot: &mut Option<CpalStream>) {
     }
 }
 
-/// Firewheel won't reactivate until the processor is handed back.
+/// Wait until Firewheel is inactive.
 pub(crate) fn wait_until_inactive(cx: &mut FirewheelContext) {
     let began = Instant::now();
     while cx.is_active() {
@@ -416,7 +411,7 @@ fn open_stream(
     })
 }
 
-/// Publishes `SampleRate`/`StreamStartEvent` even with no device, so seedling finishes setup.
+/// Seedling needs a `SampleRate` even with no device.
 pub(crate) fn start_stream(world: &mut World) {
     start_or_restart(world);
     let state = world.resource::<AudioDeviceState>();

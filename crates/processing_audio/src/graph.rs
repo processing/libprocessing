@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant};
 use bevy::reflect::{GetPath, PartialReflect, TypeInfo};
 use bevy_seedling::firewheel::dsp::mix::Mix;
+use bevy_seedling::node::AudioState;
 use bevy_seedling::prelude::*;
 
 use processing_core::error::{ProcessingError, Result};
@@ -22,12 +23,13 @@ pub enum AudioNodeKind {
     Freeverb,
     WhiteNoise,
     PinkNoise,
+    /// 1x1 peak meter; passes signal through.
+    Meter,
 }
 
 /// Supported filter widths.
 pub const MAX_FILTER_CHANNELS: u32 = 8;
 
-/// Known at creation, before the seedling node exists.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioPorts {
     pub inputs: u32,
@@ -52,6 +54,7 @@ impl AudioNodeKind {
             AudioNodeKind::Mix => (channels * 2, channels),
             AudioNodeKind::VolumePan | AudioNodeKind::Freeverb => (2, 2),
             AudioNodeKind::WhiteNoise | AudioNodeKind::PinkNoise => (0, 1),
+            AudioNodeKind::Meter => (1, 1),
         };
         AudioPorts { inputs, outputs }
     }
@@ -76,7 +79,6 @@ impl AudioNodeKind {
     }
 }
 
-/// Runtime channel count to filter const generic.
 macro_rules! for_channels {
     ($channels:expr, |$n:ident| $body:expr) => {
         match $channels {
@@ -117,7 +119,7 @@ macro_rules! for_channels {
     };
 }
 
-/// Seedling only registers stereo filters.
+/// Register mono and multichannel filters.
 pub(crate) fn register_nodes(app: &mut App) {
     fn widths<const N: usize>(app: &mut App) {
         app.register_node::<SvfNode<N>>()
@@ -132,6 +134,10 @@ pub(crate) fn register_nodes(app: &mut App) {
     widths::<6>(app);
     widths::<7>(app);
     widths::<8>(app);
+
+    // seedling registers only the stereo meter
+    app.register_node::<PeakMeterNode<1>>()
+        .register_node_state::<PeakMeterNode<1>, PeakMeterState<1>>();
 }
 
 fn nonzero(channels: u32) -> NonZeroChannelCount {
@@ -183,8 +189,32 @@ pub(crate) fn node_create(
         AudioNodeKind::PinkNoise => {
             entity.insert(PinkNoiseGenNode::default());
         }
+        AudioNodeKind::Meter => {
+            entity.insert(PeakMeterNode::<1> { enabled: true });
+        }
     }
     Ok(entity.id())
+}
+
+/// Peak meter level as linear amplitude (0..1).
+pub(crate) fn meter_level(In(node): In<Entity>, world: &mut World) -> Result<f32> {
+    match world.get::<AudioNodeType>(node) {
+        Some(ty) if ty.kind == AudioNodeKind::Meter => {}
+        _ => {
+            return Err(ProcessingError::InvalidArgument(
+                "not an AudioNodeKind::Meter node".into(),
+            ));
+        }
+    }
+    let Some(state) = world.get::<AudioState<PeakMeterState<1>>>(node) else {
+        return Ok(0.0);
+    };
+    let [db] = state.0.peak_gain_db(-120.0);
+    Ok(if db.is_finite() {
+        10f32.powf(db / 20.0)
+    } else {
+        0.0
+    })
 }
 
 pub(crate) fn node_destroy(In(node): In<Entity>, world: &mut World) -> Result<()> {
@@ -195,7 +225,7 @@ pub(crate) fn node_destroy(In(node): In<Entity>, world: &mut World) -> Result<()
     Ok(())
 }
 
-/// Marks params changed so seedling syncs them.
+/// Reflect params, marking them changed.
 fn with_params<T>(
     world: &mut World,
     node: Entity,
@@ -221,6 +251,7 @@ fn with_params<T>(
         AudioNodeKind::Freeverb => f(get::<FreeverbNode>(world, node)?.as_mut()),
         AudioNodeKind::WhiteNoise => f(get::<WhiteNoiseGenNode>(world, node)?.as_mut()),
         AudioNodeKind::PinkNoise => f(get::<PinkNoiseGenNode>(world, node)?.as_mut()),
+        AudioNodeKind::Meter => f(get::<PeakMeterNode<1>>(world, node)?.as_mut()),
         AudioNodeKind::Svf => {
             for_channels!(ty.channels, |N| f(get::<SvfNode<N>>(world, node)?.as_mut()))
         }
@@ -312,7 +343,6 @@ pub(crate) fn node_set_variant(
 }
 
 pub(crate) fn node_get(In((node, param)): In<(Entity, String)>, world: &mut World) -> Result<f32> {
-    // marks changed; one redundant diff is fine
     with_params(world, node, |params| {
         let field = field(params, &param)?;
         if let Some(f) = field.try_downcast_ref::<f32>() {
@@ -333,9 +363,6 @@ pub(crate) fn node_get(In((node, param)): In<(Entity, String)>, world: &mut Worl
     })
 }
 
-// --- graph I/O and edges ---
-
-/// Runs once the graph I/O entities exist.
 pub(crate) fn tag_graph_io(
     mut commands: Commands,
     state: Res<AudioDeviceState>,
