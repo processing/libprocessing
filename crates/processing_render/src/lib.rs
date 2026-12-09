@@ -613,6 +613,11 @@ pub fn filter_destroy(entity: Entity) -> error::Result<()> {
 }
 
 fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
+    builtin_filter_or_new(source, passes).map(|(filter, _)| filter)
+}
+
+/// A built-in filter, and whether this call created it.
+fn builtin_filter_or_new(source: &'static str, passes: u32) -> error::Result<(Entity, bool)> {
     app_mut(|app| {
         if let Some(&filter) = app
             .world()
@@ -620,7 +625,7 @@ fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
             .builtins
             .get(source)
         {
-            return Ok(filter);
+            return Ok((filter, false));
         }
         let shader = app
             .world_mut()
@@ -636,7 +641,7 @@ fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
             .resource_mut::<render::filter::FilterRegistry>()
             .builtins
             .insert(source, filter);
-        Ok(filter)
+        Ok((filter, true))
     })
 }
 
@@ -651,7 +656,6 @@ macro_rules! builtin_filter {
 
 builtin_filter!(filter_invert, INVERT);
 builtin_filter!(filter_gray, GRAY);
-builtin_filter!(filter_threshold, THRESHOLD);
 builtin_filter!(filter_posterize, POSTERIZE);
 builtin_filter!(filter_opaque, OPAQUE);
 builtin_filter!(filter_erode, ERODE);
@@ -659,6 +663,15 @@ builtin_filter!(filter_dilate, DILATE);
 builtin_filter!(filter_composite, COMPOSITE);
 builtin_filter!(filter_feedback, FEEDBACK);
 builtin_filter!(filter_copy_region, COPY_REGION);
+
+/// The built-in `THRESHOLD` filter; its level starts at 0.5.
+pub fn filter_threshold() -> error::Result<Entity> {
+    let (filter, created) = builtin_filter_or_new(render::filter::builtin::THRESHOLD, 1)?;
+    if created {
+        filter_set(filter, "level", shader_value::ShaderValue::Float(0.5))?;
+    }
+    Ok(filter)
+}
 
 pub fn filter_set_passes(entity: Entity, passes: u32) -> error::Result<()> {
     app_mut(|app| {

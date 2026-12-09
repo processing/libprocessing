@@ -101,11 +101,12 @@ pub fn resolve_filter(
         ERODE_U8 => reject_params(args, kwargs, "ERODE")?,
         DILATE_U8 => reject_params(args, kwargs, "DILATE")?,
         THRESHOLD_U8 => {
-            let cutoff = match threshold_color(args, kwargs)? {
-                Some(cutoff) => cutoff,
-                None => parse_scalar(args, kwargs, "THRESHOLD", "cutoff", Some(0.5))?,
-            };
-            set("cutoff", ShaderValue::Float(cutoff))?;
+            let params = ThresholdParams::parse(args, kwargs)?;
+            set("level", ShaderValue::Float(params.level))?;
+            set("soften", ShaderValue::Float(params.soften))?;
+            set("channel", ShaderValue::UInt(params.channel))?;
+            set("compare", ShaderValue::UInt(params.compare))?;
+            set("alpha", ShaderValue::UInt(params.alpha))?;
         }
         POSTERIZE_U8 => {
             let levels_f = parse_scalar(args, kwargs, "POSTERIZE", "levels", None)?;
@@ -147,26 +148,133 @@ fn reject_params(
     Ok(())
 }
 
-/// A `Color` cutoff as the stored value its brightest channel has; a number is used as it is.
-fn threshold_color(
-    args: &Bound<'_, PyTuple>,
-    kwargs: Option<&Bound<'_, PyDict>>,
-) -> PyResult<Option<f32>> {
-    let from_kw = kwargs.and_then(|kw| kw.get_item("cutoff").ok().flatten());
-    let value = match (args.len(), from_kw) {
-        (1, None) => args.get_item(0)?,
-        (0, Some(value)) => value,
-        _ => return Ok(None),
+/// `filter(THRESHOLD, level=0.5, *, channel=MAX, compare=GEQ, soften=0, alpha=KEEP)`.
+struct ThresholdParams {
+    level: f32,
+    soften: f32,
+    channel: u32,
+    compare: u32,
+    alpha: u32,
+}
+
+impl ThresholdParams {
+    fn parse(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        use processing::prelude::constants as c;
+        use processing_render::render::filter::threshold as t;
+
+        if args.len() > 1 {
+            return Err(PyValueError::new_err(format!(
+                "filter(THRESHOLD): expected at most 1 positional arg, got {}",
+                args.len()
+            )));
+        }
+        let mut params = ThresholdParams {
+            level: 0.5,
+            soften: 0.0,
+            channel: t::CHANNEL_MAX,
+            compare: t::COMPARE_GEQ,
+            alpha: t::ALPHA_KEEP,
+        };
+        let mut level = match args.len() {
+            0 => None,
+            _ => Some(args.get_item(0)?.extract::<f32>()?),
+        };
+        for (key, value) in kwargs.into_iter().flat_map(|kw| kw.iter()) {
+            let name: String = key.extract()?;
+            match name.as_str() {
+                "level" => {
+                    if level.is_some() {
+                        return Err(PyValueError::new_err(
+                            "filter(THRESHOLD): got both positional and keyword `level`",
+                        ));
+                    }
+                    level = Some(value.extract::<f32>()?);
+                }
+                "soften" => {
+                    params.soften = value.extract::<f32>()?;
+                    if params.soften < 0.0 {
+                        return Err(PyValueError::new_err(
+                            "filter(THRESHOLD): soften must be 0 or more",
+                        ));
+                    }
+                }
+                "channel" => {
+                    params.channel = one_of(
+                        &value,
+                        "channel",
+                        &[
+                            (c::MAX, t::CHANNEL_MAX),
+                            (c::LUMINANCE, t::CHANNEL_LUMINANCE),
+                            (c::RED, t::CHANNEL_RED),
+                            (c::GREEN, t::CHANNEL_GREEN),
+                            (c::BLUE, t::CHANNEL_BLUE),
+                            (c::ALPHA, t::CHANNEL_ALPHA),
+                            (c::MEAN, t::CHANNEL_MEAN),
+                        ],
+                    )?;
+                }
+                "compare" => {
+                    params.compare = one_of(
+                        &value,
+                        "compare",
+                        &[
+                            (c::GEQ, t::COMPARE_GEQ),
+                            (c::GREATER, t::COMPARE_GREATER),
+                            (c::LEQ, t::COMPARE_LEQ),
+                            (c::LESS, t::COMPARE_LESS),
+                            (c::EQ, t::COMPARE_EQ),
+                            (c::NEQ, t::COMPARE_NEQ),
+                        ],
+                    )?;
+                }
+                "alpha" => {
+                    params.alpha = one_of(
+                        &value,
+                        "alpha",
+                        &[
+                            (c::KEEP, t::ALPHA_KEEP),
+                            (c::SAME, t::ALPHA_SAME),
+                            (c::ONE, t::ALPHA_ONE),
+                        ],
+                    )?;
+                }
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "filter(THRESHOLD): unknown keyword arg `{other}` (expected `level`, \
+                         `channel`, `compare`, `soften` or `alpha`)"
+                    )));
+                }
+            }
+        }
+        if let Some(level) = level {
+            params.level = level;
+        }
+        Ok(params)
+    }
+}
+
+/// The code of the constant `value` names, out of `choices`.
+fn one_of(value: &Bound<'_, PyAny>, param: &str, choices: &[(&str, u32)]) -> PyResult<u32> {
+    let expected = || {
+        let names: Vec<String> = choices.iter().map(|(n, _)| n.to_uppercase()).collect();
+        names.join(", ")
     };
-    let Ok(color) = value.extract::<PyRef<crate::color::PyColor>>() else {
-        return Ok(None);
+    let Ok(name) = value.extract::<String>() else {
+        return Err(PyTypeError::new_err(format!(
+            "filter(THRESHOLD): {param} must be one of {}",
+            expected()
+        )));
     };
-    let srgb = bevy::color::Srgba::from(color.0);
-    let level = srgb.red.max(srgb.green).max(srgb.blue);
-    // half an 8-bit step lower, so a pixel drawn in this color passes despite storage rounding
-    let level = level - 0.5 / 255.0;
-    let cutoff = bevy::color::Srgba::new(level, level, level, 1.0);
-    Ok(Some(bevy::color::LinearRgba::from(cutoff).red))
+    choices
+        .iter()
+        .find(|(n, _)| name.eq_ignore_ascii_case(n))
+        .map(|(_, code)| *code)
+        .ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "filter(THRESHOLD): unknown {param} {name:?} (expected one of {})",
+                expected()
+            ))
+        })
 }
 
 fn parse_scalar(

@@ -49,6 +49,16 @@ pub const CLAMP: &str = "clamp";
 pub const REPEAT: &str = "repeat";
 pub const MIRROR: &str = "mirror";
 
+pub const RED: &str = "red"; // threshold channel, with MAX and MEAN
+pub const GREEN: &str = "green";
+pub const BLUE: &str = "blue";
+pub const ALPHA: &str = "alpha";
+pub const LUMINANCE: &str = "luminance";
+
+pub const KEEP: &str = "keep"; // threshold alpha
+pub const SAME: &str = "same";
+pub const ONE: &str = "one";
+
 pub const SRGB: &str = "srgb";
 pub const LINEAR: &str = "linear"; // also the Sampler filter
 pub const HSL: &str = "hsl";
