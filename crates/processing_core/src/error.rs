@@ -96,4 +96,6 @@ pub enum ProcessingError {
     },
     #[error("Audio node has no parameter {0:?}")]
     AudioParamNotFound(String),
+    #[error("Audio sample load error: {0}")]
+    AudioSampleLoad(String),
 }
