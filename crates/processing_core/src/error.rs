@@ -80,4 +80,10 @@ pub enum ProcessingError {
     FontNotFound,
     #[error("Font load error: {0}")]
     FontLoadError(String),
+    #[error("No audio device matching {0:?}; available devices: {1}")]
+    AudioDeviceNotFound(String, String),
+    #[error("Audio device {0} not found")]
+    AudioDeviceIndexNotFound(usize),
+    #[error("Audio isn't enabled; set ConfigKey::AudioEnabled to \"true\" before init()")]
+    AudioNotEnabled,
 }
