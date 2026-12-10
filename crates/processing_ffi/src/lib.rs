@@ -1647,7 +1647,7 @@ pub unsafe extern "C" fn processing_image_load(path: *const std::ffi::c_char) ->
         }
     };
 
-    error::check(|| image_load(path_str))
+    error::check(|| image_load(path_str, None))
         .map(|entity| entity.to_bits())
         .unwrap_or(0)
 }
@@ -1672,7 +1672,7 @@ pub unsafe extern "C" fn processing_image_request(path: *const std::ffi::c_char)
         }
     };
 
-    error::check(|| image_request(path_str))
+    error::check(|| image_request(path_str, None))
         .map(|entity| entity.to_bits())
         .unwrap_or(0)
 }

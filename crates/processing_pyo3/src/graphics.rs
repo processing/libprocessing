@@ -1342,6 +1342,68 @@ impl Graphics {
         self.surface.position().map_or(0, |(_, y)| y)
     }
 
+    pub fn window_title(&self, title: &str) -> PyResult<()> {
+        self.surface.set_title(title)
+    }
+
+    pub fn window_move(&self, x: i32, y: i32) -> PyResult<()> {
+        self.surface.set_position(x, y)
+    }
+
+    pub fn window_resize(&self, w: u32, h: u32) -> PyResult<()> {
+        surface_resize(self.surface.entity, w, h).map_err(rt_err)
+    }
+
+    pub fn window_resizable(&self, resizable: bool) -> PyResult<()> {
+        self.surface.set_resizable(resizable)
+    }
+
+    #[pyo3(signature = (monitor=None))]
+    pub fn full_screen(&self, monitor: Option<&crate::monitor::Monitor>) -> PyResult<()> {
+        self.surface.set_fullscreen(monitor)
+    }
+
+    pub fn window_visible(&self, visible: bool) -> PyResult<()> {
+        self.surface.set_visible(visible)
+    }
+
+    pub fn window_decorated(&self, decorated: bool) -> PyResult<()> {
+        self.surface.set_decorated(decorated)
+    }
+
+    pub fn window_always_on_top(&self, on_top: bool) -> PyResult<()> {
+        self.surface.set_always_on_top(on_top)
+    }
+
+    pub fn window_opacity(&self, opacity: f32) -> PyResult<()> {
+        self.surface.set_opacity(opacity)
+    }
+
+    pub fn window_iconify(&self) -> PyResult<()> {
+        self.surface.iconify()
+    }
+
+    pub fn window_restore(&self) -> PyResult<()> {
+        self.surface.restore()
+    }
+
+    pub fn window_maximize(&self) -> PyResult<()> {
+        self.surface.maximize()
+    }
+
+    pub fn window_center_on(&self, monitor: &crate::monitor::Monitor) -> PyResult<()> {
+        self.surface.center_on(monitor)
+    }
+
+    pub fn window_position_on(
+        &self,
+        monitor: &crate::monitor::Monitor,
+        x: i32,
+        y: i32,
+    ) -> PyResult<()> {
+        self.surface.position_on(monitor, x, y)
+    }
+
     #[getter]
     pub fn pixel_height(&self) -> PyResult<u32> {
         self.surface.pixel_height()
@@ -2430,16 +2492,22 @@ impl Graphics {
     /// Loads an image from a file and returns an Image object.
     ///
     /// The path is relative to the sketch's assets directory.
-    pub fn load_image(&self, file: &str) -> PyResult<Image> {
-        match image_load(file) {
+    ///
+    /// `file` may be a URL; `extension` names the format when the path does not.
+    #[pyo3(signature = (file, extension=None))]
+    pub fn load_image(&self, file: &str, extension: Option<&str>) -> PyResult<Image> {
+        match image_load(file, extension) {
             Ok(image) => Ok(Image::wrap(image)),
             Err(e) => Err(PyRuntimeError::new_err(format!("{e}"))),
         }
     }
 
     /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
-    pub fn request_image(&self, file: &str) -> PyResult<Image> {
-        image_request(file).map(Image::wrap).map_err(rt_err)
+    #[pyo3(signature = (file, extension=None))]
+    pub fn request_image(&self, file: &str, extension: Option<&str>) -> PyResult<Image> {
+        image_request(file, extension)
+            .map(Image::wrap)
+            .map_err(rt_err)
     }
 
     /// Draws an image to the screen.
@@ -2726,7 +2794,25 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn draw_box(&self, width: f32, height: f32, depth: f32) -> PyResult<()> {
+    /// A box with one size for every side, or a width, height and depth.
+    #[pyo3(name = "box", signature = (*args))]
+    pub fn draw_box(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let (width, height, depth) = match args.len() {
+            1 => {
+                let size: f32 = args.get_item(0)?.extract()?;
+                (size, size, size)
+            }
+            3 => (
+                args.get_item(0)?.extract()?,
+                args.get_item(1)?.extract()?,
+                args.get_item(2)?.extract()?,
+            ),
+            n => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                    "box() takes 1 or 3 arguments ({n} given)"
+                )));
+            }
+        };
         graphics_record_command(
             self.entity,
             DrawCommand::Box {
@@ -2738,6 +2824,7 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "sphere", signature = (radius, sectors=32, stacks=18))]
     pub fn draw_sphere(&self, radius: f32, sectors: u32, stacks: u32) -> PyResult<()> {
         graphics_record_command(
             self.entity,
@@ -2750,6 +2837,7 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "cylinder", signature = (radius, height, detail=24))]
     pub fn draw_cylinder(&self, radius: f32, height: f32, detail: u32) -> PyResult<()> {
         graphics_record_command(
             self.entity,
@@ -2762,6 +2850,7 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "cone", signature = (radius, height, detail=24))]
     pub fn draw_cone(&self, radius: f32, height: f32, detail: u32) -> PyResult<()> {
         graphics_record_command(
             self.entity,
@@ -2774,6 +2863,7 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "torus", signature = (radius, tube_radius, major_segments=24, minor_segments=16))]
     pub fn draw_torus(
         &self,
         radius: f32,
@@ -2793,11 +2883,13 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "plane")]
     pub fn draw_plane(&self, width: f32, height: f32) -> PyResult<()> {
         graphics_record_command(self.entity, DrawCommand::Plane { width, height })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "capsule", signature = (radius, length, detail=24))]
     pub fn draw_capsule(&self, radius: f32, length: f32, detail: u32) -> PyResult<()> {
         graphics_record_command(
             self.entity,
@@ -2810,6 +2902,7 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "conical_frustum", signature = (radius_top, radius_bottom, height, detail=24))]
     pub fn draw_conical_frustum(
         &self,
         radius_top: f32,
@@ -2829,6 +2922,7 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    #[pyo3(name = "tetrahedron")]
     pub fn draw_tetrahedron(&self, radius: f32) -> PyResult<()> {
         graphics_record_command(self.entity, DrawCommand::Tetrahedron { radius })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))

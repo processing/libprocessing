@@ -1,13 +1,12 @@
 //! An image in Processing is a 2D texture that can be used for rendering.
 //!
 //! It can be created from raw pixel data, loaded from disk, resized, and read back to CPU memory.
-use std::path::PathBuf;
 
 use bevy::color::Srgba;
 use bevy::{
     asset::{
         AssetPath, LoadState, RenderAssetUsages, handle_internal_asset_events,
-        io::{AssetSourceId, embedded::GetAssetServer},
+        io::embedded::GetAssetServer,
     },
     ecs::system::RunSystemOnce,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -28,7 +27,7 @@ use bevy::{
 };
 use half::f16;
 
-use processing_core::config::{Config, ConfigKey};
+use processing_core::config::Config;
 use processing_core::error::{ProcessingError, Result};
 
 pub struct ImagePlugin;
@@ -346,10 +345,6 @@ pub fn create(
         .id()
 }
 
-pub fn load_start(world: &mut World, path: PathBuf) -> Handle<bevy::image::Image> {
-    world.get_asset_server().load(path)
-}
-
 pub fn is_loaded(world: &World, handle: &Handle<bevy::image::Image>) -> bool {
     matches!(
         world.get_asset_server().load_state(handle),
@@ -391,20 +386,79 @@ pub fn from_handle(
         .id())
 }
 
-/// `path` in the asset root when one is configured
-fn asset_path(world: &mut World, path: PathBuf) -> AssetPath<'static> {
-    let config = world.resource_mut::<Config>();
-    match config.get(ConfigKey::AssetRootPath) {
-        Some(_) => {
-            AssetPath::from_path_buf(path).with_source(AssetSourceId::from("assets_directory"))
-        }
-        None => AssetPath::from_path_buf(path),
+/// Starts reading the image at `path`; `extension` names its format when the path does not.
+pub fn load_start(
+    world: &mut World,
+    path: &str,
+    extension: Option<&str>,
+) -> Result<Handle<bevy::image::Image>> {
+    use bevy::image::ImageFormat;
+
+    let path = crate::asset::asset_path(world.resource::<Config>(), path);
+    let server = world.get_asset_server().clone();
+    if let Some(extension) = extension {
+        let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+        let format = ImageFormat::from_extension(&extension).ok_or_else(|| {
+            ProcessingError::InvalidArgument(format!("unknown image extension `{extension}`"))
+        })?;
+        return Ok(server.add_async(read(server.clone(), path, Some(format))));
     }
+    let named = path
+        .path()
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .and_then(ImageFormat::from_extension);
+    Ok(match named {
+        Some(_) => server.load(path),
+        // a path that does not name its format, as many URLs do not, is read by its content
+        None => server.add_async(read(server.clone(), path, None)),
+    })
 }
 
-pub fn load(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
-    let path = asset_path(world, path);
-    let handle: Handle<bevy::image::Image> = world.get_asset_server().load(path);
+/// Reads and decodes an image in `format`, or in the format its first bytes show.
+async fn read(
+    server: AssetServer,
+    path: AssetPath<'static>,
+    format: Option<bevy::image::ImageFormat>,
+) -> Result<bevy::image::Image> {
+    use bevy::image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType};
+
+    let failed =
+        |e: &dyn std::fmt::Display| ProcessingError::ImageLoadError(format!("{path}: {e}"));
+    let source = server.get_source(path.source()).map_err(|e| failed(&e))?;
+    let mut reader = source
+        .reader()
+        .read(path.path_cow().clone_owned())
+        .await
+        .map_err(|e| failed(&e))?;
+    let mut bytes = Vec::new();
+    reader
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| failed(&e))?;
+    let format = match format {
+        Some(format) => format,
+        None => image::guess_format(&bytes)
+            .ok()
+            .and_then(ImageFormat::from_image_crate_format)
+            .ok_or_else(|| failed(&"not an image format that can be read"))?,
+    };
+    bevy::image::Image::from_buffer(
+        &bytes,
+        ImageType::Format(format),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::Default,
+        RenderAssetUsages::default(),
+    )
+    .map_err(|e| failed(&e))
+}
+
+pub fn load(
+    In((path, extension)): In<(String, Option<String>)>,
+    world: &mut World,
+) -> Result<Entity> {
+    let handle = load_start(world, &path, extension.as_deref())?;
 
     while let LoadState::Loading = world.get_asset_server().load_state(&handle) {
         world.run_system_once(handle_internal_asset_events).unwrap();
@@ -430,9 +484,11 @@ pub enum LoadStatus {
 }
 
 /// Starts loading `path` and returns its image at once; `finish_requests` fills it in
-pub fn request(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
-    let path = asset_path(world, path);
-    let handle: Handle<bevy::image::Image> = world.get_asset_server().load(path);
+pub fn request(
+    In((path, extension)): In<(String, Option<String>)>,
+    world: &mut World,
+) -> Result<Entity> {
+    let handle = load_start(world, &path, extension.as_deref())?;
     let texture_format = TextureFormat::Rgba8UnormSrgb;
     let readback_buffer = create_readback_buffer(
         world.resource::<RenderDevice>(),

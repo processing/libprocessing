@@ -25,6 +25,7 @@ mod midi;
 mod monitor;
 mod osc;
 pub(crate) mod particles;
+mod renderer;
 pub(crate) mod shader;
 mod surface;
 mod time;
@@ -579,6 +580,8 @@ pub mod processing_py {
     #[pymodule_export]
     use super::particles::Particles;
     #[pymodule_export]
+    use super::renderer::RendererInfo;
+    #[pymodule_export]
     use super::surface::Surface;
 
     #[pymodule_init]
@@ -1074,7 +1077,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_title(title)
+        graphics.window_title(title)
     }
 
     #[pyfunction]
@@ -1083,7 +1086,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_position(x, y)
+        graphics.window_move(x, y)
     }
 
     #[pyfunction]
@@ -1092,8 +1095,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        ::processing::prelude::surface_resize(graphics.surface.entity, w, h)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+        graphics.window_resize(w, h)
     }
 
     #[pyfunction]
@@ -1102,7 +1104,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_resizable(resizable)
+        graphics.window_resizable(resizable)
     }
 
     #[pyfunction]
@@ -1114,7 +1116,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_fullscreen(monitor)
+        graphics.full_screen(monitor)
     }
 
     #[pyfunction]
@@ -1123,7 +1125,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_visible(visible)
+        graphics.window_visible(visible)
     }
 
     #[pyfunction]
@@ -1132,7 +1134,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_decorated(decorated)
+        graphics.window_decorated(decorated)
     }
 
     #[pyfunction]
@@ -1141,7 +1143,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_always_on_top(on_top)
+        graphics.window_always_on_top(on_top)
     }
 
     #[pyfunction]
@@ -1150,7 +1152,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.set_opacity(opacity)
+        graphics.window_opacity(opacity)
     }
 
     #[pyfunction]
@@ -1159,7 +1161,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.iconify()
+        graphics.window_iconify()
     }
 
     #[pyfunction]
@@ -1168,7 +1170,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.restore()
+        graphics.window_restore()
     }
 
     #[pyfunction]
@@ -1177,7 +1179,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.maximize()
+        graphics.window_maximize()
     }
 
     #[pyfunction]
@@ -1189,7 +1191,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.center_on(monitor)
+        graphics.window_center_on(monitor)
     }
 
     #[pyfunction]
@@ -1203,7 +1205,7 @@ pub mod processing_py {
         let Some(graphics) = get_graphics(module)? else {
             return Ok(());
         };
-        graphics.surface.position_on(monitor, x, y)
+        graphics.window_position_on(monitor, x, y)
     }
 
     #[pyfunction]
@@ -1618,24 +1620,7 @@ pub mod processing_py {
     #[pyfunction(name = "box")]
     #[pyo3(pass_module, signature = (*args))]
     fn draw_box(module: &Bound<'_, PyModule>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let (w, h, d) = match args.len() {
-            1 => {
-                let s: f32 = args.get_item(0)?.extract()?;
-                (s, s, s)
-            }
-            3 => {
-                let w = args.get_item(0)?.extract()?;
-                let h = args.get_item(1)?.extract()?;
-                let d = args.get_item(2)?.extract()?;
-                (w, h, d)
-            }
-            n => {
-                return Err(pyo3::exceptions::PyTypeError::new_err(format!(
-                    "box() takes 1 or 3 arguments ({n} given)"
-                )));
-            }
-        };
-        graphics!(module).draw_box(w, h, d)
+        graphics!(module).draw_box(args)
     }
 
     #[pyfunction]
@@ -1906,22 +1891,38 @@ pub mod processing_py {
         graphics!(module).rect(args)
     }
 
+    /// The GPU and driver the sketch renders with.
+    #[pyfunction]
+    fn renderer_info() -> PyResult<RendererInfo> {
+        ::processing::prelude::renderer_info()
+            .map(RendererInfo)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// Loads an image from a file and returns an Image object.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (image_file))]
-    fn load_image(module: &Bound<'_, PyModule>, image_file: &str) -> PyResult<Image> {
+    #[pyo3(pass_module, signature = (image_file, extension=None))]
+    fn load_image(
+        module: &Bound<'_, PyModule>,
+        image_file: &str,
+        extension: Option<&str>,
+    ) -> PyResult<Image> {
         let graphics =
             get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
-        graphics.load_image(image_file)
+        graphics.load_image(image_file, extension)
     }
 
     /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (image_file))]
-    fn request_image(module: &Bound<'_, PyModule>, image_file: &str) -> PyResult<Image> {
+    #[pyo3(pass_module, signature = (image_file, extension=None))]
+    fn request_image(
+        module: &Bound<'_, PyModule>,
+        image_file: &str,
+        extension: Option<&str>,
+    ) -> PyResult<Image> {
         let graphics =
             get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
-        graphics.request_image(image_file)
+        graphics.request_image(image_file, extension)
     }
 
     /// Draws an image to the screen.

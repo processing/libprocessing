@@ -78,6 +78,10 @@ An image can be the target of the same filters and composites as a graphics: `fi
 rewrite its own pixels. `request_image` returns an image at once and loads its file in the background; until then its
 size is 0, and a failed load leaves it at -1 in Python.
 
+A file path is read from the sketch's folder, and may also point outside it (`../shared/photo.jpg`, an absolute path).
+A path that starts with `http://` or `https://` is fetched from the web. The format is taken from the file extension;
+when the path has none, as many URLs do not, it is taken from the file's first bytes, or from an `extension` argument.
+
 ### Font
 
 [//]: # (TODO: Document Font API object)

@@ -65,7 +65,7 @@ use bevy::shader::Shader as ShaderAsset;
 
 use crate::render::material::{Depth, SOLID, UntypedMaterial};
 use crate::shader_value::ShaderValue;
-use processing_core::config::{Config, ConfigKey};
+use processing_core::config::Config;
 use processing_core::error::{ProcessingError, Result};
 
 #[derive(Clone, Hash, PartialEq)]
@@ -625,26 +625,10 @@ pub fn create_shader_with_features(
 }
 
 pub fn load_shader(In(path): In<String>, world: &mut World) -> Result<Entity> {
-    use bevy::asset::{
-        AssetPath, LoadState, handle_internal_asset_events,
-        io::{AssetSourceId, embedded::GetAssetServer},
-    };
+    use bevy::asset::{LoadState, handle_internal_asset_events, io::embedded::GetAssetServer};
     use bevy::ecs::system::RunSystemOnce;
 
-    // url-scheme paths (e.g. `embedded://crate/foo.wgsl`) carry their own
-    // source; relative paths route through the configured asset directory
-    let asset_path: AssetPath = if path.contains("://") {
-        AssetPath::parse(&path).into_owned()
-    } else {
-        let config = world.resource::<Config>();
-        let path = std::path::PathBuf::from(path);
-        match config.get(ConfigKey::AssetRootPath) {
-            Some(_) => {
-                AssetPath::from_path_buf(path).with_source(AssetSourceId::from("assets_directory"))
-            }
-            None => AssetPath::from_path_buf(path),
-        }
-    };
+    let asset_path = crate::asset::asset_path(world.resource::<Config>(), &path);
 
     let handle: Handle<ShaderAsset> = world.get_asset_server().load(asset_path);
 

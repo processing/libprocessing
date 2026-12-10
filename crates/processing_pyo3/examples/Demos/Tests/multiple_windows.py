@@ -76,7 +76,7 @@ class ChildApplet:
             g.fill(1.0)
             g.ellipse(0, 0, 20, 20)
 
-        g.draw_box(100, 200, 100)
+        g.box(100, 200, 100)
         if mouse_pressed_on_parent:
             g.fill(1.0)
             g.text("Mouse pressed on parent", 20 - g.width / 2, 20 - g.height / 2)

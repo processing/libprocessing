@@ -1,5 +1,6 @@
 #![allow(clippy::module_inception)]
 
+pub mod asset;
 pub mod camera;
 pub mod ci;
 pub mod color;
@@ -51,8 +52,6 @@ pub use particles::{
     particles_reset_indices, particles_scatter_create, particles_scatter_volume_create,
     particles_set_connectivity, prefix_sum_u32,
 };
-
-use std::path::PathBuf;
 
 use bevy::{
     asset::AssetEventSystems,
@@ -685,6 +684,36 @@ pub fn filter_blur() -> error::Result<Entity> {
     builtin_filter(render::filter::builtin::BLUR, 2)
 }
 
+/// The GPU and driver the sketch renders with.
+#[derive(Clone, Debug)]
+pub struct RendererInfo {
+    pub name: String,
+    pub backend: String,
+    pub device_type: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub vendor: u32,
+    pub device: u32,
+}
+
+pub fn renderer_info() -> error::Result<RendererInfo> {
+    app_mut(|app| {
+        let info = app
+            .world()
+            .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+            .ok_or(error::ProcessingError::AppAccess)?;
+        Ok(RendererInfo {
+            name: info.name.clone(),
+            backend: info.backend.to_string(),
+            device_type: format!("{:?}", info.device_type),
+            driver: info.driver.clone(),
+            driver_info: info.driver_info.clone(),
+            vendor: info.vendor,
+            device: info.device,
+        })
+    })
+}
+
 /// Destroy the graphics surface and free its resources.
 pub fn graphics_destroy(graphics_entity: Entity) -> error::Result<()> {
     app_mut(|app| {
@@ -1247,22 +1276,20 @@ pub fn image_create(
 
 /// Load an image from disk.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn image_load(path: &str) -> error::Result<Entity> {
-    let path = PathBuf::from(path);
+pub fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> {
+    let input = (path.to_string(), extension.map(str::to_string));
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(image::load, path)
+            .run_system_cached_with(image::load, input)
             .unwrap()
     })
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn image_load(path: &str) -> error::Result<Entity> {
+pub async fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> {
     use bevy::prelude::{Handle, Image};
 
-    let path = PathBuf::from(path);
-
-    let handle: Handle<Image> = app_mut(|app| Ok(image::load_start(app.world_mut(), path)))?;
+    let handle: Handle<Image> = app_mut(|app| image::load_start(app.world_mut(), path, extension))?;
 
     // poll until loaded, yielding to event loop
     loop {
@@ -1296,11 +1323,11 @@ pub async fn image_load(path: &str) -> error::Result<Entity> {
 }
 
 /// Start loading an image and return it at once; its size is 0 until the file is read.
-pub fn image_request(path: &str) -> error::Result<Entity> {
-    let path = PathBuf::from(path);
+pub fn image_request(path: &str, extension: Option<&str>) -> error::Result<Entity> {
+    let input = (path.to_string(), extension.map(str::to_string));
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(image::request, path)
+            .run_system_cached_with(image::request, input)
             .unwrap()
     })
 }
@@ -2942,20 +2969,12 @@ pub fn font_load(path: &str, size: Option<f32>) -> error::Result<Entity> {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use bevy::asset::{AssetPath, io::AssetSourceId};
-        use processing_core::config::{Config, ConfigKey};
+        use processing_core::config::Config;
 
         app_mut(|app| {
             // read through the asset server, so paths resolve like images do
-            let asset_path = AssetPath::parse(path);
-            let source = match app
-                .world()
-                .resource::<Config>()
-                .get(ConfigKey::AssetRootPath)
-            {
-                Some(_) => AssetSourceId::from("assets_directory"),
-                None => asset_path.source().clone_owned(),
-            };
+            let asset_path = asset::asset_path(app.world().resource::<Config>(), path);
+            let source = asset_path.source().clone_owned();
             let server = app.world().resource::<AssetServer>().clone();
             let failed = |e: &dyn std::fmt::Display| {
                 error::ProcessingError::FontLoadError(format!("{path}: {e}"))

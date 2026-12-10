@@ -57,6 +57,10 @@ bevy = { git = "https://github.com/processing/bevy", branch = "main", default-fe
 
   # image formats Processing loads
   "jpeg",
+
+  # load_image() from a URL
+  "http",
+  "https",
 ] }
 bevy_naga_reflect = { git = "https://github.com/tychedelia/bevy_naga_reflect", branch = "bevy-020-fixes" }
 bevy_cuda = { git = "https://github.com/tychedelia/bevy_cuda" }
