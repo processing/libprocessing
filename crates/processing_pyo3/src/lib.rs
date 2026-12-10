@@ -1719,6 +1719,24 @@ pub mod processing_py {
         graphics!(module).draw_box(args)
     }
 
+    /// Stores the drawing that follows in a geometry, a new one unless one is given.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (geometry=None))]
+    fn begin_geometry(
+        module: &Bound<'_, PyModule>,
+        geometry: Option<&Bound<'_, Geometry>>,
+    ) -> PyResult<()> {
+        let geometry = geometry.map(|geometry| geometry.borrow());
+        graphics!(module).begin_geometry(geometry.as_deref())
+    }
+
+    /// Ends the recording and returns the geometry that holds it.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn end_geometry(module: &Bound<'_, PyModule>) -> PyResult<Geometry> {
+        graphics!(module).end_geometry()
+    }
+
     #[pyfunction]
     #[pyo3(pass_module, signature = (geometry))]
     fn draw_geometry(module: &Bound<'_, PyModule>, geometry: &Bound<'_, Geometry>) -> PyResult<()> {

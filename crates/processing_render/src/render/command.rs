@@ -731,6 +731,9 @@ pub enum DrawCommand {
     TextureMode(TextureMode),
     BeginContour,
     EndContour,
+    /// Draws that follow are stored in this geometry instead of drawn.
+    BeginGeometry(Entity),
+    EndGeometry,
     PushMatrix,
     PopMatrix,
     ResetMatrix,
@@ -852,6 +855,7 @@ impl DrawCommand {
     pub fn references(&self, mut f: impl FnMut(Entity, Read)) {
         match *self {
             DrawCommand::Light(light) => f(light, Read::AtClose),
+            DrawCommand::BeginGeometry(geometry) => f(geometry, Read::AtClose),
             DrawCommand::BackgroundImage(entity)
             | DrawCommand::FillBuffer(entity)
             | DrawCommand::Texture(entity)
@@ -911,6 +915,7 @@ impl DrawCommand {
             | DrawCommand::TextureMode(_)
             | DrawCommand::BeginContour
             | DrawCommand::EndContour
+            | DrawCommand::EndGeometry
             | DrawCommand::PushMatrix
             | DrawCommand::PopMatrix
             | DrawCommand::ResetMatrix
@@ -947,6 +952,19 @@ impl DrawCommand {
             | DrawCommand::TextGlyphColors { .. }
             | DrawCommand::Text { .. }
             | DrawCommand::TextFont(None) => {}
+        }
+    }
+
+    /// What this command draws, when a geometry cannot hold it.
+    pub fn unrecordable(&self) -> Option<&'static str> {
+        match self {
+            DrawCommand::Image { .. } => Some("an image"),
+            DrawCommand::BackgroundColor(_) | DrawCommand::BackgroundImage(_) => {
+                Some("a background")
+            }
+            DrawCommand::Light(_) | DrawCommand::AmbientLight { .. } => Some("a light"),
+            DrawCommand::Particles { .. } => Some("particles"),
+            _ => None,
         }
     }
 }

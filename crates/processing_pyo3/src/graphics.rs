@@ -1052,6 +1052,21 @@ impl Geometry {
         self.entity.to_bits()
     }
 
+    /// Records the drawing inside a `with` block into this geometry, replacing what it held.
+    fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
+        let entity = slf.borrow().entity;
+        graphics_begin_geometry(main_graphics(slf.py())?, Some(entity))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(slf)
+    }
+
+    #[pyo3(signature = (*_args))]
+    fn __exit__(slf: Bound<'_, Self>, _args: &Bound<'_, PyTuple>) -> PyResult<bool> {
+        graphics_end_geometry(main_graphics(slf.py())?)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(false)
+    }
+
     #[pyo3(signature = (*args))]
     pub fn color(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let color = extract_color_with_mode(args, &ColorMode::default())?;
@@ -1084,6 +1099,34 @@ impl Geometry {
     pub fn set_vertex(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let v = extract_vec3(args)?;
         geometry_set_vertex(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the normal of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_normal(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let v = extract_vec3(args)?;
+        geometry_set_normal(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the color of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_color(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
+        let color = bevy::color::ColorToComponents::to_vec4(color.to_linear());
+        geometry_set_color(self.entity, i, color)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the texture coordinate of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_uv(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let v = extract_vec2(args)?;
+        geometry_set_uv(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets every normal from the triangles around its vertex.
+    pub fn compute_normals(&self) -> PyResult<()> {
+        geometry_compute_normals(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn vertex_count(&self) -> PyResult<u32> {
@@ -2974,6 +3017,21 @@ impl Graphics {
         self.unlit()
     }
 
+    /// Stores the drawing that follows in a geometry, a new one unless one is given.
+    #[pyo3(signature = (geometry=None))]
+    pub fn begin_geometry(&self, geometry: Option<&Geometry>) -> PyResult<()> {
+        graphics_begin_geometry(self.entity, geometry.map(|geometry| geometry.entity))
+            .map(|_| ())
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Ends the recording and returns the geometry that holds it.
+    pub fn end_geometry(&self) -> PyResult<Geometry> {
+        graphics_end_geometry(self.entity)
+            .map(|entity| Geometry { entity })
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     pub fn draw_geometry(&self, geometry: &Geometry) -> PyResult<()> {
         graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
@@ -3623,6 +3681,14 @@ impl Graphics {
     pub fn update_from(&self, obj: &Bound<'_, pyo3::PyAny>) -> PyResult<()> {
         cuda_import_from_interface(self.entity, obj)
     }
+}
+
+/// The sketch's own graphics, which the global drawing functions draw to.
+fn main_graphics(py: Python<'_>) -> PyResult<Entity> {
+    let module = PyModule::import(py, "processing_py.processing_py")?;
+    get_graphics(&module)?
+        .map(|graphics| graphics.entity)
+        .ok_or_else(|| PyRuntimeError::new_err("call size() first"))
 }
 
 pub fn get_graphics<'py>(module: &Bound<'py, PyModule>) -> PyResult<Option<PyRef<'py, Graphics>>> {

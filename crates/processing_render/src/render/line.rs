@@ -4,7 +4,10 @@ use bevy::asset::RenderAssetUsages;
 use bevy::material::descriptor::RenderPipelineDescriptor;
 use bevy::material::specialize::SpecializedMeshPipelineError;
 use bevy::math::Affine3A;
-use bevy::mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::mesh::{
+    Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology,
+    VertexAttributeValues,
+};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -344,6 +347,45 @@ impl LineMesh {
     /// A dot as wide as its weight.
     pub fn point(&mut self, at: LineEnd) {
         self.segment(at, at);
+    }
+
+    /// Adds the segments of a built line mesh under the current matrix.
+    pub fn append(&mut self, mesh: &Mesh, blended: bool) {
+        let (
+            Some(VertexAttributeValues::Float32x3(positions)),
+            Some(VertexAttributeValues::Float32x3(other_ends)),
+            Some(VertexAttributeValues::Float32x4(params)),
+            Some(VertexAttributeValues::Float32x4(colors)),
+            Some(VertexAttributeValues::Float32x4(other_colors)),
+            Some(Indices::U32(indices)),
+        ) = (
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+            mesh.attribute(ATTRIBUTE_OTHER_END),
+            mesh.attribute(ATTRIBUTE_LINE_PARAMS),
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+            mesh.attribute(ATTRIBUTE_OTHER_COLOR),
+            mesh.indices(),
+        )
+        else {
+            return;
+        };
+        let place = |point: &[f32; 3]| {
+            self.transform
+                .transform_point3(Vec3::from(*point))
+                .to_array()
+        };
+        let segments = if blended && !self.solid {
+            &mut self.blended
+        } else {
+            &mut self.opaque
+        };
+        let base = segments.positions.len() as u32;
+        segments.positions.extend(positions.iter().map(place));
+        segments.other_ends.extend(other_ends.iter().map(place));
+        segments.params.extend_from_slice(params);
+        segments.colors.extend_from_slice(colors);
+        segments.other_colors.extend_from_slice(other_colors);
+        segments.indices.extend(indices.iter().map(|i| base + i));
     }
 
     /// The opaque and the translucent segments, each as a mesh if there are any.

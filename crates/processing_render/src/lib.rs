@@ -892,6 +892,16 @@ pub fn graphics_get_color_mode(graphics_entity: Entity) -> error::Result<color::
 pub fn graphics_record_command(graphics_entity: Entity, cmd: DrawCommand) -> error::Result<()> {
     // no system dispatch: called once per draw command
     app_mut(|app| {
+        if let Some(what) = cmd.unrecordable()
+            && app
+                .world()
+                .get::<geometry::RecordingInto>(graphics_entity)
+                .is_some()
+        {
+            return Err(error::ProcessingError::InvalidArgument(format!(
+                "{what} cannot be recorded into a geometry"
+            )));
+        }
         if let DrawCommand::Particles {
             particles,
             geometry: Some(_),
@@ -910,6 +920,56 @@ pub fn graphics_record_command(graphics_entity: Entity, cmd: DrawCommand) -> err
         }
         Ok(())
     })
+}
+
+/// Stores the draws that follow in `geometry`, or in a new one, instead of drawing them.
+pub fn graphics_begin_geometry(
+    graphics_entity: Entity,
+    geometry: Option<Entity>,
+) -> error::Result<Entity> {
+    let recording = app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<geometry::RecordingInto>(graphics_entity)
+            .is_some())
+    })?;
+    if recording {
+        return Err(error::ProcessingError::InvalidArgument(
+            "a geometry is already being recorded".to_string(),
+        ));
+    }
+    let geometry = match geometry {
+        Some(geometry) => geometry,
+        None => geometry_create(geometry::Topology::TriangleList)?,
+    };
+    graphics_record_command(graphics_entity, DrawCommand::BeginGeometry(geometry))?;
+    app_mut(|app| {
+        app.world_mut()
+            .get_entity_mut(graphics_entity)
+            .map_err(|_| error::ProcessingError::GraphicsNotFound)?
+            .insert(geometry::RecordingInto(geometry));
+        Ok(geometry)
+    })
+}
+
+/// Ends the recording and returns its geometry, which then holds what was drawn.
+pub fn graphics_end_geometry(graphics_entity: Entity) -> error::Result<Entity> {
+    let geometry = app_mut(|app| {
+        app.world_mut()
+            .get_entity_mut(graphics_entity)
+            .map_err(|_| error::ProcessingError::GraphicsNotFound)?
+            .take::<geometry::RecordingInto>()
+            .map(|recording| recording.0)
+            .ok_or_else(|| {
+                error::ProcessingError::InvalidArgument("no geometry is being recorded".to_string())
+            })
+    })?;
+    graphics_record_command(graphics_entity, DrawCommand::EndGeometry)?;
+    app_mut(|app| {
+        access::edit_mesh(app, geometry)?;
+        graphics::close(app, graphics_entity)
+    })?;
+    Ok(geometry)
 }
 
 pub fn graphics_mode_3d(graphics_entity: Entity) -> error::Result<()> {
@@ -2144,6 +2204,15 @@ pub fn geometry_set_vertex(entity: Entity, index: u32, position: Vec3) -> error:
         access::edit_mesh(app, entity)?;
         app.world_mut()
             .run_system_cached_with(geometry::set_vertex, (entity, index, position))
+            .unwrap()
+    })
+}
+
+/// Sets a triangle geometry's normals from its faces.
+pub fn geometry_compute_normals(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(geometry::compute_normals, entity)
             .unwrap()
     })
 }

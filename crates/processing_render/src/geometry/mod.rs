@@ -37,6 +37,12 @@ pub enum Topology {
     #[default]
     TriangleList = 3,
     TriangleStrip = 4,
+    /// triangles around the first vertex
+    TriangleFan = 5,
+    /// every four vertices are a face
+    Quads = 6,
+    /// every two vertices add a face to the two before
+    QuadStrip = 7,
 }
 
 impl Topology {
@@ -47,6 +53,30 @@ impl Topology {
             Self::LineStrip => PrimitiveTopology::LineStrip,
             Self::TriangleList => PrimitiveTopology::TriangleList,
             Self::TriangleStrip => PrimitiveTopology::TriangleStrip,
+            // indexed as triangles when vertices are added
+            Self::TriangleFan | Self::Quads | Self::QuadStrip => PrimitiveTopology::TriangleList,
+        }
+    }
+
+    /// The triangles the vertex that makes `count` completes, as vertex indices.
+    fn triangles_at(self, count: u32) -> Option<[u32; 6]> {
+        let n = count;
+        match self {
+            Self::TriangleFan if n >= 3 => Some([0, n - 2, n - 1, 0, 0, 0]),
+            Self::Quads if n >= 4 && n.is_multiple_of(4) => {
+                Some([n - 4, n - 3, n - 2, n - 4, n - 2, n - 1])
+            }
+            Self::QuadStrip if n >= 4 && n.is_multiple_of(2) => {
+                Some([n - 4, n - 3, n - 1, n - 4, n - 1, n - 2])
+            }
+            _ => None,
+        }
+    }
+
+    fn edges(self) -> Edges {
+        match self {
+            Self::Quads | Self::QuadStrip => Edges::Quads,
+            _ => Edges::Triangles,
         }
     }
 
@@ -57,6 +87,9 @@ impl Topology {
             2 => Some(Self::LineStrip),
             3 => Some(Self::TriangleList),
             4 => Some(Self::TriangleStrip),
+            5 => Some(Self::TriangleFan),
+            6 => Some(Self::Quads),
+            7 => Some(Self::QuadStrip),
             _ => None,
         }
     }
@@ -70,6 +103,9 @@ impl Topology {
             _ if s.eq_ignore_ascii_case(consts::LINE_STRIP) => Some(Self::LineStrip),
             _ if s.eq_ignore_ascii_case(consts::TRIANGLES) => Some(Self::TriangleList),
             _ if s.eq_ignore_ascii_case(consts::TRIANGLE_STRIP) => Some(Self::TriangleStrip),
+            _ if s.eq_ignore_ascii_case(consts::TRIANGLE_FAN) => Some(Self::TriangleFan),
+            _ if s.eq_ignore_ascii_case(consts::QUADS) => Some(Self::Quads),
+            _ if s.eq_ignore_ascii_case(consts::QUAD_STRIP) => Some(Self::QuadStrip),
             _ => None,
         }
     }
@@ -97,6 +133,22 @@ pub struct Geometry {
     /// set once a color with alpha below one is used; never cleared
     pub translucent: bool,
     pub edges: Edges,
+    pub topology: Topology,
+    /// strokes recorded with the geometry
+    pub lines: Option<RecordedLines>,
+}
+
+/// On a graphics whose draws are being recorded into this geometry.
+#[derive(Component)]
+pub struct RecordingInto(pub Entity);
+
+/// Stroke segments stored with a geometry: the opaque and the translucent ones.
+#[derive(Clone, Default)]
+pub struct RecordedLines {
+    pub opaque: Option<Handle<Mesh>>,
+    pub blended: Option<Handle<Mesh>>,
+    /// weights are in world units instead of pixels
+    pub perspective: bool,
 }
 
 impl Geometry {
@@ -110,11 +162,19 @@ impl Geometry {
             custom_current: HashMap::new(),
             translucent: false,
             edges: Edges::default(),
+            topology: Topology::default(),
+            lines: None,
         }
     }
 
     pub fn with_edges(mut self, edges: Edges) -> Self {
         self.edges = edges;
+        self
+    }
+
+    pub fn with_topology(mut self, topology: Topology) -> Self {
+        self.topology = topology;
+        self.edges = topology.edges();
         self
     }
 }
@@ -144,7 +204,9 @@ pub fn create(
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, Vec::<[f32; 2]>::new());
 
     let handle = meshes.add(mesh);
-    commands.spawn(Geometry::new(handle, layout_entity)).id()
+    commands
+        .spawn(Geometry::new(handle, layout_entity).with_topology(topology))
+        .id()
 }
 
 pub fn create_with_layout(
@@ -185,7 +247,9 @@ pub fn create_with_layout(
     }
 
     let handle = meshes.add(mesh);
-    Ok(commands.spawn(Geometry::new(handle, layout_entity)).id())
+    Ok(commands
+        .spawn(Geometry::new(handle, layout_entity).with_topology(topology))
+        .id())
 }
 
 pub fn create_box(
@@ -336,10 +400,23 @@ pub fn vertex(
         .map(|m| m.into_inner())
         .ok_or(ProcessingError::GeometryNotFound)?;
 
+    let mut count = 0;
     if let Some(VertexAttributeValues::Float32x3(positions)) =
         mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
     {
         positions.push(position.to_array());
+        count = positions.len() as u32;
+    }
+
+    if let Some(triangles) = geometry.topology.triangles_at(count) {
+        let used = match geometry.topology {
+            Topology::TriangleFan => 3,
+            _ => 6,
+        };
+        match mesh.indices_mut() {
+            Some(Indices::U32(indices)) => indices.extend(&triangles[..used]),
+            _ => mesh.insert_indices(Indices::U32(triangles[..used].to_vec())),
+        }
     }
 
     if layout.has_attribute(builtins.normal)
@@ -490,4 +567,119 @@ pub(crate) fn mirror_y(mesh: &mut Mesh) {
         mesh.insert_indices(Indices::U32((0..n).collect()));
     }
     let _ = mesh.invert_winding();
+}
+
+/// Sets each vertex normal from the triangles around it; vertices that share no triangle get flat faces.
+pub fn compute_normals(
+    In(entity): In<Entity>,
+    geometries: Query<&Geometry>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) -> Result<()> {
+    let geometry = geometries
+        .get(entity)
+        .map_err(|_| ProcessingError::GeometryNotFound)?;
+    let mesh = meshes
+        .get_mut(&geometry.handle)
+        .map(|m| m.into_inner())
+        .ok_or(ProcessingError::GeometryNotFound)?;
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return Ok(());
+    };
+    let indices: Vec<u32> = match mesh.indices() {
+        Some(indices) => indices.iter().map(|i| i as u32).collect(),
+        None => (0..positions.len() as u32).collect(),
+    };
+    let triangles: Vec<[u32; 3]> = match mesh.primitive_topology() {
+        PrimitiveTopology::TriangleList => indices.as_chunks::<3>().0.to_vec(),
+        PrimitiveTopology::TriangleStrip => indices
+            .windows(3)
+            .enumerate()
+            .map(|(i, w)| match i % 2 {
+                0 => [w[0], w[1], w[2]],
+                _ => [w[1], w[0], w[2]],
+            })
+            .collect(),
+        _ => {
+            return Err(ProcessingError::InvalidArgument(
+                "only a geometry of triangles has normals to compute".to_string(),
+            ));
+        }
+    };
+    let normals = vertex_normals(positions, &triangles);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    Ok(())
+}
+
+/// Area-weighted normals: each triangle adds its cross product to its three vertices.
+fn vertex_normals(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut sums = vec![Vec3::ZERO; positions.len()];
+    for triangle in triangles {
+        let [a, b, c] = triangle.map(|i| positions.get(i as usize).copied().map(Vec3::from));
+        let (Some(a), Some(b), Some(c)) = (a, b, c) else {
+            continue;
+        };
+        let face = (b - a).cross(c - a);
+        for &i in triangle {
+            sums[i as usize] += face;
+        }
+    }
+    sums.into_iter()
+        .map(|sum| sum.try_normalize().unwrap_or(Vec3::Z).to_array())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quads_index_two_triangles_per_four_vertices() {
+        assert_eq!(Topology::Quads.triangles_at(3), None);
+        assert_eq!(Topology::Quads.triangles_at(4), Some([0, 1, 2, 0, 2, 3]));
+        assert_eq!(Topology::Quads.triangles_at(6), None);
+        assert_eq!(Topology::Quads.triangles_at(8), Some([4, 5, 6, 4, 6, 7]));
+    }
+
+    #[test]
+    fn a_quad_strip_adds_a_face_every_two_vertices() {
+        assert_eq!(
+            Topology::QuadStrip.triangles_at(4),
+            Some([0, 1, 3, 0, 3, 2])
+        );
+        assert_eq!(Topology::QuadStrip.triangles_at(5), None);
+        assert_eq!(
+            Topology::QuadStrip.triangles_at(6),
+            Some([2, 3, 5, 2, 5, 4])
+        );
+    }
+
+    #[test]
+    fn a_fan_turns_around_its_first_vertex() {
+        assert_eq!(Topology::TriangleFan.triangles_at(2), None);
+        assert_eq!(
+            Topology::TriangleFan
+                .triangles_at(5)
+                .map(|t| [t[0], t[1], t[2]]),
+            Some([0, 3, 4])
+        );
+    }
+
+    #[test]
+    fn normals_follow_the_winding_and_blend_at_shared_vertices() {
+        let positions = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let flat = vertex_normals(&positions, &[[0, 1, 2]]);
+        assert_eq!(flat[0], [0.0, 0.0, 1.0]);
+        // unused vertex
+        assert_eq!(flat[3], [0.0, 0.0, 1.0]);
+        let shared = vertex_normals(&positions, &[[0, 1, 2], [0, 3, 1]]);
+        let n = Vec3::from(shared[0]);
+        assert!((n - Vec3::new(0.0, 1.0, 1.0).normalize()).length() < 1e-6);
+    }
 }
