@@ -50,6 +50,10 @@ name = "py_curves"
 python = "curves.py"
 
 [[case]]
+name = "py_depth"
+python = "depth.py"
+
+[[case]]
 name = "py_custom_material"
 python = "custom_material.py"
 
@@ -94,6 +98,10 @@ python = "mask.py"
 [[case]]
 name = "py_filters"
 python = "filters.py"
+
+[[case]]
+name = "py_image_ops"
+python = "image_ops.py"
 
 [[case]]
 name = "py_materials"

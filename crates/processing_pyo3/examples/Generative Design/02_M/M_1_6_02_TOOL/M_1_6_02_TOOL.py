@@ -234,7 +234,7 @@ def draw():
     global rotation_x, rotation_y
 
     background(1.0)
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
 
     push_matrix()
 

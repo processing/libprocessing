@@ -10,10 +10,11 @@ points = None
 instances = None
 instance = None
 mat = None
+checker = None
 
 
 def setup():
-    global points, instances, instance, mat
+    global points, instances, instance, mat, checker
     size(800, 600)
     mode_3d()
 
@@ -33,6 +34,16 @@ def setup():
         positions.append([-150 + i * 50, -30, 0])
     instances.buffer("position").write(positions)
     instance = Geometry.sphere(16, 12, 8)
+
+    checker = create_image(8, 8)
+    px = []
+    for y in range(8):
+        for x in range(8):
+            if (x + y) % 2 == 0:
+                px.append(color(255, 80, 160))
+            else:
+                px.append(color(255))
+    checker.update_pixels(px)
 
 
 def draw():
@@ -82,6 +93,9 @@ def draw():
 
     # instanced particles
     particles(instances, instance)
+
+    # an image made this frame
+    image(checker, 250, -70, 80, 80)
 
 
 run()

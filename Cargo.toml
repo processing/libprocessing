@@ -18,8 +18,6 @@ cuda = ["dep:processing_cuda", "processing_cuda/cuda"]
 [workspace]
 resolver = "3"
 members = ["crates/*", "tools/*"]
-# TEMP(bevy-020): bevy_seedling pins bevy 0.19
-exclude = ["crates/processing_audio"]
 
 [workspace.package]
 rust-version = "1.100"
@@ -72,8 +70,7 @@ processing_cuda = { path = "crates/processing_cuda" }
 processing_pyo3 = { path = "crates/processing_pyo3" }
 processing_render = { path = "crates/processing_render" }
 processing_midi = { path = "crates/processing_midi" }
-# TEMP(bevy-020): bevy_seedling pins bevy 0.19
-# processing_audio = { path = "crates/processing_audio" }
+processing_audio = { path = "crates/processing_audio" }
 processing_input = { path = "crates/processing_input" }
 processing_glfw = { path = "crates/processing_glfw" }
 processing_webcam = { path = "crates/processing_webcam" }
@@ -85,8 +82,7 @@ bevy = { workspace = true }
 processing_core = { workspace = true }
 processing_render = { workspace = true }
 processing_midi = { workspace = true }
-# TEMP(bevy-020): bevy_seedling pins bevy 0.19
-# processing_audio = { workspace = true }
+processing_audio = { workspace = true }
 processing_input = { workspace = true }
 processing_webcam = { workspace = true, optional = true }
 processing_cuda = { workspace = true, optional = true }
@@ -123,6 +119,16 @@ bevy_reflect = { git = "https://github.com/processing/bevy", branch = "main" }
 bevy_time = { git = "https://github.com/processing/bevy", branch = "main" }
 bevy_transform = { git = "https://github.com/processing/bevy", branch = "main" }
 bevy_utils = { git = "https://github.com/processing/bevy", branch = "main" }
+
+# Use our Firewheel fork (upstream 0.15 plus our fixes) so fixes can be upstreamed
+firewheel = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-core = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-graph = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-nodes = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-cpal = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-macros = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-rtaudio = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-symphonium = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
 
 [[example]]
 name = "rectangle"
@@ -167,6 +173,14 @@ path = "examples/pbr.rs"
 [[example]]
 name = "midi"
 path = "examples/midi.rs"
+
+[[example]]
+name = "audio_cube"
+path = "examples/audio_cube.rs"
+
+[[example]]
+name = "audio_modular"
+path = "examples/audio_modular.rs"
 
 [[example]]
 name = "gltf_load"

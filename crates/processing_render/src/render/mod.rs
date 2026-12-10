@@ -26,13 +26,13 @@ use bevy::{
 };
 use command::{Blend, CommandBuffer, DrawCommand, ShapeMode, TextureMode};
 use line::{LineEnd, LineMaterial, LineMaterials, LineMesh};
-use material::{MaterialKey, ProcessingExtendedMaterial};
+use material::{Depth, MaterialKey, ProcessingExtendedMaterial};
 use pool::{DrawCaches, DrawPool, MaterialDesc, PooledDraw, ShapeKey, WireframeKey};
 use primitive::{
     PathSink, ShapeBuilder, TessellationMode, VertexStyle, VertexType, arc_fill, arc_stroke,
     bake_transform, bezier, box_mesh, build_shape_fill, build_shape_lines, build_shape_stroke,
     capsule_mesh, cone_mesh, conical_frustum_mesh, curve, cylinder_mesh, ellipse, empty_mesh, line,
-    plane_mesh, quad, sphere_mesh, tetrahedron_mesh, torus_mesh, triangle,
+    plane_mesh, quad, sort_triangles, sphere_mesh, tetrahedron_mesh, torus_mesh, triangle,
 };
 use style::{Fill, StyleStack};
 use transform::TransformStack;
@@ -97,6 +97,12 @@ struct BatchState {
     current_mesh: Option<Mesh>,
     lines: Option<LineBatch>,
     material_key: Option<MaterialKey>,
+    /// the depth state of the flush
+    depth: Depth,
+    /// the current batch's triangles are sorted along `forward` when it is flushed
+    depth_sort: bool,
+    /// the way the camera looks
+    forward: Vec3,
     draw_index: u32,
     render_layers: RenderLayers,
     graphics_entity: Entity,
@@ -108,14 +114,18 @@ struct LineBatch {
     blend_state: Option<BlendState>,
     opaque: bool,
     perspective: bool,
+    depth: Depth,
 }
 
 impl BatchState {
-    fn new(graphics_entity: Entity, render_layers: RenderLayers) -> Self {
+    fn new(graphics_entity: Entity, render_layers: RenderLayers, forward: Vec3) -> Self {
         Self {
             current_mesh: None,
             lines: None,
             material_key: None,
+            depth: Depth::DEFAULT,
+            depth_sort: false,
+            forward,
             draw_index: 0,
             render_layers,
             graphics_entity,
@@ -194,6 +204,16 @@ pub struct RenderState {
     pub texture_mode: TextureMode,
     /// stroke weight is in world units instead of pixels
     pub stroke_perspective: bool,
+    /// outside the style stack, like P3D's hints; changing it flushes the draws before it
+    pub depth: Depth,
+    /// translucent triangles are drawn back to front
+    pub depth_sort: bool,
+    /// outside the style stack, like P3D; 0 is Catmull-Rom
+    pub curve_tightness: f32,
+    /// this frame's ambient light, in linear color
+    pub ambient: Vec3,
+    /// a light was used this frame; the draws after it are lit
+    pub lit: bool,
 }
 
 impl RenderState {
@@ -207,6 +227,11 @@ impl RenderState {
             shape_normal: None,
             texture_mode: TextureMode::default(),
             stroke_perspective: false,
+            depth: Depth::DEFAULT,
+            depth_sort: false,
+            curve_tightness: 0.0,
+            ambient: Vec3::ZERO,
+            lit: false,
         }
     }
 
@@ -218,6 +243,10 @@ impl RenderState {
         self.shape_normal = None;
         self.texture_mode = TextureMode::default();
         self.stroke_perspective = false;
+        self.depth = Depth::DEFAULT;
+        self.depth_sort = false;
+        self.curve_tightness = 0.0;
+        self.lit = false;
     }
 
     pub fn begin_frame(&mut self) {
@@ -225,6 +254,16 @@ impl RenderState {
         self.style.clear_saved();
         self.shape_builder = None;
         self.clear_depth = true;
+        self.ambient = Vec3::ZERO;
+        self.lit = false;
+    }
+
+    /// The style's material, lit once a light has been used this frame.
+    pub fn material_key(&self) -> MaterialKey {
+        match &self.style.material_key {
+            key @ MaterialKey::Color { .. } if self.lit => key.as_pbr().into(),
+            key => key.clone(),
+        }
     }
 
     pub fn fill_is_transparent(&self) -> bool {
@@ -264,6 +303,7 @@ pub fn flush_draw_commands(
             Option<&RenderTarget>,
             &mut DrawPool,
             &crate::color::ColorMode,
+            &Transform,
         ),
         With<Flush>,
     >,
@@ -304,6 +344,7 @@ pub fn flush_draw_commands(
         target,
         mut pool,
         color_mode,
+        view,
     ) in graphics.iter_mut()
     {
         pool.begin(&mut res.commands, render_layers);
@@ -337,7 +378,11 @@ pub fn flush_draw_commands(
         }
 
         let mut draw_commands = std::mem::take(&mut cmd_buffer.commands);
-        let mut batch = BatchState::new(graphics_entity, render_layers.clone());
+        let mut batch = BatchState::new(
+            graphics_entity,
+            render_layers.clone(),
+            view.forward().as_vec3(),
+        );
         let mut pending = draw_commands.drain(..);
         let mut drained = true;
 
@@ -348,6 +393,7 @@ pub fn flush_draw_commands(
             };
             match cmd {
                 DrawCommand::Light(entity) => {
+                    state.lit = true;
                     if let Ok((light, transform)) = p_lights.get(entity) {
                         let placed = crate::light::place(state.transform.current(), transform);
                         crate::light::spawn_bevy_light(
@@ -358,6 +404,10 @@ pub fn flush_draw_commands(
                             placed,
                         );
                     }
+                }
+                DrawCommand::AmbientLight { color, strength } => {
+                    state.lit = true;
+                    state.ambient += color.to_linear().to_vec3() * strength;
                 }
                 DrawCommand::Fill(color) => {
                     state.style.fill = Fill::Color(in_range(color));
@@ -431,6 +481,15 @@ pub fn flush_draw_commands(
                 DrawCommand::StrokePerspective(perspective) => {
                     state.stroke_perspective = perspective;
                 }
+                DrawCommand::DepthSort(sort) => {
+                    state.depth_sort = sort;
+                }
+                DrawCommand::CurveTightness(tightness) => {
+                    state.curve_tightness = tightness;
+                    if let Some(shape) = &mut state.shape_builder {
+                        shape.curve_tightness = tightness;
+                    }
+                }
                 DrawCommand::NoTexture => {
                     state.style.texture_size = None;
                     match &mut state.style.material_key {
@@ -462,6 +521,7 @@ pub fn flush_draw_commands(
                     }
                 },
                 DrawCommand::Unlit => {
+                    state.lit = false;
                     state.style.material_key = state.style.material_key.as_unlit();
                 }
                 DrawCommand::RectMode(mode) => {
@@ -827,6 +887,7 @@ pub fn flush_draw_commands(
                     y4,
                 } => {
                     let stroke_config = state.style.stroke_config;
+                    let tightness = state.curve_tightness;
                     add_stroke(
                         &mut res,
                         &mut batch,
@@ -842,6 +903,7 @@ pub fn flush_draw_commands(
                                 y3,
                                 x4,
                                 y4,
+                                tightness,
                                 color,
                                 weight,
                                 &stroke_config,
@@ -851,7 +913,7 @@ pub fn flush_draw_commands(
                     );
                 }
                 DrawCommand::BeginShape { kind } => {
-                    state.shape_builder = Some(ShapeBuilder::new(kind));
+                    state.shape_builder = Some(ShapeBuilder::new(kind, state.curve_tightness));
                     state.shape_normal = None;
                 }
                 DrawCommand::ShapeNormal(normal) => {
@@ -1166,6 +1228,7 @@ pub fn flush_draw_commands(
                         color,
                         normal,
                         blend: state.style.blend_state,
+                        depth: state.depth,
                     };
                     match particles_data.raster_draw_entity {
                         Some(e) => {
@@ -1210,7 +1273,8 @@ pub fn flush_draw_commands(
                         match particles_fill_material(
                             &mut res,
                             buf_entity,
-                            &state.style.material_key,
+                            &state.material_key(),
+                            state.depth,
                         ) {
                             Some(h) => h,
                             None => {
@@ -1230,10 +1294,19 @@ pub fn flush_draw_commands(
                                     continue;
                                 };
                                 // a particle's tag is not a fill
-                                material_variant(&mut res, &untyped.0, *blend_state, false)
+                                material_variant(
+                                    &mut res,
+                                    &untyped.0,
+                                    *blend_state,
+                                    state.depth,
+                                    false,
+                                )
                             }
-                            _ => material_key
-                                .to_material(&mut res.materials, sort_bias(batch.draw_index)),
+                            _ => material_key.to_material(
+                                &mut res.materials,
+                                sort_bias(batch.draw_index),
+                                state.depth,
+                            ),
                         }
                     };
 
@@ -1602,6 +1675,11 @@ pub fn flush_draw_commands(
         flush_lines(&mut res, &mut batch);
         draws.pool.end(&mut res.commands);
 
+        let ambient = LinearRgba::from_vec3(state.ambient);
+        res.commands
+            .entity(graphics_entity)
+            .insert(crate::light::ambient(ambient, 1.0));
+
         // a pass cut short by a mid-frame `background()` is wiped by the next one, so it
         // must not reach the window
         camera.output_mode = if presents && drained {
@@ -1661,9 +1739,9 @@ fn spawn_mesh(
                 return;
             };
             takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
-            material_variant(res, &untyped.0, *blend_state, takes_fill)
+            material_variant(res, &untyped.0, *blend_state, batch.depth, takes_fill)
         }
-        _ => key.to_material(&mut res.materials, sort_bias(batch.draw_index)),
+        _ => key.to_material(&mut res.materials, sort_bias(batch.draw_index), batch.depth),
     };
 
     let mut entity = res.commands.spawn((
@@ -1688,11 +1766,14 @@ fn needs_batch(batch: &BatchState, state: &RenderState, material_key: &MaterialK
 fn start_batch(
     res: &mut RenderResources,
     batch: &mut BatchState,
+    state: &RenderState,
     material_key: MaterialKey,
     material_handles: &Query<&UntypedMaterial>,
 ) {
     flush_batch(res, batch, material_handles);
     batch.material_key = Some(material_key);
+    batch.depth = state.depth;
+    batch.depth_sort = state.depth_sort;
     batch.current_mesh = Some(empty_mesh());
 }
 
@@ -1738,7 +1819,7 @@ fn batch_write(
     write: impl FnOnce(&mut Mesh),
 ) {
     if needs_batch(batch, state, &material_key) {
-        start_batch(res, batch, material_key, material_handles);
+        start_batch(res, batch, state, material_key, material_handles);
     }
     let Some(mesh) = batch.current_mesh.as_mut() else {
         return;
@@ -1782,6 +1863,7 @@ fn material_variant(
     res: &mut RenderResources,
     original: &UntypedHandle,
     blend_state: Option<BlendState>,
+    depth: Depth,
     instance_fill: bool,
 ) -> UntypedHandle {
     if let Ok(handle) = original.clone().try_typed::<CustomMaterial>() {
@@ -1790,12 +1872,21 @@ fn material_variant(
         };
         // a material with a blend mode of its own keeps it
         let blend_state = blend_state.filter(|_| material.inherit_blend);
-        if blend_state.is_none() && material.instance_fill == instance_fill {
+        // its own depth settings may move a solid material to the sorted phase
+        let own_depth = material.alpha_mode == AlphaMode::Opaque
+            && material.blend_state.is_none()
+            && (material.depth_test == Some(false) || material.depth_write == Some(false));
+        if blend_state.is_none()
+            && material.instance_fill == instance_fill
+            && depth == Depth::DEFAULT
+            && !own_depth
+        {
             return original.clone();
         }
         let key = VariantKey {
             blend_state,
             instance_fill,
+            depth,
         };
         let variant = res.custom_variants.get(
             &mut res.custom_materials,
@@ -1810,12 +1901,20 @@ fn material_variant(
             return original.clone();
         };
         let blend_state = blend_state.filter(|_| material.extension.inherit_blend);
-        if blend_state.is_none() && material.extension.instance_fill == instance_fill {
+        let extension = &material.extension;
+        let own_depth = material.base.alpha_mode == AlphaMode::Opaque
+            && (extension.depth_test == Some(false) || extension.depth_write == Some(false));
+        if blend_state.is_none()
+            && extension.instance_fill == instance_fill
+            && depth == Depth::DEFAULT
+            && !own_depth
+        {
             return original.clone();
         }
         let key = VariantKey {
             blend_state,
             instance_fill,
+            depth,
         };
         let variant = res.pbr_variants.get(
             &mut res.materials,
@@ -1862,6 +1961,7 @@ fn particles_fill_material(
     res: &mut RenderResources,
     buf_entity: Entity,
     key: &MaterialKey,
+    depth: Depth,
 ) -> Option<bevy::asset::UntypedHandle> {
     use crate::particles::material::{ParticlesExtension, ParticlesMaterial};
 
@@ -1875,7 +1975,7 @@ fn particles_fill_material(
             cull_mode: None,
             ..Default::default()
         },
-        key => key.to_standard_material(),
+        key => key.to_standard_material(depth),
     };
     let handle = res.particles_materials.add(ParticlesMaterial {
         base,
@@ -1922,11 +2022,7 @@ fn material_key_with_colors(state: &RenderState, colors: &[Color]) -> Option<Mat
         return None;
     }
     // vertex colors carry the color
-    let key = material_key_with_color(
-        &state.style.material_key,
-        Color::WHITE,
-        state.style.blend_state,
-    );
+    let key = material_key_with_color(&state.material_key(), Color::WHITE, state.style.blend_state);
     let key = if colors.iter().any(|color| color.alpha() < 1.0) {
         key.transparent()
     } else {
@@ -1937,7 +2033,7 @@ fn material_key_with_colors(state: &RenderState, colors: &[Color]) -> Option<Mat
 
 fn material_key_with_fill(state: &RenderState) -> MaterialKey {
     let color = state.style.fill.color().unwrap_or(Color::WHITE);
-    let key = material_key_with_color(&state.style.material_key, color, state.style.blend_state);
+    let key = material_key_with_color(&state.material_key(), color, state.style.blend_state);
     styled(state, key)
 }
 
@@ -2025,10 +2121,12 @@ fn line_batch<'a>(
     let blend_state = state.style.blend_state;
     let opaque = state.style.opaque;
     let perspective = state.stroke_perspective;
+    let depth = state.depth;
     if batch.lines.as_ref().is_some_and(|lines| {
         lines.blend_state != blend_state
             || lines.opaque != opaque
             || lines.perspective != perspective
+            || lines.depth != depth
     }) {
         flush_lines(res, batch);
     }
@@ -2045,6 +2143,7 @@ fn line_batch<'a>(
         blend_state,
         opaque,
         perspective,
+        depth,
     });
     lines.mesh.set_transform(transform, matrix_scale(transform));
     &mut lines.mesh
@@ -2063,20 +2162,20 @@ fn flush_lines(res: &mut RenderResources, batch: &mut BatchState) {
     batch.draw_index += 1;
 
     let (opaque, blended) = lines.mesh.build();
-    let materials = match lines.blend_state {
-        None => [
+    let materials = if lines.blend_state.is_none() && lines.depth == Depth::DEFAULT {
+        [
             res.line_materials.get(false, lines.perspective),
             res.line_materials.get(true, lines.perspective),
-        ],
-        // a blend mode applies to every segment
-        Some(blend_state) => {
-            let material = res.line_material_assets.add(LineMaterial::new(
-                true,
-                Some(blend_state),
-                lines.perspective,
-            ));
-            [material.clone(), material]
-        }
+        ]
+    } else {
+        // a blend mode or depth state applies to every segment
+        let material = res.line_material_assets.add(LineMaterial::new(
+            true,
+            lines.blend_state,
+            lines.perspective,
+            lines.depth,
+        ));
+        [material.clone(), material]
     };
     for (mesh, material) in [opaque, blended].into_iter().zip(materials) {
         let Some(mesh) = mesh else {
@@ -2105,9 +2204,18 @@ fn flush_batch(
     batch: &mut BatchState,
     material_handles: &Query<&UntypedMaterial>,
 ) {
-    if let Some(mesh) = batch.current_mesh.take()
+    if let Some(mut mesh) = batch.current_mesh.take()
         && !mesh_is_empty(&mesh)
     {
+        let sorted_phase = batch.depth.sorted()
+            || batch.material_key.as_ref().is_some_and(|key| match key {
+                // a sketch's material decides its own blending
+                MaterialKey::Custom { .. } => true,
+                key => key.is_blended(),
+            });
+        if batch.depth_sort && sorted_phase {
+            sort_triangles(&mut mesh, batch.forward);
+        }
         let z_offset = layer_z(batch.draw_index);
         spawn_mesh(res, batch, mesh, z_offset, material_handles);
         batch.draw_index += 1;
@@ -2277,7 +2385,7 @@ fn draw_mesh3d(
 
     let (material, tag) = match color {
         None => (None, None),
-        Some(color) => match &state.style.material_key {
+        Some(color) => match &state.material_key() {
             MaterialKey::Custom { entity, .. } => {
                 let Some(untyped) = material_handles.get(*entity).ok() else {
                     warn!("Custom material entity {:?} not found", entity);
@@ -2285,8 +2393,13 @@ fn draw_mesh3d(
                 };
                 // a particle material reads its tag as a particle index, not a fill
                 let takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
-                let material =
-                    material_variant(res, &untyped.0, state.style.blend_state, takes_fill);
+                let material = material_variant(
+                    res,
+                    &untyped.0,
+                    state.style.blend_state,
+                    state.depth,
+                    takes_fill,
+                );
                 let lines = matches!(draw.paint, MeshPaint::Lines);
                 let tag = if !takes_fill {
                     None
@@ -2324,7 +2437,8 @@ fn draw_mesh3d(
                     _ => None,
                 };
                 // only blended draws need a sort bias
-                let depth_bias = if key.is_blended() {
+                let depth = state.depth;
+                let depth_bias = if key.is_blended() || depth.sorted() {
                     sort_bias(batch.draw_index)
                 } else {
                     0.0
@@ -2334,10 +2448,11 @@ fn draw_mesh3d(
                     base_color: base_color.map(|c| c.to_linear().to_f32_array().map(f32::to_bits)),
                     instance_fill: tag.is_some(),
                     depth_bias: depth_bias.to_bits(),
+                    depth,
                 };
                 let materials = &mut res.materials;
                 let material = draws.caches.materials.get_or_insert_with(desc, || {
-                    let mut base = key.to_standard_material();
+                    let mut base = key.to_standard_material(depth);
                     if let Some(base_color) = base_color {
                         base.base_color = base_color;
                     }
@@ -2346,9 +2461,8 @@ fn draw_mesh3d(
                         .add(ProcessingExtendedMaterial {
                             base,
                             extension: ProcessingMaterial {
-                                blend_state: key.blend_state(),
                                 instance_fill: tag.is_some(),
-                                ..default()
+                                ..key.extension(depth)
                             },
                         })
                         .untyped()
@@ -2360,10 +2474,12 @@ fn draw_mesh3d(
 
     let wireframe = stroke.map(|(topology, (color, weight))| {
         let line_width = if draw.hairline { 1.0 } else { weight };
+        let depth = state.depth;
         let key = WireframeKey {
             color: color.to_linear().to_f32_array().map(f32::to_bits),
             width: line_width.to_bits(),
             topology,
+            depth,
         };
         let materials = &mut res.wireframe_materials;
         draws.caches.wireframes.get_or_insert_with(key, || {
@@ -2371,7 +2487,8 @@ fn draw_mesh3d(
                 color,
                 line_width,
                 topology,
-                xray_mode: false,
+                xray_mode: !depth.test,
+                depth_write: depth.write,
             })
         })
     });

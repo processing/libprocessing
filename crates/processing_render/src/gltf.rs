@@ -403,11 +403,11 @@ pub fn camera(In((gltf_entity, index)): In<(Entity, usize)>, world: &mut World) 
                     graphics::ortho,
                     (
                         graphics_entity,
-                        graphics::OrthoArgs {
+                        graphics::ViewBounds {
                             left: o.area.min.x,
                             right: o.area.max.x,
-                            bottom: -o.area.max.y,
-                            top: -o.area.min.y,
+                            bottom: o.area.min.y,
+                            top: o.area.max.y,
                             near: o.near,
                             far: o.far,
                         },
@@ -470,6 +470,7 @@ fn scene_light_kind(world: &World, entity: Entity) -> Option<LightKind> {
             intensity: light.intensity,
             range: light.range,
             radius: light.radius,
+            falloff_exponent: light.falloff_exponent,
         });
     }
     let light = world.get::<SpotLight>(entity)?;
@@ -478,6 +479,7 @@ fn scene_light_kind(world: &World, entity: Entity) -> Option<LightKind> {
         intensity: light.intensity,
         range: light.range,
         radius: light.radius,
+        falloff_exponent: light.falloff_exponent,
         inner_angle: light.inner_angle,
         outer_angle: light.outer_angle,
     })

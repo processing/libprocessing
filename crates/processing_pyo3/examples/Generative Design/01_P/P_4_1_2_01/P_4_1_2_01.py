@@ -48,7 +48,7 @@ def draw():
     w = int(random(35, 50))
     h = height
 
-    copy(x1, y1, w, h, x2, y2, w, h)  # GAP: copy(sx, sy, sw, sh, dx, dy, dw, dh) of a canvas region onto the canvas itself is missing; copy(src, src_rect=, dst_rect=) needs an Image or offscreen Graphics as src
+    copy(x1, y1, w, h, x2, y2, w, h)
 
 
 def key_released():

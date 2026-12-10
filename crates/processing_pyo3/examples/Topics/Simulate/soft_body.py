@@ -58,7 +58,7 @@ def draw_shape():
         rot_angle += 360.0 / nodes
 
     # draw polygon
-    curve_tightness(organic_constant)  # GAP: no curve_tightness()
+    curve_tightness(organic_constant)
     fill(1.0)
     begin_shape()
     for i in range(nodes):

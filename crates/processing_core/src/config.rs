@@ -5,6 +5,15 @@ use std::collections::HashMap;
 pub enum ConfigKey {
     AssetRootPath,
     LogLevel,
+    /// "true" to enable audio.
+    AudioEnabled,
+    /// Part of a device name, or "default".
+    AudioOutputDevice,
+    /// Part of a device name, "default", or "none" (default).
+    AudioInputDevice,
+    AudioSampleRate,
+    AudioBlockFrames,
+    AudioGraphChannels,
 }
 
 // TODO: Consider Box<dyn Any> instead of String

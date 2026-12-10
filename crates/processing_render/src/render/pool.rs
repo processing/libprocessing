@@ -11,7 +11,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::material::{MaterialKey, UntypedMaterial};
+use super::material::{Depth, MaterialKey, UntypedMaterial};
 use crate::material::custom::CustomMaterial3d;
 use crate::particles::material::ParticlesMaterial;
 use crate::render::material::ProcessingExtendedMaterial;
@@ -207,6 +207,7 @@ pub struct MaterialDesc {
     /// the fill comes from each instance's mesh tag
     pub instance_fill: bool,
     pub depth_bias: u32,
+    pub depth: Depth,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -214,6 +215,7 @@ pub struct WireframeKey {
     pub color: [u32; 4],
     pub width: u32,
     pub topology: WireframeTopology,
+    pub depth: Depth,
 }
 
 /// A unit primitive mesh, keyed by what scaling cannot change.

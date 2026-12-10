@@ -41,8 +41,8 @@ def draw():
 
     # Edge detection should be done on a grayscale image.
     #  Create a copy of the source image, and convert to gray.
-    gray_img = img.copy()  # GAP: Image.copy() (PImage.copy / p5 img.get())
-    gray_img.filter(GRAY)  # GAP: Image.filter(GRAY) (PImage.filter / p5 img.filter)
+    gray_img = img.copy()
+    gray_img.filter(GRAY)
     # gray_img.filter(BLUR)
     gray_px = gray_img.pixels
 

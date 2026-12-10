@@ -48,7 +48,14 @@ impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderLayersManager>()
             .add_systems(First, crate::image::clear_background_blits)
-            .add_systems(PostUpdate, sync_to_surface);
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_to_surface,
+                    cluster_view_range
+                        .before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
+                ),
+            );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,
@@ -154,7 +161,7 @@ pub(crate) const Y_FLIP: Mat4 = Mat4::from_cols(
 );
 
 /// Orthographic projection over a y-down world: `bottom` is the smallest visible y (screen
-/// top), `top` the largest (screen bottom), as in Processing's `ortho(left, right, bottom, top)`.
+/// top), `top` the largest (screen bottom). `ortho()` converts from Processing's bounds.
 #[derive(Debug, Clone, Reflect)]
 pub struct ProcessingProjection {
     pub left: f32,
@@ -267,6 +274,68 @@ impl CameraProjection for ProcessingPerspective {
     }
 }
 
+/// Perspective projection through a window on the near plane, which need not be centered.
+#[derive(Debug, Clone, Reflect)]
+pub struct ProcessingFrustum {
+    pub left: f32,
+    pub right: f32,
+    /// the smallest visible y on the near plane (screen top), as in `ProcessingProjection`
+    pub bottom: f32,
+    pub top: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl CameraProjection for ProcessingFrustum {
+    fn get_clip_from_view(&self) -> Mat4 {
+        let width = self.right - self.left;
+        let height = self.top - self.bottom;
+        // bevy's infinite reverse-z perspective, with the window's offset from the view axis
+        Y_FLIP
+            * Mat4::from_cols(
+                Vec4::new(2.0 * self.near / width, 0.0, 0.0, 0.0),
+                Vec4::new(0.0, 2.0 * self.near / height, 0.0, 0.0),
+                Vec4::new(
+                    (self.right + self.left) / width,
+                    (self.top + self.bottom) / height,
+                    0.0,
+                    -1.0,
+                ),
+                Vec4::new(0.0, 0.0, self.near, 0.0),
+            )
+    }
+
+    fn get_clip_from_view_for_sub(&self, _sub_view: &bevy::camera::SubCameraView) -> Mat4 {
+        // sub-views are not supported on the canvas
+        self.get_clip_from_view()
+    }
+
+    fn update(&mut self, _width: f32, _height: f32) {}
+
+    fn far(&self) -> f32 {
+        self.far
+    }
+
+    fn get_frustum_corners(&self, z_near: f32, z_far: f32) -> [Vec3A; 8] {
+        // order: bottom-right, top-right, top-left, bottom-left for near, then far
+        let corners = |z: f32| {
+            let scale = z.abs() / self.near;
+            let (l, r) = (self.left * scale, self.right * scale);
+            let (b, t) = (self.bottom * scale, self.top * scale);
+            [
+                Vec3A::new(r, b, z),
+                Vec3A::new(r, t, z),
+                Vec3A::new(l, t, z),
+                Vec3A::new(l, b, z),
+            ]
+        };
+        let (near, far) = (corners(z_near), corners(z_far));
+        [
+            near[0], near[1], near[2], near[3], far[0], far[1], far[2], far[3],
+        ]
+    }
+}
+
 pub fn create(
     In((width, height, surface_entity, texture_format)): In<(u32, u32, Entity, TextureFormat)>,
     mut commands: Commands,
@@ -352,6 +421,9 @@ pub fn create(
             dirty: None,
         },
     ));
+    // no ambient light until a sketch asks for one
+    entity_commands.insert(crate::light::ambient(LinearRgba::BLACK, 0.0));
+    entity_commands.insert(bevy::light::cluster::ClusterConfig::default());
 
     if is_hdr {
         entity_commands.insert(Hdr);
@@ -413,6 +485,24 @@ pub fn sync_to_surface(
             "Graphics Readback Buffer",
         )
         .expect("Failed to reallocate readback buffer");
+    }
+}
+
+/// Light clusters span the view's depth range; Bevy's default lags frames behind a new light.
+fn cluster_view_range(
+    mut cameras: Query<
+        (&Projection, &mut bevy::light::cluster::ClusterConfig),
+        (Changed<Projection>, With<Graphics>),
+    >,
+) {
+    use bevy::light::cluster::{ClusterConfig, ClusterFarZMode};
+    for (projection, mut config) in &mut cameras {
+        let far = ClusterFarZMode::Constant(projection.far());
+        if let ClusterConfig::XYZ { z_config, .. } | ClusterConfig::FixedZ { z_config, .. } =
+            &mut *config
+        {
+            z_config.far_z_mode = far;
+        }
     }
 }
 
@@ -549,7 +639,9 @@ pub fn perspective(
     Ok(())
 }
 
-pub struct OrthoArgs {
+/// The edges of the visible volume, for `ortho()` and `frustum()`. As in Processing, `bottom`
+/// and `top` are heights above the view axis: the top of the screen shows y = `-top`.
+pub struct ViewBounds {
     pub left: f32,
     pub right: f32,
     pub bottom: f32,
@@ -561,7 +653,7 @@ pub struct OrthoArgs {
 pub fn ortho(
     In((
         entity,
-        OrthoArgs {
+        ViewBounds {
             left,
             right,
             bottom,
@@ -569,7 +661,7 @@ pub fn ortho(
             near,
             far,
         },
-    )): In<(Entity, OrthoArgs)>,
+    )): In<(Entity, ViewBounds)>,
     mut projections: Query<&mut Projection>,
 ) -> Result<()> {
     let mut projection = projections
@@ -579,11 +671,44 @@ pub fn ortho(
     *projection = Projection::custom(ProcessingProjection {
         left,
         right,
+        bottom: -top,
+        top: -bottom,
+        near,
+        far,
+        fit_canvas: false,
+    });
+
+    Ok(())
+}
+
+pub fn frustum(
+    In((entity, bounds)): In<(Entity, ViewBounds)>,
+    mut projections: Query<&mut Projection>,
+) -> Result<()> {
+    let ViewBounds {
+        left,
+        right,
         bottom,
         top,
         near,
         far,
-        fit_canvas: false,
+    } = bounds;
+    if left == right || bottom == top || near <= 0.0 || far <= near {
+        return Err(ProcessingError::InvalidArgument(
+            "frustum() needs left != right, bottom != top and 0 < near < far".to_string(),
+        ));
+    }
+    let mut projection = projections
+        .get_mut(entity)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?;
+
+    *projection = Projection::custom(ProcessingFrustum {
+        left,
+        right,
+        bottom: -top,
+        top: -bottom,
+        near,
+        far,
     });
 
     Ok(())
@@ -1457,5 +1582,95 @@ mod projection_tests {
             "positive world x must be screen-right, got {right}"
         );
         assert!(ndc(Vec3::new(0.0, 0.0, -10.0)).z > ndc(Vec3::new(0.0, 0.0, -100.0)).z);
+    }
+
+    /// Processing reads `bottom` and `top` as heights above the view axis, in a y-down world.
+    #[test]
+    fn the_top_of_the_screen_shows_minus_top() {
+        let bounds = || ViewBounds {
+            left: -4.0,
+            right: 4.0,
+            bottom: 1.0,
+            top: 3.0,
+            near: 2.0,
+            far: 100.0,
+        };
+        let mut world = World::new();
+        let camera = world.spawn(Projection::default()).id();
+        let mut screen_y = |world: &mut World, y: f32| {
+            let clip = world
+                .get::<Projection>(camera)
+                .unwrap()
+                .get_clip_from_view();
+            let c = clip * Vec4::new(0.0, y, -2.0, 1.0);
+            c.y / c.w
+        };
+
+        world
+            .run_system_cached_with(ortho, (camera, bounds()))
+            .unwrap()
+            .unwrap();
+        assert!((screen_y(&mut world, -3.0) - 1.0).abs() < 1e-5);
+        assert!((screen_y(&mut world, -1.0) + 1.0).abs() < 1e-5);
+
+        world
+            .run_system_cached_with(frustum, (camera, bounds()))
+            .unwrap()
+            .unwrap();
+        assert!((screen_y(&mut world, -3.0) - 1.0).abs() < 1e-5);
+        assert!((screen_y(&mut world, -1.0) + 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_centered_frustum_is_the_perspective_projection() {
+        let fov = std::f32::consts::PI / 3.0;
+        let (near, aspect) = (2.0, 1.5);
+        let half_height = near * (fov / 2.0).tan();
+        let frustum = ProcessingFrustum {
+            left: -half_height * aspect,
+            right: half_height * aspect,
+            bottom: -half_height,
+            top: half_height,
+            near,
+            far: 1000.0,
+        };
+        let perspective = ProcessingPerspective {
+            inner: PerspectiveProjection {
+                fov,
+                aspect_ratio: aspect,
+                near,
+                far: 1000.0,
+                near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -near),
+            },
+            fit_canvas: false,
+        };
+        let difference = frustum.get_clip_from_view() - perspective.get_clip_from_view();
+        assert!(difference.to_cols_array().iter().all(|d| d.abs() < 1e-5));
+    }
+
+    #[test]
+    fn a_frustum_window_fills_the_screen() {
+        let frustum = ProcessingFrustum {
+            left: 1.0,
+            right: 3.0,
+            bottom: -2.0,
+            top: -1.0,
+            near: 4.0,
+            far: 100.0,
+        };
+        let clip = frustum.get_clip_from_view();
+        let ndc = |x: f32, y: f32, scale: f32| {
+            let c = clip * Vec4::new(x * scale, y * scale, -4.0 * scale, 1.0);
+            c.truncate() / c.w
+        };
+        // the window's corners reach the screen's, at any distance; `bottom` is the screen top
+        for scale in [1.0, 7.0] {
+            let top_left = ndc(1.0, -2.0, scale);
+            let bottom_right = ndc(3.0, -1.0, scale);
+            assert!((top_left.truncate() - Vec2::new(-1.0, 1.0)).length() < 1e-5);
+            assert!((bottom_right.truncate() - Vec2::new(1.0, -1.0)).length() < 1e-5);
+        }
+        // reverse-z: the near plane is depth 1
+        assert!((ndc(2.0, -1.5, 1.0).z - 1.0).abs() < 1e-5);
     }
 }
