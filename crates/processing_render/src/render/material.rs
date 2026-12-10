@@ -1,7 +1,7 @@
 use bevy::math::Affine2;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
-use bevy::render::render_resource::BlendState;
+use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 
@@ -39,6 +39,56 @@ pub enum MaterialKey {
         blend_state: Option<BlendState>,
     },
 }
+
+/// How a draw uses the depth buffer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Depth {
+    pub test: bool,
+    pub write: bool,
+}
+
+impl Default for Depth {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl Depth {
+    pub const DEFAULT: Depth = Depth {
+        test: true,
+        write: true,
+    };
+
+    /// Whether the draw must come after the ones that write depth, in order.
+    pub fn sorted(self) -> bool {
+        !self.test || !self.write
+    }
+
+    /// Fills in the settings a material has not made; true when the result is sorted.
+    pub(crate) fn apply(self, test: &mut Option<bool>, write: &mut Option<bool>) -> bool {
+        if !self.test {
+            test.get_or_insert(false);
+        }
+        if !self.write {
+            write.get_or_insert(false);
+        }
+        *test == Some(false) || *write == Some(false)
+    }
+}
+
+/// Replaces what is behind it: a solid draw in the sorted phase.
+pub(crate) const SOLID: BlendState = BlendState {
+    color: BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::Zero,
+        operation: BlendOperation::Add,
+    },
+    alpha: BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+};
 
 /// The alpha mode for a blend equation, or for a translucent color without one.
 pub(crate) fn blended_alpha_mode(blend_state: Option<BlendState>, translucent: bool) -> AlphaMode {
@@ -312,7 +362,18 @@ impl MaterialKey {
         }
     }
 
-    pub(super) fn to_standard_material(&self) -> StandardMaterial {
+    /// The pipeline state a draw with `depth` asks of the material extension.
+    pub(super) fn extension(&self, depth: Depth) -> ProcessingMaterial {
+        let solid = depth.sorted() && !self.is_blended();
+        ProcessingMaterial {
+            blend_state: self.blend_state().or(solid.then_some(SOLID)),
+            depth_test: (!depth.test).then_some(false),
+            depth_write: (!depth.write).then_some(false),
+            ..default()
+        }
+    }
+
+    pub(super) fn to_standard_material(&self, depth: Depth) -> StandardMaterial {
         match self {
             MaterialKey::Color {
                 transparent,
@@ -325,7 +386,7 @@ impl MaterialKey {
                 cull_mode: None,
                 base_color_texture: background_image.clone(),
                 uv_transform: *uv_transform,
-                alpha_mode: blended_alpha_mode(*blend_state, *transparent),
+                alpha_mode: blended_alpha_mode(*blend_state, *transparent || depth.sorted()),
                 ..default()
             },
             MaterialKey::Pbr {
@@ -350,7 +411,10 @@ impl MaterialKey {
                     unlit: false,
                     cull_mode: None,
                     double_sided: *two_sided,
-                    alpha_mode: blended_alpha_mode(*blend_state, albedo[3] < 255 || *transparent),
+                    alpha_mode: blended_alpha_mode(
+                        *blend_state,
+                        albedo[3] < 255 || *transparent || depth.sorted(),
+                    ),
                     perceptual_roughness: *roughness as f32 / 255.0,
                     metallic: *metallic as f32 / 255.0,
                     emissive: LinearRgba::new(
@@ -372,16 +436,13 @@ impl MaterialKey {
         &self,
         materials: &mut ResMut<Assets<ProcessingExtendedMaterial>>,
         depth_bias: f32,
+        depth: Depth,
     ) -> UntypedHandle {
-        let blend_state = self.blend_state();
-        let mut base = self.to_standard_material();
+        let mut base = self.to_standard_material(depth);
         base.depth_bias = depth_bias;
         let extended = ProcessingExtendedMaterial {
             base,
-            extension: ProcessingMaterial {
-                blend_state,
-                ..default()
-            },
+            extension: self.extension(depth),
         };
         materials.add(extended).untyped()
     }

@@ -1845,6 +1845,21 @@ pub mod processing_py {
 
     #[allow(clippy::too_many_arguments)]
     #[pyfunction]
+    #[pyo3(pass_module)]
+    fn frustum(
+        module: &Bound<'_, PyModule>,
+        left: f32,
+        right: f32,
+        bottom: f32,
+        top: f32,
+        near: f32,
+        far: f32,
+    ) -> PyResult<()> {
+        graphics!(module).frustum(left, right, bottom, top, near, far)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyfunction]
     #[pyo3(pass_module, signature = (left=None, right=None, bottom=None, top=None, near=None, far=None))]
     fn ortho(
         module: &Bound<'_, PyModule>,
@@ -2674,6 +2689,30 @@ pub mod processing_py {
     #[pyo3(pass_module)]
     fn hint(module: &Bound<'_, PyModule>, which: &str) -> PyResult<()> {
         graphics!(module).hint(which)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (value=true, /))]
+    fn depth_test(module: &Bound<'_, PyModule>, value: bool) -> PyResult<()> {
+        graphics!(module).depth_test(value)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (value=true, /))]
+    fn depth_sort(module: &Bound<'_, PyModule>, value: bool) -> PyResult<()> {
+        graphics!(module).depth_sort(value)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (value=true, /))]
+    fn depth_write(module: &Bound<'_, PyModule>, value: bool) -> PyResult<()> {
+        graphics!(module).depth_write(value)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn curve_tightness(module: &Bound<'_, PyModule>, tightness: f32) -> PyResult<()> {
+        graphics!(module).curve_tightness(tightness)
     }
 
     #[pyfunction]

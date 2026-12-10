@@ -937,6 +937,73 @@ pub fn graphics_perspective(
     })
 }
 
+/// Whether the draws that follow are hidden by what is in front of them.
+pub fn graphics_depth_test(graphics_entity: Entity, value: bool) -> error::Result<()> {
+    graphics_set_depth(graphics_entity, |depth| &mut depth.test, value)
+}
+
+/// Whether the draws that follow hide what is drawn behind them afterwards.
+pub fn graphics_depth_write(graphics_entity: Entity, value: bool) -> error::Result<()> {
+    graphics_set_depth(graphics_entity, |depth| &mut depth.write, value)
+}
+
+fn graphics_set_depth(
+    graphics_entity: Entity,
+    field: fn(&mut render::material::Depth) -> &mut bool,
+    value: bool,
+) -> error::Result<()> {
+    app_mut(|app| {
+        let mut state = app
+            .world_mut()
+            .get_mut::<render::RenderState>(graphics_entity)
+            .ok_or(error::ProcessingError::GraphicsNotFound)?;
+        if *field(&mut state.depth) == value {
+            return Ok(());
+        }
+        // the draws so far keep the depth state they were made with
+        graphics::flush_pending(app, graphics_entity)?;
+        if let Some(mut state) = app
+            .world_mut()
+            .get_mut::<render::RenderState>(graphics_entity)
+        {
+            *field(&mut state.depth) = value;
+        }
+        Ok(())
+    })
+}
+
+/// A perspective view through the window `left..right`, `bottom..top` at distance `near`.
+#[allow(clippy::too_many_arguments)]
+pub fn graphics_frustum(
+    graphics_entity: Entity,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> error::Result<()> {
+    app_mut(|app| {
+        flush(app, graphics_entity)?;
+        app.world_mut()
+            .run_system_cached_with(
+                graphics::frustum,
+                (
+                    graphics_entity,
+                    graphics::ViewBounds {
+                        left,
+                        right,
+                        bottom,
+                        top,
+                        near,
+                        far,
+                    },
+                ),
+            )
+            .unwrap()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn graphics_ortho(
     graphics_entity: Entity,
@@ -954,7 +1021,7 @@ pub fn graphics_ortho(
                 graphics::ortho,
                 (
                     graphics_entity,
-                    graphics::OrthoArgs {
+                    graphics::ViewBounds {
                         left,
                         right,
                         bottom,
@@ -2164,6 +2231,14 @@ pub fn material_set_depth_write(entity: Entity, value: bool) -> error::Result<()
     app_mut(|app| {
         app.world_mut()
             .run_system_cached_with(material::set_depth_write, (entity, value))
+            .unwrap()
+    })
+}
+
+pub fn material_set_depth_test(entity: Entity, value: bool) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(material::set_depth_test, (entity, value))
             .unwrap()
     })
 }

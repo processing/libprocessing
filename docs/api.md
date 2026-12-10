@@ -34,6 +34,20 @@ rendering texture that the camera draws to (`ViewTarget`), which is not typicall
 For consistency, all image functions should accept a graphics object, although its internal image representation is 
 not guaranteed to be the same as a user-created image.
 
+`depth_test(False)` draws the shapes that follow over everything already drawn, whatever is in front of them, and
+`depth_write(False)` lets shapes drawn later cover them; Processing's `hint()` names for both work too. Neither is
+saved by `push()`. Changing either one renders what was drawn so far, so shapes are drawn in the order of the calls
+around a change. A material has the same two settings, which win over these; a material that sets one is drawn after
+the shapes that write depth.
+
+Translucent shapes blend correctly only when drawn back to front. Separate draws are ordered that way already;
+`depth_sort()` (Processing's `hint(ENABLE_DEPTH_SORT)`) also orders the triangles of shapes that were batched into one
+draw, which costs a sort every frame.
+
+`frustum(left, right, bottom, top, near, far)` is a perspective view through that window at distance `near`; the
+window does not have to be centered, which is how a large image is rendered in tiles. As in Processing, the `bottom` and `top` of
+`ortho()` and `frustum()` are heights above the view axis, so the top of the screen shows y = `-top`.
+
 ### Light
 
 `directional_light`, `point_light` and `spot_light` add a light to the frame. `create_directional_light`,

@@ -144,6 +144,7 @@ fn apply_kwargs(entity: Entity, kwargs: &Bound<'_, PyDict>) -> PyResult<()> {
             "unlit" => material_set_unlit(entity, py_truthy(&value)?).map_err(rt)?,
             "double_sided" => material_set_double_sided(entity, py_truthy(&value)?).map_err(rt)?,
             "depth_write" => material_set_depth_write(entity, py_truthy(&value)?).map_err(rt)?,
+            "depth_test" => material_set_depth_test(entity, py_truthy(&value)?).map_err(rt)?,
             _ => {
                 let v = py_to_shader_value(&value)?;
                 material_set(entity, &name, v).map_err(rt)?;
@@ -218,6 +219,11 @@ impl Material {
     #[pyo3(signature = (value=true, /))]
     pub fn depth_write(&self, value: bool) -> PyResult<()> {
         material_set_depth_write(self.entity, value).map_err(rt)
+    }
+
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_test(&self, value: bool) -> PyResult<()> {
+        material_set_depth_test(self.entity, value).map_err(rt)
     }
 
     /// How it combines with what's behind it (`OPAQUE`, `BLEND`, `ADD`, a custom `BlendMode`,

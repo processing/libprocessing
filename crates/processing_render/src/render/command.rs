@@ -723,6 +723,10 @@ pub enum DrawCommand {
     ShapeNormal(Vec3),
     /// Whether stroke weight is in world units and shrinks with distance.
     StrokePerspective(bool),
+    /// Whether translucent shapes are sorted back to front, triangle by triangle.
+    DepthSort(bool),
+    /// How tightly `curve()` and curve vertices fit their points; 0 is Catmull-Rom.
+    CurveTightness(f32),
     TextureMode(TextureMode),
     BeginContour,
     EndContour,
