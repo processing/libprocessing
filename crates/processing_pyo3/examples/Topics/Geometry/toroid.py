@@ -49,13 +49,13 @@ def setup():
 
 def draw():
     # basic lighting setup
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.2, 0.25, 0.16)
     # 2 rendering styles
     # wireframe or solid
     if is_wire_frame:
         stroke(1.0, 1.0, 0.59)
-        no_fill()  # GAP: stroke()/no_fill() wireframe outline on draw_geometry
+        no_fill()
     else:
         no_stroke()
         fill(0.59, 0.76, 0.49)
@@ -118,7 +118,7 @@ def build_toroid():
 # Adds a flat-shaded triangle: lit geometry needs a normal per vertex
 def add_triangle(g, a, b, c):
     n = (b - a).cross(c - a)
-    n.normalize()
+    n = n.normalized()
     g.normal(n.x, n.y, n.z)
     g.vertex(a.x, a.y, a.z)
     g.vertex(b.x, b.y, b.z)

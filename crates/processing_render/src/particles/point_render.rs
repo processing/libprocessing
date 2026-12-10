@@ -1,4 +1,3 @@
-use bevy::asset::embedded_asset;
 use bevy::camera::visibility::{self, VisibilityClass};
 use bevy::core_pipeline::core_3d::{
     CORE_3D_DEPTH_FORMAT, Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey, Transparent3d,
@@ -39,14 +38,17 @@ use bevy::shader::Shader;
 use bevy::render::storage::ShaderBuffer;
 
 use crate::geometry::Topology;
+use crate::render::material::Depth;
 
 const SURFACE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("e27c1f90-5ab3-4d6e-b148-9f03c6d7a251");
 
 pub struct ParticlesPointRenderPlugin;
 
 impl Plugin for ParticlesPointRenderPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "point.wgsl");
+        crate::internal_shader!(app, SHADER, "point.wesl");
         app.add_plugins(ExtractComponentPlugin::<ParticleRasterDraw>::default());
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -73,6 +75,7 @@ impl Plugin for ParticlesPointRenderPlugin {
 #[derive(Component, Clone, ExtractComponent)]
 #[require(VisibilityClass)]
 #[component(on_add = visibility::add_visibility_class::<ParticleRasterDraw>)]
+#[extract_app(RenderApp)]
 pub struct ParticleRasterDraw {
     pub position: Handle<ShaderBuffer>,
     pub count: u32,
@@ -83,6 +86,7 @@ pub struct ParticleRasterDraw {
     pub normal: Option<Handle<ShaderBuffer>>,
     /// The sketch's blend mode at draw time (`None` = opaque).
     pub blend: Option<BlendState>,
+    pub depth: Depth,
 }
 
 #[derive(Resource)]
@@ -101,6 +105,7 @@ struct RasterKey {
     has_color: bool,
     has_normal: bool,
     blend: Option<BlendState>,
+    depth: Depth,
     format: TextureFormat,
 }
 
@@ -142,10 +147,13 @@ impl Specializer<RenderPipeline> for RasterSpecializer {
             target.format = key.format;
             target.blend = key.blend;
         }
-        if key.blend.is_some()
-            && let Some(depth) = descriptor.depth_stencil.as_mut()
-        {
-            depth.depth_write_enabled = Some(false);
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            if key.blend.is_some() || key.depth.sorted() {
+                depth.depth_write_enabled = Some(false);
+            }
+            if !key.depth.test {
+                depth.depth_compare = Some(CompareFunction::Always);
+            }
         }
         Ok(key)
     }
@@ -154,9 +162,7 @@ impl Specializer<RenderPipeline> for RasterSpecializer {
 impl FromWorld for ParticleRasterPipeline {
     fn from_world(world: &mut World) -> Self {
         let render_device = world.resource::<RenderDevice>().clone();
-        let asset_server = world.resource::<AssetServer>();
-        let shader: Handle<Shader> =
-            asset_server.load("embedded://processing_render/particles/point.wgsl");
+        let shader = SHADER;
 
         let view_entries: Vec<_> = BindGroupLayoutEntries::single(
             ShaderStages::VERTEX,
@@ -347,7 +353,9 @@ fn queue_particle_raster(
 
             let draw = raster_draws.get(*render_entity).ok();
             let topology = draw.map(|d| d.topology).unwrap_or(Topology::PointList);
-            let blended = draw.is_some_and(|d| d.blend.is_some());
+            let depth = draw.map(|d| d.depth).unwrap_or_default();
+            // the sorted phase, after the draws that write depth
+            let blended = draw.is_some_and(|d| d.blend.is_some()) || depth.sorted();
             let indexed = draw.is_some_and(|d| d.index.is_some());
 
             let Ok(pipeline_id) = pipeline.variants.specialize(
@@ -358,6 +366,7 @@ fn queue_particle_raster(
                     has_color: draw.is_some_and(|d| d.color.is_some()),
                     has_normal: draw.is_some_and(|d| d.normal.is_some()),
                     blend: draw.and_then(|d| d.blend),
+                    depth,
                     format: view.target_format,
                 },
             ) else {
@@ -395,7 +404,7 @@ fn queue_particle_raster(
                         slabs: MeshSlabs::default(),
                     },
                     Opaque3dBinKey {
-                        asset_id: AssetId::<Mesh>::invalid().untyped(),
+                        asset_id: AssetId::<Mesh>::default().untyped(),
                     },
                     (*render_entity, *main_entity),
                     InputUniformIndex::default(),

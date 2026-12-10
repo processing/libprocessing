@@ -40,14 +40,18 @@ def setup():
 
 def draw():
     # ambient(80); lights()
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.0)
 
     translate(0, 0, 200)
     arcball.run()
 
     translate(model_shift.x, model_shift.y, model_shift.z)
-    no_stroke()
+    if render_mode == 0:
+        # Lines take the stroke color, multiplied by the vertex colors
+        stroke(1.0)
+    else:
+        no_stroke()
     for i in range(len(models)):
         draw_geometry(models[i])
 
@@ -83,7 +87,7 @@ class Arcball:
 
     def mouse_pressed(self):
         self.v_down = self.mouse_to_sphere(mouse_x, mouse_y)
-        self.q_down.set(self.q_now)
+        self.q_down = self.q_now.copy()
         self.q_drag.reset()
 
     def mouse_dragged(self):
@@ -106,7 +110,7 @@ class Arcball:
 
         m = v.x * v.x + v.y * v.y
         if m > 1.0:
-            v.normalize()
+            v = v.normalized()
         else:
             v.z = sqrt(1.0 - m)
 
@@ -114,7 +118,7 @@ class Arcball:
 
     def constrain_vector(self, vector, axis):
         res = vector - axis * axis.dot(vector)
-        res.normalize()
+        res = res.normalized()
         return res
 
     def apply_quat_2_matrix(self, q):
@@ -285,7 +289,9 @@ class BSpline(Spline):
 
     # Gets n-th control point.
     def get_c_point(self, n, p):
-        p.set(self.bspline_c_points[n][0], self.bspline_c_points[n][1], self.bspline_c_points[n][2])
+        p.x = self.bspline_c_points[n][0]
+        p.y = self.bspline_c_points[n][1]
+        p.z = self.bspline_c_points[n][2]
 
     # Replaces the current B-spline control points(0, 1, 2) with(1, 2, 3). This
     # is used when a new spline is to be joined to the recently drawn.
@@ -311,11 +317,15 @@ class BSpline(Spline):
 
     def feval(self, t, p):
         self.eval_point(t)
-        p.set(self.pt[0], self.pt[1], self.pt[2])
+        p.x = self.pt[0]
+        p.y = self.pt[1]
+        p.z = self.pt[2]
 
     def deval(self, t, d):
         self.eval_tangent(t)
-        d.set(self.tg[0], self.tg[1], self.tg[2])
+        d.x = self.tg[0]
+        d.y = self.tg[1]
+        d.z = self.tg[2]
 
     def feval_x(self, t):
         self.eval_point(t)
@@ -462,7 +472,7 @@ def create_ribbon_model(residues, trj):
         for line in (vertices0, vertices1, vertices2):
             model = create_geometry(topology=LINE_STRIP)
             for pos_vec in line:
-                model.color(ribbon_color.r, ribbon_color.g, ribbon_color.b, ribbon_color.a)
+                model.color(ribbon_color)
                 model.vertex(pos_vec.x, pos_vec.y, pos_vec.z)
             trj.append(model)
     else:
@@ -473,7 +483,7 @@ def create_ribbon_model(residues, trj):
         for i in range(len(vertices)):
             pos_vec = vertices[i]
             norm_vec = normals[i]
-            model.color(ribbon_color.r, ribbon_color.g, ribbon_color.b, ribbon_color.a)
+            model.color(ribbon_color)
             model.normal(-norm_vec.x, -norm_vec.y, -norm_vec.z)
             model.vertex(pos_vec.x, pos_vec.y, pos_vec.z)
         trj.append(model)
@@ -648,17 +658,17 @@ def generate_flat_ribbon(vertices, normals):
 
     # The normal is calculated.
     normal1 = transversal.cross(tangent)
-    normal1.normalize()
+    normal1 = normal1.normalized()
 
     for ui in range(1, 11):
         if ui % uspacing == 0:
             u = 0.1 * ui
 
             # The geometry of the previous iteration is saved.
-            sid1_point0.set(sid1_point1)
-            cent_point0.set(cent_point1)
-            sid2_point0.set(sid2_point1)
-            normal0.set(normal1)
+            sid1_point0 = sid1_point1.copy()
+            cent_point0 = cent_point1.copy()
+            sid2_point0 = sid2_point1.copy()
+            normal0 = normal1.copy()
 
             # The new geometry is generated.
             spline_side1.feval(u, sid1_point1)
@@ -671,7 +681,7 @@ def generate_flat_ribbon(vertices, normals):
             transversal = sid1_point1 - sid2_point1
             # The normal is calculated.
             normal1 = transversal.cross(tangent)
-            normal1.normalize()
+            normal1 = normal1.normalized()
 
             # The (Sid1Point0, Sid1Point1, CentPoint1) triangle is added.
             vertices.append(cent_point1.copy())
@@ -729,6 +739,7 @@ def shift_control_points():
 
 # Adds a new control point to the arrays CPCenter, CPRight and CPLeft
 def add_control_points(ca0, ox0, ca1, ss, handness):
+    global flip_test_v
     a = ca1 - ca0
     b = ox0 - ca0
 
@@ -740,13 +751,13 @@ def add_control_points(ca0, ox0, ca1, ss, handness):
     d = c.cross(a)
 
     # Normalizing vectors.
-    c.normalize()
-    d.normalize()
+    c = c.normalized()
+    d = d.normalized()
 
     # Flipping test (to avoid self crossing in the strands).
     if ss != HELIX and 90.0 < degrees(Vec3.angle_between(flip_test_v, d)):
         # Flip detected. The plane vector is inverted.
-        d.mult(-1.0)
+        d *= -1.0
 
     # The central control point is constructed.
     cpt0 = linear_comb(0.5, ca0, 0.5, ca1)
@@ -768,17 +779,18 @@ def add_control_points(ca0, ox0, ca1, ss, handness):
     spline_side2.set_c_point(3, cpt2)
 
     # Saving the plane vector (for the flipping test in the next call).
-    flip_test_v.set(d)
+    flip_test_v = d.copy()
 
 
 def construct_control_points(residues, res, ss, handness):
+    global flip_test_v
     p1 = Vec3()
     p2 = Vec3()
     p3 = Vec3()
 
     if res == 0:
         # The control points 2 and 3 are created.
-        flip_test_v.set(0, 0, 0)
+        flip_test_v = Vec3(0, 0, 0)
 
         res0 = residues[res]
         res1 = residues[res + 1]

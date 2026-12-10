@@ -32,7 +32,7 @@ fn sketch() -> error::Result<()> {
         (200.0, 200.0, Color::srgb(0.95, 0.85, 0.2)),
     ];
     let threshold = filter_threshold()?;
-    filter_set(threshold, "cutoff", ShaderValue::Float(0.5))?;
+    filter_set(threshold, "level", ShaderValue::Float(0.5))?;
     let posterize = filter_posterize()?;
     filter_set(posterize, "levels", ShaderValue::UInt(4))?;
     let blur = filter_blur()?;

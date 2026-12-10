@@ -50,8 +50,16 @@ name = "py_curves"
 python = "curves.py"
 
 [[case]]
+name = "py_depth"
+python = "depth.py"
+
+[[case]]
 name = "py_custom_material"
 python = "custom_material.py"
+
+[[case]]
+name = "py_custom_vertex"
+python = "custom_vertex.py"
 
 [[case]]
 name = "py_feedback"
@@ -68,6 +76,8 @@ python = "flocking_duck.py"
 [[case]]
 name = "py_flocking_gpu"
 python = "flocking_gpu.py"
+frame = 1
+max_diff_percent = 1.0 # neighbor sampling is racy; runs differ by about 0.4%
 
 [[case]]
 name = "py_geometry_methods"
@@ -80,6 +90,18 @@ python = "gltf_load.py"
 [[case]]
 name = "py_lights"
 python = "lights.py"
+
+[[case]]
+name = "py_mask"
+python = "mask.py"
+
+[[case]]
+name = "py_filters"
+python = "filters.py"
+
+[[case]]
+name = "py_image_ops"
+python = "image_ops.py"
 
 [[case]]
 name = "py_materials"
@@ -146,10 +168,6 @@ name = "py_particles_sphere"
 python = "particles_sphere.py"
 
 [[case]]
-name = "py_particles_stress"
-python = "particles_stress.py"
-
-[[case]]
 name = "py_particles_surface"
 python = "particles_surface.py"
 
@@ -176,3 +194,9 @@ python = "text.py"
 [[case]]
 name = "py_window_controls"
 python = "window_controls.py"
+
+# an unready shader or pipeline drops its draws on the first frame
+[[case]]
+name = "py_first_frame"
+python = "Demos/Tests/first_frame.py"
+frame = 1

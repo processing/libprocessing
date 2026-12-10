@@ -36,7 +36,7 @@ def setup():
 
 def draw():
     global angle
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.0)
     # Setup the scene
     rotate_y(angle)
@@ -69,13 +69,13 @@ class Planet:
     # Newton's 2nd Law (F = M*A) applied
     def apply_force(self, force):
         f = force / self.mass
-        self.acceleration.add(f)
+        self.acceleration += f
 
     # Our motion algorithm (aka Euler Integration)
     def update(self):
-        self.velocity.add(self.acceleration)  # Velocity changes according to acceleration
-        self.position.add(self.velocity)  # position changes according to velocity
-        self.acceleration.mult(0)
+        self.velocity += self.acceleration  # Velocity changes according to acceleration
+        self.position += self.velocity  # position changes according to velocity
+        self.acceleration *= 0
 
     # Draw the Planet
     def display(self):
@@ -99,7 +99,7 @@ class Sun:
         d = force.mag()  # Distance between objects
         d = constrain(d, 5.0, 25.0)  # Limiting the distance to eliminate "extreme" results for very close or very far objects
         strength = (self.G * self.mass * m.mass) / (d * d)  # Calculate gravitional force magnitude
-        force.set_mag(strength)  # Get force vector --> magnitude * direction
+        force = force.with_mag(strength)  # Get force vector --> magnitude * direction
         return force
 
     # Draw Sun

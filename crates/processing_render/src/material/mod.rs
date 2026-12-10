@@ -2,7 +2,8 @@ pub mod custom;
 pub mod pbr;
 
 use crate::compute;
-use crate::render::material::UntypedMaterial;
+use crate::render::command::Blend;
+use crate::render::material::{SOLID, UntypedMaterial, blended_alpha_mode};
 use crate::shader_value::ShaderValue;
 use bevy::material::descriptor::RenderPipelineDescriptor;
 use bevy::material::specialize::SpecializedMeshPipelineError;
@@ -11,15 +12,26 @@ use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
 };
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, BlendState, Face};
+use bevy::render::render_resource::{AsBindGroup, BlendState, CompareFunction, Face};
 use bevy::shader::ShaderRef;
 use bevy_naga_reflect::reflect::ParameterCategory;
 use processing_core::error::{self, ProcessingError};
+
+/// The mesh vertex stage that reads the per-instance fill.
+pub(crate) const PROCESSING_VERTEX_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("6f1f3c1e-2b7a-4d0e-9a53-8c2f4be7a901");
+
+/// The fragment stage of a custom material that has none.
+pub(crate) const PROCESSING_FRAGMENT_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("0b9d7c52-41e6-4f3a-8d27-5a1c9e6f2b04");
 
 pub struct ProcessingMaterialPlugin;
 
 impl Plugin for ProcessingMaterialPlugin {
     fn build(&self, app: &mut App) {
+        crate::internal_shader!(app, PROCESSING_VERTEX_SHADER, "vertex.wesl");
+        crate::internal_shader!(app, PROCESSING_FRAGMENT_SHADER, "fragment.wesl");
+        app.init_resource::<custom::Variants<PbrMaterial>>();
         app.add_plugins(bevy::pbr::MaterialPlugin::<
             ExtendedMaterial<StandardMaterial, ProcessingMaterial>,
         >::default());
@@ -52,8 +64,8 @@ pub fn create_pbr(
             ..default()
         },
         extension: ProcessingMaterial {
-            blend_state: None,
-            depth_write: None,
+            inherit_blend: true,
+            ..default()
         },
     });
     commands.spawn(UntypedMaterial(handle.untyped())).id()
@@ -187,36 +199,37 @@ fn edit_material(
     Err(ProcessingError::MaterialNotFound)
 }
 
-fn resolve_alpha_mode(mode: u8, cutoff: f32) -> error::Result<AlphaMode> {
-    Ok(match mode {
-        0 => AlphaMode::Opaque,
-        1 => AlphaMode::Mask(cutoff),
-        2 => AlphaMode::Blend,
-        3 => AlphaMode::Premultiplied,
-        4 => AlphaMode::Add,
-        5 => AlphaMode::Multiply,
-        _ => {
-            return Err(ProcessingError::InvalidArgument(format!(
-                "unknown alpha_mode value: {mode}"
-            )));
-        }
-    })
-}
-
 fn set_base_double_sided(base: &mut StandardMaterial, value: bool) {
     base.double_sided = value;
     base.cull_mode = if value { None } else { Some(Face::Back) };
 }
 
-pub fn set_alpha_mode(
-    In((entity, mode, cutoff)): In<(Entity, u8, f32)>,
+/// Changes a copy of a built-in material into what a draw needs.
+pub(crate) fn apply_pbr_variant(material: &mut PbrMaterial, key: custom::VariantKey) {
+    material.extension.instance_fill = key.instance_fill;
+    // without a blend mode to follow, the material keeps its own
+    if key.blend_state.is_some() {
+        material.extension.blend_state = key.blend_state;
+        material.base.alpha_mode = blended_alpha_mode(key.blend_state, false);
+    }
+    let extension = &mut material.extension;
+    let sorted = key
+        .depth
+        .apply(&mut extension.depth_test, &mut extension.depth_write);
+    if sorted && material.base.alpha_mode == AlphaMode::Opaque {
+        material.base.alpha_mode = AlphaMode::Blend;
+        extension.blend_state.get_or_insert(SOLID);
+    }
+}
+
+/// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
+pub fn set_mask(
+    In((entity, cutoff)): In<(Entity, Option<f32>)>,
     material_handles: Query<&UntypedMaterial>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
-    let alpha_mode = resolve_alpha_mode(mode, cutoff)?;
-    let opaque = matches!(alpha_mode, AlphaMode::Opaque);
     edit_material(
         entity,
         &material_handles,
@@ -225,18 +238,11 @@ pub fn set_alpha_mode(
         &mut custom,
         |m| {
             match m {
-                MaterialMut::Pbr(mat) => {
-                    mat.base.alpha_mode = alpha_mode;
-                    if opaque {
-                        mat.extension.blend_state = None;
-                    }
-                }
-                MaterialMut::Particles(mat) => mat.base.alpha_mode = alpha_mode,
+                MaterialMut::Pbr(mat) => mat.base.alpha_cutoff = cutoff,
+                MaterialMut::Particles(mat) => mat.base.alpha_cutoff = cutoff,
                 MaterialMut::Custom(mat) => {
-                    mat.alpha_mode = alpha_mode;
-                    if opaque {
-                        mat.blend_state = None;
-                    }
+                    mat.mask = cutoff;
+                    custom::apply_mask(mat);
                 }
             }
             Ok(())
@@ -327,8 +333,8 @@ pub fn set_depth_write(
     )
 }
 
-pub fn set_custom_blend(
-    In((entity, blend)): In<(Entity, BlendState)>,
+pub fn set_depth_test(
+    In((entity, value)): In<(Entity, bool)>,
     material_handles: Query<&UntypedMaterial>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
@@ -342,16 +348,52 @@ pub fn set_custom_blend(
         &mut custom,
         |m| match m {
             MaterialMut::Pbr(mat) => {
-                mat.extension.blend_state = Some(blend);
-                mat.base.alpha_mode = AlphaMode::Blend;
+                mat.extension.depth_test = Some(value);
                 Ok(())
             }
             MaterialMut::Particles(_) => Err(ProcessingError::InvalidArgument(
-                "custom blend is not yet configurable on particle materials".to_string(),
+                "depth-test is not yet configurable on particle materials".to_string(),
             )),
             MaterialMut::Custom(mat) => {
-                mat.blend_state = Some(blend);
-                mat.alpha_mode = AlphaMode::Blend;
+                mat.depth_test = Some(value);
+                Ok(())
+            }
+        },
+    )
+}
+
+/// How a material combines with what is behind it; `None` follows the current blend mode.
+pub fn set_blend_mode(
+    In((entity, blend)): In<(Entity, Option<Blend>)>,
+    material_handles: Query<&UntypedMaterial>,
+    mut pbr: ResMut<Assets<PbrMaterial>>,
+    mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
+    mut custom: ResMut<Assets<custom::CustomMaterial>>,
+) -> error::Result<()> {
+    let blend_state = match blend {
+        Some(Blend::Equation(blend_state)) => Some(blend_state),
+        Some(Blend::Opaque) | None => None,
+    };
+    edit_material(
+        entity,
+        &material_handles,
+        &mut pbr,
+        &mut particles,
+        &mut custom,
+        |m| match m {
+            MaterialMut::Pbr(mat) => {
+                mat.extension.inherit_blend = blend.is_none();
+                mat.extension.blend_state = blend_state;
+                mat.base.alpha_mode = blended_alpha_mode(blend_state, false);
+                Ok(())
+            }
+            MaterialMut::Particles(_) => Err(ProcessingError::InvalidArgument(
+                "a blend mode is not yet configurable on particle materials".to_string(),
+            )),
+            MaterialMut::Custom(mat) => {
+                mat.inherit_blend = blend.is_none();
+                mat.blend_state = blend_state;
+                mat.alpha_mode = blended_alpha_mode(blend_state, false);
                 Ok(())
             }
         },
@@ -386,7 +428,12 @@ pub fn destroy(
 #[bind_group_data(ProcessingMaterialKey)]
 pub struct ProcessingMaterial {
     pub blend_state: Option<BlendState>,
+    /// no blend mode of its own, so it follows the current one when drawn
+    pub inherit_blend: bool,
     pub depth_write: Option<bool>,
+    pub depth_test: Option<bool>,
+    /// the fill is the sRGB8 RGBA color packed in each instance's `MeshTag`
+    pub instance_fill: bool,
 }
 
 #[repr(C)]
@@ -394,6 +441,8 @@ pub struct ProcessingMaterial {
 pub struct ProcessingMaterialKey {
     blend_state: Option<BlendState>,
     depth_write: Option<bool>,
+    depth_test: Option<bool>,
+    instance_fill: bool,
 }
 
 impl From<&ProcessingMaterial> for ProcessingMaterialKey {
@@ -401,13 +450,15 @@ impl From<&ProcessingMaterial> for ProcessingMaterialKey {
         ProcessingMaterialKey {
             blend_state: mat.blend_state,
             depth_write: mat.depth_write,
+            depth_test: mat.depth_test,
+            instance_fill: mat.instance_fill,
         }
     }
 }
 
 impl MaterialExtension for ProcessingMaterial {
     fn vertex_shader() -> ShaderRef {
-        <StandardMaterial as Material>::vertex_shader()
+        PROCESSING_VERTEX_SHADER.into()
     }
 
     fn fragment_shader() -> ShaderRef {
@@ -417,15 +468,52 @@ impl MaterialExtension for ProcessingMaterial {
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> std::result::Result<(), SpecializedMeshPipelineError> {
         apply_pipeline_state(
             descriptor,
             key.bind_group_data.blend_state,
             key.bind_group_data.depth_write,
+            key.bind_group_data.depth_test,
         );
+        // the prepass has a vertex stage of its own
+        if key.bind_group_data.instance_fill && uses_processing_vertex(descriptor) {
+            descriptor.vertex.shader_defs.push("INSTANCE_FILL".into());
+            if !layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
+                output_missing_colors(descriptor);
+            }
+        }
         Ok(())
+    }
+}
+
+pub(crate) fn uses_processing_vertex(descriptor: &RenderPipelineDescriptor) -> bool {
+    descriptor.vertex.shader == PROCESSING_VERTEX_SHADER
+}
+
+/// Has the vertex stage output a white color for a mesh that has none.
+pub(crate) fn output_missing_colors(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor
+        .vertex
+        .shader_defs
+        .extend(["VERTEX_COLORS".into(), "MESH_COLORS_MISSING".into()]);
+    if let Some(fragment) = &mut descriptor.fragment {
+        fragment.shader_defs.push("VERTEX_COLORS".into());
+    }
+}
+
+/// Has the vertex stage output a zero uv for a mesh that has none.
+pub(crate) fn output_missing_uvs(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor.vertex.shader_defs.extend([
+        "VERTEX_UVS".into(),
+        "VERTEX_UVS_A".into(),
+        "MESH_UVS_MISSING".into(),
+    ]);
+    if let Some(fragment) = &mut descriptor.fragment {
+        fragment
+            .shader_defs
+            .extend(["VERTEX_UVS".into(), "VERTEX_UVS_A".into()]);
     }
 }
 
@@ -440,6 +528,7 @@ pub(crate) fn apply_pipeline_state(
     descriptor: &mut RenderPipelineDescriptor,
     blend_state: Option<BlendState>,
     depth_write: Option<bool>,
+    depth_test: Option<bool>,
 ) {
     apply_processing_winding(descriptor);
     if let Some(blend_state) = blend_state
@@ -449,9 +538,137 @@ pub(crate) fn apply_pipeline_state(
             target.blend = Some(blend_state);
         }
     }
-    if let Some(depth_write) = depth_write
-        && let Some(depth_stencil) = &mut descriptor.depth_stencil
-    {
+    let Some(depth_stencil) = &mut descriptor.depth_stencil else {
+        return;
+    };
+    if let Some(depth_write) = depth_write {
         depth_stencil.depth_write_enabled = Some(depth_write);
+    }
+    if depth_test == Some(false) {
+        depth_stencil.depth_compare = Some(CompareFunction::Always);
+        // like OpenGL, nothing is written without the test unless asked for
+        depth_stencil.depth_write_enabled = Some(depth_write == Some(true));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::Depth;
+    use custom::VariantKey;
+
+    fn material(blend_state: Option<BlendState>) -> PbrMaterial {
+        let mut material = PbrMaterial::default();
+        material.extension.blend_state = blend_state;
+        material.base.alpha_mode = blended_alpha_mode(blend_state, false);
+        material.base.alpha_cutoff = Some(0.5);
+        material
+    }
+
+    #[test]
+    fn a_fill_only_variant_keeps_the_materials_own_blending() {
+        let mut variant = material(Some(BlendState::ALPHA_BLENDING));
+        let key = VariantKey {
+            blend_state: None,
+            instance_fill: true,
+            depth: Depth::DEFAULT,
+        };
+        apply_pbr_variant(&mut variant, key);
+        assert!(variant.extension.instance_fill);
+        assert_eq!(
+            variant.extension.blend_state,
+            Some(BlendState::ALPHA_BLENDING)
+        );
+        assert_eq!(variant.base.alpha_mode, AlphaMode::Blend);
+        assert_eq!(variant.base.alpha_cutoff, Some(0.5));
+    }
+
+    #[test]
+    fn a_variant_follows_the_blend_mode_it_is_drawn_with() {
+        let mut variant = material(None);
+        let key = VariantKey {
+            blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            instance_fill: false,
+            depth: Depth::DEFAULT,
+        };
+        apply_pbr_variant(&mut variant, key);
+        assert_eq!(variant.extension.blend_state, key.blend_state);
+        assert_eq!(variant.base.alpha_mode, AlphaMode::Premultiplied);
+        assert_eq!(variant.base.alpha_cutoff, Some(0.5));
+    }
+
+    fn drawn_with(depth: Depth) -> VariantKey {
+        VariantKey {
+            blend_state: None,
+            instance_fill: false,
+            depth,
+        }
+    }
+
+    #[test]
+    fn a_solid_material_drawn_without_the_depth_test_is_sorted() {
+        let mut variant = material(None);
+        let depth = Depth {
+            test: false,
+            write: true,
+        };
+        apply_pbr_variant(&mut variant, drawn_with(depth));
+        assert_eq!(variant.extension.depth_test, Some(false));
+        assert_eq!(variant.extension.depth_write, None);
+        assert_eq!(variant.base.alpha_mode, AlphaMode::Blend);
+        assert_eq!(variant.extension.blend_state, Some(SOLID));
+    }
+
+    #[test]
+    fn a_materials_own_depth_settings_win_over_the_draws() {
+        let mut variant = material(Some(BlendState::ALPHA_BLENDING));
+        variant.extension.depth_write = Some(true);
+        variant.extension.depth_test = Some(true);
+        let depth = Depth {
+            test: false,
+            write: false,
+        };
+        apply_pbr_variant(&mut variant, drawn_with(depth));
+        assert_eq!(variant.extension.depth_write, Some(true));
+        assert_eq!(variant.extension.depth_test, Some(true));
+        assert_eq!(
+            variant.extension.blend_state,
+            Some(BlendState::ALPHA_BLENDING)
+        );
+    }
+
+    fn depth_state(depth_write: Option<bool>, depth_test: Option<bool>) -> (bool, CompareFunction) {
+        use bevy::render::render_resource::{DepthStencilState, TextureFormat};
+        let mut descriptor = RenderPipelineDescriptor {
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::GreaterEqual),
+                stencil: default(),
+                bias: default(),
+            }),
+            ..default()
+        };
+        apply_pipeline_state(&mut descriptor, None, depth_write, depth_test);
+        let depth_stencil = descriptor.depth_stencil.unwrap();
+        (
+            depth_stencil.depth_write_enabled.unwrap(),
+            depth_stencil.depth_compare.unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_pipeline_without_the_depth_test_writes_depth_only_when_asked() {
+        let tested = CompareFunction::GreaterEqual;
+        assert_eq!(depth_state(None, None), (true, tested));
+        assert_eq!(depth_state(Some(false), None), (false, tested));
+        assert_eq!(
+            depth_state(None, Some(false)),
+            (false, CompareFunction::Always)
+        );
+        assert_eq!(
+            depth_state(Some(true), Some(false)),
+            (true, CompareFunction::Always)
+        );
     }
 }

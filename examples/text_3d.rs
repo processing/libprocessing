@@ -23,7 +23,7 @@ fn sketch() -> error::Result<()> {
     transform_look_at(graphics, Vec3::new(0.0, 0.0, 0.0))?;
 
     let dir_light =
-        light_create_directional(graphics, bevy::color::Color::srgb(0.3, 0.3, 0.4), 2000.0)?;
+        light_create_directional(graphics, bevy::color::Color::srgb(0.3, 0.3, 0.4), 0.65)?;
     transform_set_position(dir_light, Vec3::new(200.0, -300.0, 500.0))?;
     transform_look_at(dir_light, Vec3::new(0.0, 0.0, 0.0))?;
 
@@ -54,6 +54,7 @@ fn sketch() -> error::Result<()> {
             graphics,
             DrawCommand::BackgroundColor(bevy::color::Color::srgb(0.02, 0.02, 0.03)),
         )?;
+        graphics_record_command(graphics, DrawCommand::NoStroke)?;
 
         graphics_record_command(
             graphics,

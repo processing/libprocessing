@@ -4,7 +4,7 @@ use bevy::{
 };
 use lyon::{geom::Point, path::Path};
 
-use crate::render::primitive::{StrokeConfig, TessellationMode, tessellate_path};
+use crate::render::primitive::{PathSink, StrokeConfig, TessellationMode};
 
 fn rect_path(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4]) -> Path {
     let mut path_builder = Path::builder();
@@ -48,7 +48,7 @@ fn rect_path(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4]) -> Path {
 }
 
 pub fn rect(
-    mesh: &mut Mesh,
+    sink: &mut dyn PathSink,
     x: f32,
     y: f32,
     w: f32,
@@ -58,11 +58,14 @@ pub fn rect(
     mode: TessellationMode,
     stroke_config: &StrokeConfig,
 ) {
-    if radii == [0.0; 4] && matches!(mode, TessellationMode::Fill) {
+    if radii == [0.0; 4]
+        && matches!(mode, TessellationMode::Fill)
+        && let Some(mesh) = sink.mesh()
+    {
         simple_rect(mesh, x, y, w, h, color);
     } else {
         let path = rect_path(x, y, w, h, radii);
-        tessellate_path(mesh, &path, color, mode, stroke_config);
+        sink.path(&path, color, mode, stroke_config);
     }
 }
 

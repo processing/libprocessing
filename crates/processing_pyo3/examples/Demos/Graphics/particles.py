@@ -45,7 +45,7 @@ class Particle:
         a = random(TWO_PI)
         speed = random(0.5, 4)
         self.velocity = Vec2(cos(a), sin(a))
-        self.velocity.mult(speed)
+        self.velocity *= speed
         self.lifespan = 255
         self.x = x
         self.y = y
@@ -58,7 +58,7 @@ class Particle:
 
     def update(self):
         self.lifespan = self.lifespan - 1
-        self.velocity.add(self.gravity)
+        self.velocity += self.gravity
 
         self.x += self.velocity.x
         self.y += self.velocity.y

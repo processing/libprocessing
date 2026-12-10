@@ -28,7 +28,7 @@ def setup():
 
     # Load images asynchronously
     for i in range(img_count):
-        imgs.append(load_image("data/PT_anim" + str(i).zfill(4) + ".png"))  # GAP: request_image() (threaded load, width 0 until ready) is missing; load_image blocks
+        imgs.append(request_image("data/PT_anim" + str(i).zfill(4) + ".png"))
 
 
 def draw():

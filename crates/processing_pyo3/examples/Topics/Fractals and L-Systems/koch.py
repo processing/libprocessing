@@ -108,28 +108,28 @@ class KochLine:
     # This is easy, just 1/3 of the way
     def kochleft(self):
         v = self.b - self.a
-        v.div(3)
-        v.add(self.a)
+        v /= 3
+        v += self.a
         return v
 
     # More complicated, have to use a little trig to figure out where this Vec2 is!
     def kochmiddle(self):
         v = self.b - self.a
-        v.div(3)
+        v /= 3
 
         p = self.a.copy()
-        p.add(v)
+        p += v
 
-        v = v.rotate(-radians(60))
-        p.add(v)
+        v = v.rotated(-radians(60))
+        p += v
 
         return p
 
     # Easy, just 2/3 of the way
     def kochright(self):
         v = self.a - self.b
-        v.div(3)
-        v.add(self.b)
+        v /= 3
+        v += self.b
         return v
 
 

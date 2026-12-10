@@ -36,8 +36,8 @@ class Particle:
 
     # Method to update position
     def update(self):
-        self.velocity.add(self.acceleration)
-        self.position.add(self.velocity)
+        self.velocity += self.acceleration
+        self.position += self.velocity
         self.lifespan -= 1.0
 
     # Method to display

@@ -26,7 +26,7 @@ def setup():
         # Note we are not starting from 0 in order to match the
         # path of a circle.
         v = Vec2.from_angle(radians(angle - 135))
-        v.mult(100)
+        v *= 100
         circle.append(v)
         # Let's fill out morph list with blank vectors while we are at it
         morph.append(Vec2())
@@ -63,7 +63,8 @@ def draw():
         # Get the vertex we will draw
         v2 = morph[i]
         # Lerp to the target
-        v2.set(v2.lerp(v1, 0.1))
+        v2 = v2.lerp(v1, 0.1)
+        morph[i] = v2
         # Check how far we are from target
         total_distance += v1.dist(v2)
 

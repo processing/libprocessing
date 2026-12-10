@@ -4,7 +4,7 @@ use bevy::color::{
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
-use crate::math::{PyVec3, PyVec4, PyVecIter, hash_f32};
+use crate::math::{PyVec3, PyVec4, PyVecIter};
 
 pub use processing::prelude::color::{ColorMode, ColorSpace};
 
@@ -69,8 +69,16 @@ pub(crate) fn extract_color_with_mode(
             Ok(space.gray(v, native[3]))
         }
         2 => {
-            let v = convert_channel(mode, &args.get_item(0)?, 0)?;
+            let first = args.get_item(0)?;
             let a = convert_channel(mode, &args.get_item(1)?, 3)?;
+            // a color with its alpha replaced, e.g. `fill(c, 128)`
+            if let Ok(c) = first.extract::<PyRef<PyColor>>() {
+                return Ok(c.0.with_alpha(a));
+            }
+            if let Ok(s) = first.extract::<String>() {
+                return Ok(parse_hex(&s)?.with_alpha(a));
+            }
+            let v = convert_channel(mode, &first, 0)?;
             Ok(space.gray(v, a))
         }
         3 => {
@@ -124,6 +132,9 @@ fn components(color: &Color) -> [f32; 4] {
         Color::Lcha(c) => c.to_f32_array(),
         Color::Oklaba(c) => c.to_f32_array(),
         Color::Oklcha(c) => c.to_f32_array(),
+        Color::Okhsla(c) => c.to_f32_array(),
+        Color::Okhsva(c) => c.to_f32_array(),
+        Color::Okhwba(c) => c.to_f32_array(),
         Color::Xyza(c) => c.to_f32_array(),
     }
 }
@@ -140,6 +151,9 @@ fn components_no_alpha(color: &Color) -> [f32; 3] {
         Color::Lcha(c) => c.to_f32_array_no_alpha(),
         Color::Oklaba(c) => c.to_f32_array_no_alpha(),
         Color::Oklcha(c) => c.to_f32_array_no_alpha(),
+        Color::Okhsla(c) => c.to_f32_array_no_alpha(),
+        Color::Okhsva(c) => c.to_f32_array_no_alpha(),
+        Color::Okhwba(c) => c.to_f32_array_no_alpha(),
         Color::Xyza(c) => c.to_f32_array_no_alpha(),
     }
 }
@@ -403,17 +417,6 @@ impl PyColor {
     fn __eq__(&self, other: &Self) -> bool {
         // Compare in sRGBA so colors in different spaces can be equal
         self.0.to_srgba() == other.0.to_srgba()
-    }
-
-    fn __hash__(&self) -> u64 {
-        // Hash in sRGBA so equal colors hash the same regardless of space
-        let s = self.0.to_srgba();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hash_f32(s.red, &mut hasher);
-        hash_f32(s.green, &mut hasher);
-        hash_f32(s.blue, &mut hasher);
-        hash_f32(s.alpha, &mut hasher);
-        std::hash::Hasher::finish(&hasher)
     }
 
     fn __len__(&self) -> usize {

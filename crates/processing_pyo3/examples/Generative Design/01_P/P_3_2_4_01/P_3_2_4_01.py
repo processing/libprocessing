@@ -63,9 +63,9 @@ class Letter:
                     p0 = Vec2(pos[0], pos[1])
                     p1 = Vec2(next_pos[0], next_pos[1])
                     v = p1 - p0
-                    v = v.normalize()
-                    v = v.rotate(HALF_PI)
-                    v.mult(d)
+                    v = v.normalized()
+                    v = v.rotated(HALF_PI)
+                    v *= d
                     pneu = p0 + v
                     curve_vertex(pneu.x, pneu.y)
 

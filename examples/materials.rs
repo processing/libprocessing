@@ -2,6 +2,7 @@ use processing_glfw::GlfwContext;
 
 use bevy::math::{Vec2, Vec3};
 use processing::prelude::*;
+use processing_render::light::Falloff;
 use processing_render::render::command::DrawCommand;
 
 fn main() {
@@ -32,12 +33,21 @@ fn sketch() -> error::Result<()> {
     transform_look_at(graphics, Vec3::new(0.0, 0.0, 0.0))?;
 
     let dir_light =
-        light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.98, 0.95), 1_500.0)?;
+        light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.98, 0.95), 0.5)?;
     transform_set_position(dir_light, Vec3::new(300.0, -400.0, 300.0))?;
     transform_look_at(dir_light, Vec3::new(0.0, 0.0, 0.0))?;
 
-    let point_light =
-        light_create_point(graphics, bevy::color::Color::WHITE, 100_000.0, 800.0, 0.0)?;
+    let point_light = light_create_point(
+        graphics,
+        bevy::color::Color::WHITE,
+        0.5,
+        Falloff {
+            reach: Some(500.0),
+            range: Some(800.0),
+            ..default()
+        },
+        0.0,
+    )?;
     transform_set_position(point_light, Vec3::new(200.0, -200.0, 400.0))?;
 
     // Grid of materials varying roughness (x) and metallic (y)
@@ -75,6 +85,7 @@ fn sketch() -> error::Result<()> {
             graphics,
             DrawCommand::BackgroundColor(bevy::color::Color::srgb(0.05, 0.05, 0.07)),
         )?;
+        graphics_record_command(graphics, DrawCommand::NoStroke)?;
 
         graphics_record_command(graphics, DrawCommand::Fill(base_color))?;
 

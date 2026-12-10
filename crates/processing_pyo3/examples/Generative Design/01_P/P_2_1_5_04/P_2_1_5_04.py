@@ -71,9 +71,9 @@ class Shape:
                     previous_pos = self.shape_path[index - 1]
                     a = atan2(previous_pos.y - pos.y, previous_pos.x - pos.x)
                     offset_pos = Vec2.from_angle(a)
-                    offset_pos.add(0, i)
-                    offset_pos = offset_pos.rotate(a)
-                    offset_pos.add(pos)
+                    offset_pos += Vec2(0, i)
+                    offset_pos = offset_pos.rotated(a)
+                    offset_pos += pos
                     curve_vertex(offset_pos.x, offset_pos.y)
             end_shape()
             i += density

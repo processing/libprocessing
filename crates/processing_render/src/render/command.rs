@@ -197,18 +197,20 @@ impl StrokeJoinMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ArcMode {
+    /// filled as a pie, stroked along the arc only: `arc()` with no mode
     #[default]
-    Open = 0,
-    Chord = 1,
-    Pie = 2,
+    Default = 0,
+    Open = 1,
+    Chord = 2,
+    Pie = 3,
 }
 
 impl From<u8> for ArcMode {
     fn from(v: u8) -> Self {
         match v {
-            0 => Self::Open,
-            1 => Self::Chord,
-            2 => Self::Pie,
+            1 => Self::Open,
+            2 => Self::Chord,
+            3 => Self::Pie,
             _ => Self::default(),
         }
     }
@@ -220,6 +222,36 @@ impl ArcMode {
             _ if s.eq_ignore_ascii_case(consts::OPEN) => Some(Self::Open),
             _ if s.eq_ignore_ascii_case(consts::CHORD) => Some(Self::Chord),
             _ if s.eq_ignore_ascii_case(consts::PIE) => Some(Self::Pie),
+            _ => None,
+        }
+    }
+}
+
+/// How `vertex(x, y, u, v)` texture coordinates are read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextureMode {
+    /// in pixels of the texture
+    #[default]
+    Image = 0,
+    /// from 0 to 1
+    Normal = 1,
+}
+
+impl From<u8> for TextureMode {
+    fn from(v: u8) -> Self {
+        match v {
+            1 => Self::Normal,
+            _ => Self::default(),
+        }
+    }
+}
+
+impl TextureMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match () {
+            _ if s.eq_ignore_ascii_case(consts::IMAGE) => Some(Self::Image),
+            _ if s.eq_ignore_ascii_case(consts::NORMAL) => Some(Self::Normal),
             _ => None,
         }
     }
@@ -319,6 +351,16 @@ pub enum BlendMode {
     Multiply = 7,
     Screen = 8,
     Replace = 9,
+    Opaque = 10,
+    Premultiplied = 11,
+}
+
+/// How a draw combines with what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Blend {
+    /// drawn solid, whatever its alpha
+    Opaque,
+    Equation(BlendState),
 }
 
 impl TryFrom<u8> for BlendMode {
@@ -336,6 +378,8 @@ impl TryFrom<u8> for BlendMode {
             7 => Ok(Self::Multiply),
             8 => Ok(Self::Screen),
             9 => Ok(Self::Replace),
+            10 => Ok(Self::Opaque),
+            11 => Ok(Self::Premultiplied),
             _ => Err(ProcessingError::InvalidArgument(format!(
                 "unknown blend mode: {v}"
             ))),
@@ -416,6 +460,8 @@ impl BlendMode {
             Self::Multiply => "MULTIPLY",
             Self::Screen => "SCREEN",
             Self::Replace => "REPLACE",
+            Self::Opaque => "OPAQUE",
+            Self::Premultiplied => "PREMULTIPLIED",
         }
     }
 
@@ -431,11 +477,27 @@ impl BlendMode {
             "MULTIPLY" => Some(Self::Multiply),
             "SCREEN" => Some(Self::Screen),
             "REPLACE" => Some(Self::Replace),
+            "OPAQUE" => Some(Self::Opaque),
+            "PREMULTIPLIED" => Some(Self::Premultiplied),
             _ => None,
         }
     }
 
-    pub fn to_blend_state(self) -> Option<BlendState> {
+    /// `None` is the default: alpha blending where a color is translucent.
+    pub fn to_blend(self) -> Option<Blend> {
+        match self {
+            Self::Opaque => Some(Blend::Opaque),
+            mode => mode.equation().map(Blend::Equation),
+        }
+    }
+
+    /// What a material set to this mode does; `Blend` always alpha blends there.
+    pub fn to_material_blend(self) -> Blend {
+        self.to_blend()
+            .unwrap_or(Blend::Equation(BlendState::ALPHA_BLENDING))
+    }
+
+    fn equation(self) -> Option<BlendState> {
         use BlendFactor::*;
         use BlendOperation::*;
 
@@ -446,7 +508,8 @@ impl BlendMode {
         };
 
         match self {
-            Self::Blend => None,
+            Self::Blend | Self::Opaque => None,
+            Self::Premultiplied => Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             Self::Add => Some(BlendState {
                 color: color(SrcAlpha, One, Add),
                 alpha: ALPHA_ADDITIVE,
@@ -499,6 +562,7 @@ impl BlendMode {
     }
 }
 
+/// A light in Bevy's physical units; `crate::light` builds these from strengths.
 #[derive(Debug, Clone, Copy)]
 pub enum LightKind {
     Directional {
@@ -510,12 +574,14 @@ pub enum LightKind {
         intensity: f32,
         range: f32,
         radius: f32,
+        falloff_exponent: f32,
     },
     Spot {
         color: Color,
         intensity: f32,
         range: f32,
         radius: f32,
+        falloff_exponent: f32,
         inner_angle: f32,
         outer_angle: f32,
     },
@@ -524,6 +590,10 @@ pub enum LightKind {
 #[derive(Debug, Clone)]
 pub enum DrawCommand {
     Light(Entity),
+    AmbientLight {
+        color: Color,
+        strength: f32,
+    },
     BackgroundColor(Color),
     BackgroundImage(Entity),
     Fill(Color),
@@ -573,10 +643,8 @@ pub enum DrawCommand {
         h: f32,
     },
     Line {
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
+        from: Vec3,
+        to: Vec3,
     },
     Triangle {
         x1: f32,
@@ -597,8 +665,7 @@ pub enum DrawCommand {
         y4: f32,
     },
     Point {
-        x: f32,
-        y: f32,
+        at: Vec3,
     },
     Arc {
         cx: f32,
@@ -636,27 +703,31 @@ pub enum DrawCommand {
         close: bool,
     },
     ShapeVertex {
-        x: f32,
-        y: f32,
+        position: Vec3,
+        /// texture coordinate, in the current texture mode
+        uv: Option<Vec2>,
     },
     ShapeBezierVertex {
-        cx1: f32,
-        cy1: f32,
-        cx2: f32,
-        cy2: f32,
-        x: f32,
-        y: f32,
+        c1: Vec3,
+        c2: Vec3,
+        to: Vec3,
     },
     ShapeQuadraticVertex {
-        cx: f32,
-        cy: f32,
-        x: f32,
-        y: f32,
+        c: Vec3,
+        to: Vec3,
     },
     ShapeCurveVertex {
-        x: f32,
-        y: f32,
+        to: Vec3,
     },
+    /// The normal of the vertices that follow in this shape.
+    ShapeNormal(Vec3),
+    /// Whether stroke weight is in world units and shrinks with distance.
+    StrokePerspective(bool),
+    /// Whether translucent shapes are sorted back to front, triangle by triangle.
+    DepthSort(bool),
+    /// How tightly `curve()` and curve vertices fit their points; 0 is Catmull-Rom.
+    CurveTightness(f32),
+    TextureMode(TextureMode),
     BeginContour,
     EndContour,
     PushMatrix,
@@ -683,7 +754,7 @@ pub enum DrawCommand {
         geometry: Option<Entity>,
         topology: crate::geometry::Topology,
     },
-    BlendMode(Option<BlendState>),
+    BlendMode(Option<Blend>),
     Material(Entity),
     Box {
         width: f32,
@@ -730,6 +801,7 @@ pub enum DrawCommand {
         radius: f32,
     },
     TextFont(Option<Entity>),
+    TextFontFamily(String),
     TextStyle(TextStyle),
     TextWeight(f32),
     TextVariation {
@@ -760,6 +832,8 @@ pub enum DrawCommand {
         z: f32,
         max_w: Option<f32>,
         max_h: Option<f32>,
+        /// outlines the glyphs in the stroke color; text is not stroked otherwise
+        stroke_weight: Option<f32>,
     },
 }
 

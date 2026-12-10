@@ -88,8 +88,8 @@ class Shape:
                     self.iterator /
                     pow(-2, self.joints - i) * self.speed
                 )
-                offset_pos_b.set_mag((self.line_length / self.joints) * (self.joints - i))
-                offset_pos_b.add(offset_pos_a)
+                offset_pos_b = offset_pos_b.with_mag((self.line_length / self.joints) * (self.joints - i))
+                offset_pos_b += offset_pos_a
 
                 if show_pendulum:
                     fill(0.0, 0.1)

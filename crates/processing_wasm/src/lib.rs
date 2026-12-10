@@ -361,8 +361,8 @@ pub fn js_shear_y(graphics_id: u64, angle: f32) -> Result<(), JsValue> {
 pub fn js_set_blend_mode(graphics_id: u64, mode: u8) -> Result<(), JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     check((|| {
-        let blend_state = processing::prelude::BlendMode::try_from(mode)?.to_blend_state();
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend_state))
+        let blend = processing::prelude::BlendMode::try_from(mode)?.to_blend();
+        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend))
     })())
 }
 
@@ -381,7 +381,10 @@ pub fn js_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(Some(blend_state)))
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::BlendMode(Some(Blend::Equation(blend_state))),
+        )
     })())
 }
 
@@ -433,7 +436,10 @@ pub fn js_line(graphics_id: u64, x1: f32, y1: f32, x2: f32, y2: f32) -> Result<(
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::Line { x1, y1, x2, y2 },
+        DrawCommand::Line {
+            from: Vec3::new(x1, y1, 0.0),
+            to: Vec3::new(x2, y2, 0.0),
+        },
     ))
 }
 
@@ -494,7 +500,9 @@ pub fn js_point(graphics_id: u64, x: f32, y: f32) -> Result<(), JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::Point { x, y },
+        DrawCommand::Point {
+            at: Vec3::new(x, y, 0.0),
+        },
     ))
 }
 
@@ -717,7 +725,10 @@ pub fn js_vertex(graphics_id: u64, x: f32, y: f32) -> Result<(), JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::ShapeVertex { x, y },
+        DrawCommand::ShapeVertex {
+            position: Vec3::new(x, y, 0.0),
+            uv: None,
+        },
     ))
 }
 
@@ -735,12 +746,9 @@ pub fn js_bezier_vertex(
     check(graphics_record_command(
         graphics_entity,
         DrawCommand::ShapeBezierVertex {
-            cx1,
-            cy1,
-            cx2,
-            cy2,
-            x,
-            y,
+            c1: Vec3::new(cx1, cy1, 0.0),
+            c2: Vec3::new(cx2, cy2, 0.0),
+            to: Vec3::new(x, y, 0.0),
         },
     ))
 }
@@ -756,7 +764,10 @@ pub fn js_quadratic_vertex(
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::ShapeQuadraticVertex { cx, cy, x, y },
+        DrawCommand::ShapeQuadraticVertex {
+            c: Vec3::new(cx, cy, 0.0),
+            to: Vec3::new(x, y, 0.0),
+        },
     ))
 }
 
@@ -765,7 +776,9 @@ pub fn js_curve_vertex(graphics_id: u64, x: f32, y: f32) -> Result<(), JsValue> 
     let graphics_entity = Entity::from_bits(graphics_id);
     check(graphics_record_command(
         graphics_entity,
-        DrawCommand::ShapeCurveVertex { x, y },
+        DrawCommand::ShapeCurveVertex {
+            to: Vec3::new(x, y, 0.0),
+        },
     ))
 }
 
@@ -789,12 +802,12 @@ pub fn js_end_contour(graphics_id: u64) -> Result<(), JsValue> {
 
 #[wasm_bindgen(js_name = "loadFont")]
 pub fn js_load_font(path: &str) -> Result<u64, JsValue> {
-    check(font_load(path).map(|e| e.to_bits()))
+    check(font_load(path, None).map(|e| e.to_bits()))
 }
 
 #[wasm_bindgen(js_name = "createFont")]
 pub fn js_create_font(name: &str) -> Result<u64, JsValue> {
-    check(font_create(name).map(|e| e.to_bits()))
+    check(font_create(name, None).map(|e| e.to_bits()))
 }
 
 #[wasm_bindgen(js_name = "fontVariationCount")]
@@ -847,6 +860,7 @@ pub fn js_text(graphics_id: u64, content: &str, x: f32, y: f32) -> Result<(), Js
             z: 0.0,
             max_w: None,
             max_h: None,
+            stroke_weight: None,
         },
     ))
 }
@@ -864,6 +878,7 @@ pub fn js_text_3d(graphics_id: u64, content: &str, x: f32, y: f32, z: f32) -> Re
             z,
             max_w: None,
             max_h: None,
+            stroke_weight: None,
         },
     ))
 }
@@ -881,6 +896,7 @@ pub fn js_text_int(graphics_id: u64, value: i32, x: f32, y: f32) -> Result<(), J
             z: 0.0,
             max_w: None,
             max_h: None,
+            stroke_weight: None,
         },
     ))
 }
@@ -898,6 +914,7 @@ pub fn js_text_float(graphics_id: u64, value: f32, x: f32, y: f32) -> Result<(),
             z: 0.0,
             max_w: None,
             max_h: None,
+            stroke_weight: None,
         },
     ))
 }
@@ -922,6 +939,7 @@ pub fn js_text_box(
             z: 0.0,
             max_w: Some(w),
             max_h: Some(h),
+            stroke_weight: None,
         },
     ))
 }
@@ -1068,6 +1086,22 @@ pub async fn js_image_load(path: &str) -> Result<u64, JsValue> {
     check(image_load(path).await.map(|e| e.to_bits()))
 }
 
+#[wasm_bindgen(js_name = "imageRequest")]
+pub fn js_image_request(path: &str) -> Result<u64, JsValue> {
+    check(image_request(path).map(|e| e.to_bits()))
+}
+
+/// 0 when the image has loaded, 1 while it loads, 2 if the load failed
+#[wasm_bindgen(js_name = "imageLoadStatus")]
+pub fn js_image_load_status(image_id: u64) -> Result<u8, JsValue> {
+    check(image_load_status(Entity::from_bits(image_id)).map(|status| status as u8))
+}
+
+#[wasm_bindgen(js_name = "imageCopy")]
+pub fn js_image_copy(image_id: u64) -> Result<u64, JsValue> {
+    check(image_copy(Entity::from_bits(image_id)).map(|e| e.to_bits()))
+}
+
 #[wasm_bindgen(js_name = "imageResize")]
 pub fn js_image_resize(image_id: u64, new_width: u32, new_height: u32) -> Result<(), JsValue> {
     let image_entity = Entity::from_bits(image_id);
@@ -1122,6 +1156,49 @@ pub fn js_perspective(
         near,
         far,
         bevy::math::Vec4::new(0.0, 0.0, -1.0, -near),
+    ))
+}
+
+#[wasm_bindgen(js_name = "frustum")]
+pub fn js_frustum(
+    graphics_id: u64,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_frustum(
+        graphics_entity,
+        left,
+        right,
+        bottom,
+        top,
+        near,
+        far,
+    ))
+}
+
+#[wasm_bindgen(js_name = "depthTest")]
+pub fn js_depth_test(graphics_id: u64, value: bool) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_depth_test(graphics_entity, value))
+}
+
+#[wasm_bindgen(js_name = "depthWrite")]
+pub fn js_depth_write(graphics_id: u64, value: bool) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_depth_write(graphics_entity, value))
+}
+
+#[wasm_bindgen(js_name = "curveTightness")]
+pub fn js_curve_tightness(graphics_id: u64, tightness: f32) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_record_command(
+        graphics_entity,
+        DrawCommand::CurveTightness(tightness),
     ))
 }
 
@@ -1347,7 +1424,10 @@ pub fn js_geometry_normal(geo_id: u64, nx: f32, ny: f32, nz: f32) -> Result<(), 
 #[wasm_bindgen(js_name = "geometryColor")]
 pub fn js_geometry_color(geo_id: u64, r: f32, g: f32, b: f32, a: f32) -> Result<(), JsValue> {
     let entity = Entity::from_bits(geo_id);
-    check(geometry_color(entity, Vec4::new(r, g, b, a)))
+    check(geometry_color(
+        entity,
+        bevy::color::Color::srgba(r, g, b, a),
+    ))
 }
 
 #[wasm_bindgen(js_name = "geometryUv")]
@@ -1579,7 +1659,7 @@ pub fn js_light_create_directional(
     c3: f32,
     a: f32,
     space: u8,
-    illuminance: f32,
+    strength: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     let color = Color {
@@ -1591,7 +1671,7 @@ pub fn js_light_create_directional(
     };
     check((|| {
         let mode = graphics_get_color_mode(graphics_entity)?;
-        light_create_directional(graphics_entity, color.resolve(&mode), illuminance)
+        light_create_directional(graphics_entity, color.resolve(&mode), strength)
     })())
     .map(|e| e.to_bits())
 }
@@ -1604,8 +1684,10 @@ pub fn js_light_create_point(
     c3: f32,
     a: f32,
     space: u8,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    reach: Option<f32>,
+    falloff: f32,
+    range: Option<f32>,
     radius: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
@@ -1621,8 +1703,12 @@ pub fn js_light_create_point(
         light_create_point(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light::Falloff {
+                reach,
+                exponent: falloff,
+                range,
+            },
             radius,
         )
     })())
@@ -1637,11 +1723,13 @@ pub fn js_light_create_spot(
     c3: f32,
     a: f32,
     space: u8,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    reach: Option<f32>,
+    falloff: f32,
+    range: Option<f32>,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     let color = Color {
@@ -1656,11 +1744,15 @@ pub fn js_light_create_spot(
         light_create_spot(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light::Falloff {
+                reach,
+                exponent: falloff,
+                range,
+            },
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
     })())
     .map(|e| e.to_bits())

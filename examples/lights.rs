@@ -2,6 +2,7 @@ use processing_glfw::GlfwContext;
 
 use bevy::math::Vec3;
 use processing::prelude::*;
+use processing_render::light::Falloff;
 use processing_render::render::command::DrawCommand;
 
 fn main() {
@@ -31,14 +32,18 @@ fn sketch() -> error::Result<()> {
 
     // create a directional light
     let dir_light =
-        light_create_directional(graphics, bevy::color::Color::srgb(0.35, 0.25, 0.5), 500.0)?;
+        light_create_directional(graphics, bevy::color::Color::srgb(0.35, 0.25, 0.5), 0.16)?;
 
     // create a point light
     let point_light_a = light_create_point(
         graphics,
         bevy::color::Color::srgb(1.0, 0.5, 0.25),
-        1_000_000.0,
-        200.0,
+        1.0,
+        Falloff {
+            reach: Some(60.0),
+            range: Some(200.0),
+            ..default()
+        },
         0.5,
     )?;
     transform_set_position(point_light_a, Vec3::new(-25.0, -5.0, 51.0))?;
@@ -48,8 +53,12 @@ fn sketch() -> error::Result<()> {
     let point_light_b = light_create_point(
         graphics,
         bevy::color::Color::srgb(0.0, 0.5, 0.75),
-        2_000_000.0,
-        200.0,
+        1.0,
+        Falloff {
+            reach: Some(60.0),
+            range: Some(200.0),
+            ..default()
+        },
         0.25,
     )?;
     transform_set_position(point_light_b, Vec3::new(0.0, -5.0, 50.5))?;
@@ -59,11 +68,15 @@ fn sketch() -> error::Result<()> {
     let spot_light = light_create_spot(
         graphics,
         bevy::color::Color::srgb(0.25, 0.8, 0.19),
-        15.0 * 1_000_000.0,
-        200.0,
+        1.0,
+        Falloff {
+            reach: Some(80.0),
+            range: Some(200.0),
+            ..default()
+        },
         0.84,
-        0.0,
         core::f32::consts::FRAC_PI_4,
+        1.0,
     )?;
     transform_set_position(spot_light, Vec3::new(40.0, 0.0, 70.0))?;
     transform_look_at(spot_light, Vec3::new(0.0, 0.0, 0.0))?;
@@ -85,6 +98,7 @@ fn sketch() -> error::Result<()> {
             graphics,
             DrawCommand::BackgroundColor(bevy::color::Color::srgb(0.18, 0.20, 0.15)),
         )?;
+        graphics_record_command(graphics, DrawCommand::NoStroke)?;
 
         graphics_record_command(graphics, DrawCommand::Fill(bevy::color::Color::WHITE))?;
         graphics_record_command(graphics, DrawCommand::Material(pbr_mat))?;

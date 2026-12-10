@@ -27,7 +27,7 @@ def setup():
 
 def draw():
     # lights()
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(1.0)
     scale(0.9)
     rotate_y(remap(mouse_x, 0, width, -PI, PI))
@@ -66,8 +66,8 @@ def build():
         for j in range(RESJ):
             muj = j / (RESJ - 1)
             out = Vec3()
-            uitang.set(0, 0, 0)
-            ujtang.set(0, 0, 0)
+            uitang = Vec3(0, 0, 0)
+            ujtang = Vec3(0, 0, 0)
             for ki in range(ni + 1):
                 bi = bezier_blend(ki, mui, ni)
                 dbi = d_bezier_blend(ki, mui, ni)
@@ -85,12 +85,12 @@ def build():
                     ujtang.x += inp[ki][kj].x * bi * dbj
                     ujtang.y += inp[ki][kj].y * bi * dbj
                     ujtang.z += inp[ki][kj].z * bi * dbj
-            out.add(Vec3(-ni / 2, -nj / 2, 0))
-            out.mult(100)
+            out += Vec3(-ni / 2, -nj / 2, 0)
+            out *= 100
             out_row.append(out)
 
-            uitang.normalize()
-            ujtang.normalize()
+            uitang = uitang.normalized()
+            ujtang = ujtang.normalized()
             norm_row.append(uitang.cross(ujtang))
         outp.append(out_row)
         normp.append(norm_row)

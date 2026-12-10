@@ -1037,9 +1037,23 @@ pub mod processing_py {
         NOISE.with(|n| n.borrow_mut().detail(octaves, falloff));
     }
 
+    /// Any number; equal whole numbers seed alike (`5` and `5.0`).
     #[pyfunction]
-    fn noise_seed(seed: u64) {
+    fn noise_seed(seed: &Bound<'_, PyAny>) -> PyResult<()> {
+        let seed = if let Ok(seed) = seed.extract::<i64>() {
+            seed as u64
+        } else if let Ok(seed) = seed.extract::<u64>() {
+            seed
+        } else {
+            let seed = seed.extract::<f64>()?;
+            if seed.fract() == 0.0 && seed.abs() < i64::MAX as f64 {
+                seed as i64 as u64
+            } else {
+                seed.to_bits()
+            }
+        };
         NOISE.with(|n| n.borrow_mut().seed(seed));
+        Ok(())
     }
 
     #[pyfunction]
@@ -1257,6 +1271,15 @@ pub mod processing_py {
 
             update_loop_state(|s| s.exit_requested = false);
             let exit_requested = || LOOP_STATE.with(|s| s.get().exit_requested);
+
+            // the engine starts before setup() so it can size the sketch to the display
+            if get_graphics(module)?.is_none() {
+                let asset_path = get_asset_root()?;
+                graphics::start_early(&asset_path, Some("warn"))?;
+                let sys = PyModule::import(py, "sys")?;
+                let frame = sys.getattr("_getframe")?.call1((0,))?;
+                surface::sync_display_globals(&frame.getattr("f_globals")?)?;
+            }
 
             if let Some(ref setup) = setup_fn {
                 setup.call0()?;
@@ -1825,6 +1848,21 @@ pub mod processing_py {
 
     #[allow(clippy::too_many_arguments)]
     #[pyfunction]
+    #[pyo3(pass_module)]
+    fn frustum(
+        module: &Bound<'_, PyModule>,
+        left: f32,
+        right: f32,
+        bottom: f32,
+        top: f32,
+        near: f32,
+        far: f32,
+    ) -> PyResult<()> {
+        graphics!(module).frustum(left, right, bottom, top, near, far)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyfunction]
     #[pyo3(pass_module, signature = (left=None, right=None, bottom=None, top=None, near=None, far=None))]
     fn ortho(
         module: &Bound<'_, PyModule>,
@@ -1875,6 +1913,15 @@ pub mod processing_py {
         let graphics =
             get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
         graphics.load_image(image_file)
+    }
+
+    /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (image_file))]
+    fn request_image(module: &Bound<'_, PyModule>, image_file: &str) -> PyResult<Image> {
+        let graphics =
+            get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
+        graphics.request_image(image_file)
     }
 
     /// Draws an image to the screen.
@@ -2030,119 +2077,137 @@ pub mod processing_py {
         graphics!(module).light(&*light.extract::<PyRef<Light>>()?)
     }
 
-    /// Adds a directional light to this frame.
+    /// Adds a directional light to this frame; a strength of 1 lights a white surface facing it to white.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, illuminance, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None))]
     fn directional_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
     ) -> PyResult<()> {
-        graphics!(module).directional_light(color, illuminance, position, look_at)
+        graphics!(module).directional_light(color, strength, position, look_at)
     }
 
-    /// Adds a point light to this frame.
+    /// Adds a point light to this frame; with a `reach` it dims with distance and has its strength at that distance.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn point_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
-    ) -> PyResult<()> {
-        graphics!(module).point_light(color, intensity, range, radius, position, look_at)
-    }
-
-    /// Adds a spot light to this frame.
-    #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
-    #[allow(clippy::too_many_arguments)]
-    fn spot_light(
-        module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
         radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
-        position: Option<super::math::Vec3Like>,
-        look_at: Option<super::math::Vec3Like>,
     ) -> PyResult<()> {
-        graphics!(module).spot_light(
-            color,
-            intensity,
-            range,
-            radius,
-            inner_angle,
-            outer_angle,
-            position,
-            look_at,
+        graphics!(module).point_light(
+            color, strength, position, look_at, reach, falloff, range, radius,
         )
     }
 
-    /// Creates a directional light.
+    /// Adds a spot light to this frame; `angle` is from its axis to the edge of the cone.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, illuminance, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn spot_light(
+        module: &Bound<'_, PyModule>,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
+        position: Option<super::math::Vec3Like>,
+        look_at: Option<super::math::Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
+    ) -> PyResult<()> {
+        graphics!(module).spot_light(
+            color, strength, angle, softness, position, look_at, reach, falloff, range, radius,
+        )
+    }
+
+    /// Adds light from every direction to this frame; a strength of 1 shows surfaces in their own color.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (color, strength=1.0))]
+    fn ambient_light(
+        module: &Bound<'_, PyModule>,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+    ) -> PyResult<()> {
+        graphics!(module).ambient_light(color, strength)
+    }
+
+    /// Adds the default lighting to this frame: a gray ambient light and a light along the -z axis.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn lights(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        graphics!(module).lights()
+    }
+
+    /// Creates a directional light; a strength of 1 lights a white surface facing it to white.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None))]
     fn create_directional_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
     ) -> PyResult<Light> {
         get_graphics(module)?
             .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
-            .create_directional_light(color, illuminance, position, look_at)
+            .create_directional_light(color, strength, position, look_at)
     }
 
-    /// Creates a point light.
+    /// Creates a point light; with a `reach` it dims with distance and has its strength at that distance.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn create_point_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
         get_graphics(module)?
             .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
-            .create_point_light(color, intensity, range, radius, position, look_at)
+            .create_point_light(
+                color, strength, position, look_at, reach, falloff, range, radius,
+            )
     }
 
-    /// Creates a spot light.
+    /// Creates a spot light; `angle` is from its axis to the edge of the cone.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
+    #[pyo3(pass_module, signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn create_spot_light(
         module: &Bound<'_, PyModule>,
-        color: super::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
         position: Option<super::math::Vec3Like>,
         look_at: Option<super::math::Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
         get_graphics(module)?
             .ok_or_else(|| PyRuntimeError::new_err("call size() first"))?
             .create_spot_light(
-                color,
-                intensity,
-                range,
-                radius,
-                inner_angle,
-                outer_angle,
-                position,
-                look_at,
+                color, strength, angle, softness, position, look_at, reach, falloff, range, radius,
             )
     }
 
@@ -2202,14 +2267,14 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (src, *, src_rect=None, dst_rect=None))]
+    #[pyo3(pass_module, signature = (*args, src_rect=None, dst_rect=None))]
     fn copy(
         module: &Bound<'_, PyModule>,
-        src: &Bound<'_, PyAny>,
+        args: &Bound<'_, PyTuple>,
         src_rect: Option<[f32; 4]>,
         dst_rect: Option<[f32; 4]>,
     ) -> PyResult<()> {
-        graphics!(module).copy(src, src_rect, dst_rect)
+        graphics!(module).copy(args, src_rect, dst_rect)
     }
 
     #[pyfunction]
@@ -2233,7 +2298,8 @@ pub mod processing_py {
     // --- Text ---
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (content, x, y, *args, max_w=None, max_h=None))]
+    #[pyo3(pass_module, signature = (content, x, y, *args, max_w=None, max_h=None, stroke_weight=None))]
+    #[allow(clippy::too_many_arguments)]
     fn text(
         module: &Bound<'_, PyModule>,
         content: &str,
@@ -2242,13 +2308,14 @@ pub mod processing_py {
         args: &Bound<'_, PyTuple>,
         max_w: Option<f32>,
         max_h: Option<f32>,
+        stroke_weight: Option<f32>,
     ) -> PyResult<()> {
-        graphics!(module).text(content, x, y, args, max_w, max_h)
+        graphics!(module).text(content, x, y, args, max_w, max_h, stroke_weight)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn text_size(module: &Bound<'_, PyModule>, size: f32) -> PyResult<()> {
+    #[pyo3(pass_module, signature = (size=None))]
+    fn text_size(module: &Bound<'_, PyModule>, size: Option<f32>) -> PyResult<Option<f32>> {
         graphics!(module).text_size(size)
     }
 
@@ -2265,9 +2332,13 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (font=None))]
-    fn text_font(module: &Bound<'_, PyModule>, font: Option<&Font>) -> PyResult<()> {
-        graphics!(module).text_font(font)
+    #[pyo3(pass_module, signature = (font=None, size=None))]
+    fn text_font(
+        module: &Bound<'_, PyModule>,
+        font: Option<&Bound<'_, PyAny>>,
+        size: Option<f32>,
+    ) -> PyResult<()> {
+        graphics!(module).text_font(font, size)
     }
 
     #[pyfunction]
@@ -2369,15 +2440,15 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn load_font(module: &Bound<'_, PyModule>, path: &str) -> PyResult<Font> {
-        graphics!(module).load_font(path)
+    #[pyo3(pass_module, signature = (path, size=None))]
+    fn load_font(module: &Bound<'_, PyModule>, path: &str, size: Option<f32>) -> PyResult<Font> {
+        graphics!(module).load_font(path, size)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn create_font(module: &Bound<'_, PyModule>, name: &str) -> PyResult<Font> {
-        graphics!(module).create_font(name)
+    #[pyo3(pass_module, signature = (name, size=None))]
+    fn create_font(module: &Bound<'_, PyModule>, name: &str, size: Option<f32>) -> PyResult<Font> {
+        graphics!(module).create_font(name, size)
     }
 
     #[pyfunction]
@@ -2479,6 +2550,12 @@ pub mod processing_py {
 
     #[pyfunction]
     #[pyo3(pass_module)]
+    fn no_lights(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        graphics!(module).no_lights()
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module)]
     fn ellipse(module: &Bound<'_, PyModule>, cx: f32, cy: f32, w: f32, h: f32) -> PyResult<()> {
         graphics!(module).ellipse(cx, cy, w, h)
     }
@@ -2490,9 +2567,16 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn line(module: &Bound<'_, PyModule>, x1: f32, y1: f32, x2: f32, y2: f32) -> PyResult<()> {
-        graphics!(module).line(x1, y1, x2, y2)
+    #[pyo3(pass_module, signature = (x1, y1, x2, y2, *args))]
+    fn line(
+        module: &Bound<'_, PyModule>,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        graphics!(module).line(x1, y1, x2, y2, args)
     }
 
     #[pyfunction]
@@ -2526,9 +2610,9 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn point(module: &Bound<'_, PyModule>, x: f32, y: f32) -> PyResult<()> {
-        graphics!(module).point(x, y)
+    #[pyo3(pass_module, signature = (x, y, z=0.0))]
+    fn point(module: &Bound<'_, PyModule>, x: f32, y: f32, z: f32) -> PyResult<()> {
+        graphics!(module).point(x, y, z)
     }
 
     #[pyfunction]
@@ -2538,7 +2622,7 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module, signature = (cx, cy, w, h, start, stop, mode=processing::prelude::constants::OPEN))]
+    #[pyo3(pass_module, signature = (cx, cy, w, h, start, stop, mode=None))]
     fn arc(
         module: &Bound<'_, PyModule>,
         cx: f32,
@@ -2547,7 +2631,7 @@ pub mod processing_py {
         h: f32,
         start: f32,
         stop: f32,
-        mode: &str,
+        mode: Option<&str>,
     ) -> PyResult<()> {
         graphics!(module).arc(cx, cy, w, h, start, stop, mode)
     }
@@ -2597,13 +2681,61 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn vertex(module: &Bound<'_, PyModule>, x: f32, y: f32) -> PyResult<()> {
-        graphics!(module).vertex(x, y)
+    #[pyo3(pass_module, signature = (x, y, *args))]
+    fn vertex(
+        module: &Bound<'_, PyModule>,
+        x: f32,
+        y: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        graphics!(module).vertex(x, y, args)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (*args))]
+    fn normal(module: &Bound<'_, PyModule>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        graphics!(module).normal(args)
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
+    fn hint(module: &Bound<'_, PyModule>, which: &str) -> PyResult<()> {
+        graphics!(module).hint(which)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (value=true, /))]
+    fn depth_test(module: &Bound<'_, PyModule>, value: bool) -> PyResult<()> {
+        graphics!(module).depth_test(value)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (value=true, /))]
+    fn depth_sort(module: &Bound<'_, PyModule>, value: bool) -> PyResult<()> {
+        graphics!(module).depth_sort(value)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (value=true, /))]
+    fn depth_write(module: &Bound<'_, PyModule>, value: bool) -> PyResult<()> {
+        graphics!(module).depth_write(value)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn curve_tightness(module: &Bound<'_, PyModule>, tightness: f32) -> PyResult<()> {
+        graphics!(module).curve_tightness(tightness)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn texture_mode(module: &Bound<'_, PyModule>, mode: &str) -> PyResult<()> {
+        graphics!(module).texture_mode(mode)
+    }
+
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (cx1, cy1, cx2, cy2, x, y, *args))]
+    #[allow(clippy::too_many_arguments)]
     fn bezier_vertex(
         module: &Bound<'_, PyModule>,
         cx1: f32,
@@ -2612,26 +2744,28 @@ pub mod processing_py {
         cy2: f32,
         x: f32,
         y: f32,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
-        graphics!(module).bezier_vertex(cx1, cy1, cx2, cy2, x, y)
+        graphics!(module).bezier_vertex(cx1, cy1, cx2, cy2, x, y, args)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
+    #[pyo3(pass_module, signature = (cx, cy, x, y, *args))]
     fn quadratic_vertex(
         module: &Bound<'_, PyModule>,
         cx: f32,
         cy: f32,
         x: f32,
         y: f32,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
-        graphics!(module).quadratic_vertex(cx, cy, x, y)
+        graphics!(module).quadratic_vertex(cx, cy, x, y, args)
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn curve_vertex(module: &Bound<'_, PyModule>, x: f32, y: f32) -> PyResult<()> {
-        graphics!(module).curve_vertex(x, y)
+    #[pyo3(pass_module, signature = (x, y, z=0.0))]
+    fn curve_vertex(module: &Bound<'_, PyModule>, x: f32, y: f32, z: f32) -> PyResult<()> {
+        graphics!(module).curve_vertex(x, y, z)
     }
 
     #[pyfunction]
@@ -2725,9 +2859,15 @@ pub mod processing_py {
     }
 
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn get(module: &Bound<'_, PyModule>, x: i64, y: i64) -> PyResult<PyColor> {
-        graphics!(module).get(x, y)
+    #[pyo3(pass_module, signature = (x, y, w=None, h=None))]
+    fn get(
+        module: &Bound<'_, PyModule>,
+        x: i64,
+        y: i64,
+        w: Option<u32>,
+        h: Option<u32>,
+    ) -> PyResult<Py<PyAny>> {
+        graphics!(module).get(module.py(), x, y, w, h)
     }
 
     #[pyfunction]

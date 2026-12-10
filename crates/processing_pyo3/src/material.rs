@@ -144,9 +144,7 @@ fn apply_kwargs(entity: Entity, kwargs: &Bound<'_, PyDict>) -> PyResult<()> {
             "unlit" => material_set_unlit(entity, py_truthy(&value)?).map_err(rt)?,
             "double_sided" => material_set_double_sided(entity, py_truthy(&value)?).map_err(rt)?,
             "depth_write" => material_set_depth_write(entity, py_truthy(&value)?).map_err(rt)?,
-            "alpha_mode" => {
-                material_set_alpha_mode(entity, value.extract::<u8>()?, 0.5).map_err(rt)?
-            }
+            "depth_test" => material_set_depth_test(entity, py_truthy(&value)?).map_err(rt)?,
             _ => {
                 let v = py_to_shader_value(&value)?;
                 material_set(entity, &name, v).map_err(rt)?;
@@ -197,18 +195,14 @@ impl Material {
         apply_kwargs(self.entity, kwargs)
     }
 
-    pub fn opaque(&self) -> PyResult<()> {
-        material_set_alpha_mode(self.entity, 0, 0.0).map_err(rt)
-    }
-
     /// Discards fragments with alpha below `cutoff`.
     #[pyo3(signature = (cutoff=0.5))]
     pub fn mask(&self, cutoff: f32) -> PyResult<()> {
-        material_set_alpha_mode(self.entity, 1, cutoff).map_err(rt)
+        material_set_mask(self.entity, Some(cutoff)).map_err(rt)
     }
 
-    pub fn transparent(&self) -> PyResult<()> {
-        material_set_alpha_mode(self.entity, 2, 0.0).map_err(rt)
+    pub fn no_mask(&self) -> PyResult<()> {
+        material_set_mask(self.entity, None).map_err(rt)
     }
 
     /// Skips lighting; errors on a custom shader, which does its own.
@@ -227,12 +221,17 @@ impl Material {
         material_set_depth_write(self.entity, value).map_err(rt)
     }
 
-    /// Blends with what's behind it using a `BlendMode` (`ADD`, `MULTIPLY`, a custom one, ...).
-    pub fn blend_mode(&self, mode: &crate::graphics::PyBlendMode) -> PyResult<()> {
-        let state = mode
-            .blend_state
-            .unwrap_or(bevy::render::render_resource::BlendState::ALPHA_BLENDING);
-        material_set_custom_blend(self.entity, state).map_err(rt)
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_test(&self, value: bool) -> PyResult<()> {
+        material_set_depth_test(self.entity, value).map_err(rt)
+    }
+
+    /// How it combines with what's behind it (`OPAQUE`, `BLEND`, `ADD`, a custom `BlendMode`,
+    /// ...); `None` follows the current `blend_mode()`.
+    #[pyo3(signature = (mode, /))]
+    pub fn blend_mode(&self, mode: Option<PyRef<crate::graphics::PyBlendMode>>) -> PyResult<()> {
+        let blend = mode.map(|mode| mode.material_blend());
+        material_set_blend_mode(self.entity, blend).map_err(rt)
     }
 }
 

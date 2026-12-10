@@ -1,14 +1,15 @@
 use crate::color::{ColorMode, ColorSpace, extract_color_with_mode, parse_numeric};
 use crate::glfw::GlfwContext;
 use crate::input;
-use crate::math::{Vec3Like, extract_vec2, extract_vec3, extract_vec4};
+use crate::math::{Vec3Like, extract_vec2, extract_vec3};
 use bevy::{
     color::{ColorToPacked, LinearRgba, Srgba},
-    math::{Affine3A, Mat4, Vec3, Vec4},
+    math::{Affine3A, Mat4, Vec2, Vec3, Vec4},
     prelude::{Entity, Transform},
     render::render_resource::{Extent3d, TextureFormat},
 };
 use processing::prelude::*;
+use processing_render::color::pixel_to_srgba;
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
@@ -37,7 +38,7 @@ fn flatten_floats(args: &Bound<'_, PyTuple>) -> PyResult<Vec<f32>> {
 fn pixels_to_pylist(py: Python<'_>, pixels: &[LinearRgba]) -> PyResult<Py<PyList>> {
     let colors = pixels
         .iter()
-        .map(|p| crate::color::PyColor(bevy::prelude::Color::Srgba(Srgba::from(*p))));
+        .map(|p| crate::color::PyColor(bevy::prelude::Color::Srgba(pixel_to_srgba(*p))));
     Ok(PyList::new(py, colors)?.unbind())
 }
 
@@ -124,11 +125,39 @@ fn normalize_src_rect(entity: Entity, rect: Option<[f32; 4]>) -> PyResult<[f32; 
     }
 }
 
-/// Run the built-in composite filter: blend the `src` texture into the `dst`
-/// graphics target using `mode`, with normalized src/dst rects. This is the
+/// What a filter writes: a graphics, or an image's own pixels.
+#[derive(Clone, Copy)]
+enum FilterTarget {
+    Graphics(Entity),
+    Image(Entity),
+}
+
+impl FilterTarget {
+    fn apply(self, filter: Entity) -> PyResult<()> {
+        match self {
+            FilterTarget::Graphics(entity) => graphics_apply_filter(entity, filter),
+            FilterTarget::Image(entity) => image_apply_filter(entity, filter),
+        }
+        .map_err(rt_err)
+    }
+
+    fn is(self, other: &Bound<'_, PyAny>) -> bool {
+        match self {
+            FilterTarget::Graphics(entity) => other
+                .extract::<PyRef<Graphics>>()
+                .is_ok_and(|g| g.entity == entity),
+            FilterTarget::Image(entity) => other
+                .extract::<PyRef<Image>>()
+                .is_ok_and(|i| i.entity == entity),
+        }
+    }
+}
+
+/// Run the built-in composite filter: blend the `src` texture into `dst`
+/// using `mode`, with normalized src/dst rects. This is the
 /// shader-based composite pass shared by `copy`/`blend`/`mask`.
 fn composite_apply(
-    dst: Entity,
+    dst: FilterTarget,
     src: Entity,
     mode: u32,
     src_rect: [f32; 4],
@@ -142,7 +171,77 @@ fn composite_apply(
     filter_set(filter, "opacity", ShaderValue::Float(opacity)).map_err(rt_err)?;
     filter_set(filter, "src_rect", ShaderValue::Float4(src_rect)).map_err(rt_err)?;
     filter_set(filter, "dst_rect", ShaderValue::Float4(dst_rect)).map_err(rt_err)?;
-    graphics_apply_filter(dst, filter).map_err(rt_err)
+    dst.apply(filter)
+}
+
+/// `blend()` onto a `width` x `height` target.
+fn blend_into(
+    dst: FilterTarget,
+    (width, height): (f32, f32),
+    src: &Bound<'_, PyAny>,
+    mode: &PyBlendMode,
+    src_rect: Option<[f32; 4]>,
+    dst_rect: Option<[f32; 4]>,
+    opacity: f32,
+) -> PyResult<()> {
+    let code = mode.composite_mode().ok_or_else(|| {
+        PyValueError::new_err(
+            "blend(): custom blend modes are unsupported here; use a named mode \
+             (BLEND, ADD, SUBTRACT, DARKEST, LIGHTEST, DIFFERENCE, EXCLUSION, \
+             MULTIPLY, SCREEN, REPLACE)",
+        )
+    })?;
+    let src_entity = src.extract::<ImageRef>()?.texture()?;
+    let sr = normalize_src_rect(src_entity, src_rect)?;
+    let dr = normalize_rect(dst_rect, width, height);
+    composite_apply(dst, src_entity, code, sr, dr, opacity)
+}
+
+/// `copy()` onto a `width` x `height` target, from a source or from the target itself.
+fn copy_into(
+    dst: FilterTarget,
+    (width, height): (f32, f32),
+    src: Option<Bound<'_, PyAny>>,
+    rects: Option<[f32; 8]>,
+    src_rect: Option<[f32; 4]>,
+    dst_rect: Option<[f32; 4]>,
+) -> PyResult<()> {
+    let (src_rect, dst_rect) = match rects {
+        Some([sx, sy, sw, sh, dx, dy, dw, dh]) => (Some([sx, sy, sw, sh]), Some([dx, dy, dw, dh])),
+        None => (src_rect, dst_rect),
+    };
+    let dr = normalize_rect(dst_rect, width, height);
+
+    // the target as its own source
+    let own = match &src {
+        None => true,
+        Some(src) => dst.is(src),
+    };
+    if own {
+        use shader_value::ShaderValue;
+        let sr = normalize_rect(src_rect, width, height);
+        let filter = filter_copy_region().map_err(rt_err)?;
+        filter_set(filter, "src_rect", ShaderValue::Float4(sr)).map_err(rt_err)?;
+        filter_set(filter, "dst_rect", ShaderValue::Float4(dr)).map_err(rt_err)?;
+        return dst.apply(filter);
+    }
+
+    let src_entity = src.unwrap().extract::<ImageRef>()?.texture()?;
+    let sr = normalize_src_rect(src_entity, src_rect)?;
+    composite_apply(dst, src_entity, COMPOSITE_MODE_REPLACE, sr, dr, 1.0)
+}
+
+/// `mask()`: the brightness of `mask` becomes the target's alpha.
+fn mask_into(dst: FilterTarget, mask: &Bound<'_, PyAny>) -> PyResult<()> {
+    let src_entity = mask.extract::<ImageRef>()?.texture()?;
+    composite_apply(
+        dst,
+        src_entity,
+        COMPOSITE_MODE_MASK,
+        [0.0, 0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+        1.0,
+    )
 }
 
 /// Write raw sRGB RGBA bytes to a PNG file on disk.
@@ -231,14 +330,15 @@ fn cuda_import_from_interface(
 #[pyclass(name = "BlendMode", from_py_object)]
 #[derive(Clone)]
 pub struct PyBlendMode {
-    pub(crate) blend_state: Option<bevy::render::render_resource::BlendState>,
+    /// `None` is `BLEND`, the default
+    pub(crate) blend: Option<Blend>,
     name: Option<&'static str>,
 }
 
 impl PyBlendMode {
     pub(crate) fn from_preset(mode: BlendMode) -> Self {
         Self {
-            blend_state: mode.to_blend_state(),
+            blend: mode.to_blend(),
             name: Some(mode.name()),
         }
     }
@@ -246,7 +346,22 @@ impl PyBlendMode {
     /// The composite-shader mode code (the `BlendMode` discriminant) for this
     /// blend mode, or `None` for custom modes with no named preset.
     pub(crate) fn composite_mode(&self) -> Option<u32> {
-        self.name.and_then(BlendMode::from_name).map(|m| m as u32)
+        self.name
+            .and_then(BlendMode::from_name)
+            // the compositor has no code past `REPLACE`
+            .filter(|m| *m as u32 <= BlendMode::Replace as u32)
+            .map(|m| m as u32)
+    }
+
+    /// What a material set to this mode does; `BLEND` always alpha blends there.
+    pub(crate) fn material_blend(&self) -> Blend {
+        self.blend.unwrap_or(Blend::Equation(
+            bevy::render::render_resource::BlendState::ALPHA_BLENDING,
+        ))
+    }
+
+    pub(crate) fn is_opaque(&self) -> bool {
+        self.blend == Some(Blend::Opaque)
     }
 }
 
@@ -267,7 +382,7 @@ impl PyBlendMode {
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Ok(Self {
-            blend_state: Some(blend_state),
+            blend: Some(Blend::Equation(blend_state)),
             name: None,
         })
     }
@@ -576,6 +691,23 @@ impl Image {
             pixel_cache: Mutex::new(None),
         }
     }
+
+    /// Processing's sizes: 0 while loading, -1 after a failed load
+    fn dimensions(&self) -> PyResult<(i64, i64)> {
+        use processing::prelude::image::LoadStatus;
+        match image_load_status(self.entity).map_err(rt_err)? {
+            LoadStatus::Failed => Ok((-1, -1)),
+            _ => {
+                let (w, h) = image_size(self.entity).map_err(rt_err)?;
+                Ok((w as i64, h as i64))
+            }
+        }
+    }
+
+    fn size(&self) -> PyResult<(f32, f32)> {
+        let (w, h) = image_size(self.entity).map_err(rt_err)?;
+        Ok((w as f32, h as f32))
+    }
 }
 
 /// Anything that can be sampled as an image: an `Image`, a `Webcam`, or an
@@ -681,29 +813,123 @@ impl Image {
         .map_err(rt_err)
     }
 
-    /// Image width in pixels.
+    /// Image width in pixels; 0 while a `request_image()` loads, -1 if it failed.
     #[getter]
-    fn width(&self) -> PyResult<u32> {
-        image_size(self.entity)
-            .map(|(w, _)| w)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    fn width(&self) -> PyResult<i64> {
+        self.dimensions().map(|(w, _)| w)
     }
 
-    /// Image height in pixels.
+    /// Image height in pixels; 0 while a `request_image()` loads, -1 if it failed.
     #[getter]
-    fn height(&self) -> PyResult<u32> {
-        image_size(self.entity)
-            .map(|(_, h)| h)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    fn height(&self) -> PyResult<i64> {
+        self.dimensions().map(|(_, h)| h)
     }
 
-    /// Read a single pixel as a `Color` (Processing `get`); outside the image it is transparent black.
-    fn get(&self, x: i64, y: i64) -> PyResult<crate::color::PyColor> {
-        let p = image_get_pixel(self.entity, x, y)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(crate::color::PyColor(bevy::prelude::Color::Srgba(
-            p.map_or(Srgba::NONE, Srgba::from),
-        )))
+    /// `copy()` returns a new `Image` with the same pixels; with a source and/or
+    /// `sx, sy, sw, sh, dx, dy, dw, dh` it copies pixels onto this image.
+    #[pyo3(signature = (*args, src_rect=None, dst_rect=None))]
+    fn copy(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        src_rect: Option<[f32; 4]>,
+        dst_rect: Option<[f32; 4]>,
+    ) -> PyResult<Option<Py<Image>>> {
+        let (src, rects) = match args.len() {
+            0 if src_rect.is_none() && dst_rect.is_none() => {
+                let entity = image_copy(self.entity).map_err(rt_err)?;
+                return Ok(Some(Py::new(py, Image::wrap(entity))?));
+            }
+            0 => (None, None),
+            1 => (Some(args.get_item(0)?), None),
+            8 => (None, Some(args.extract::<[f32; 8]>()?)),
+            9 => (
+                Some(args.get_item(0)?),
+                Some(args.get_slice(1, 9).extract::<[f32; 8]>()?),
+            ),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "copy() takes nothing, src, or sx, sy, sw, sh, dx, dy, dw, dh, or src followed by those eight",
+                ));
+            }
+        };
+        copy_into(
+            FilterTarget::Image(self.entity),
+            self.size()?,
+            src,
+            rects,
+            src_rect,
+            dst_rect,
+        )?;
+        Ok(None)
+    }
+
+    /// Composites a source onto this image with a blend mode.
+    #[pyo3(signature = (src, mode, *, src_rect=None, dst_rect=None, opacity=1.0))]
+    fn blend(
+        &self,
+        src: &Bound<'_, PyAny>,
+        mode: &PyBlendMode,
+        src_rect: Option<[f32; 4]>,
+        dst_rect: Option<[f32; 4]>,
+        opacity: f32,
+    ) -> PyResult<()> {
+        blend_into(
+            FilterTarget::Image(self.entity),
+            self.size()?,
+            src,
+            mode,
+            src_rect,
+            dst_rect,
+            opacity,
+        )
+    }
+
+    /// Applies a filter to this image's pixels, like `filter()` does to the canvas.
+    #[pyo3(signature = (kind, *args, **kwargs))]
+    fn filter(
+        &self,
+        kind: Bound<'_, PyAny>,
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let filter = crate::filter::resolve_filter(&kind, args, kwargs)?;
+        FilterTarget::Image(self.entity).apply(filter)
+    }
+
+    /// Uses the brightness of `mask` as this image's alpha channel.
+    fn mask(&self, mask: &Bound<'_, PyAny>) -> PyResult<()> {
+        mask_into(FilterTarget::Image(self.entity), mask)
+    }
+
+    /// `get(x, y)` reads one pixel as a `Color`; `get(x, y, w, h)` copies a block into a new `Image`.
+    #[pyo3(signature = (x, y, w=None, h=None))]
+    fn get(
+        &self,
+        py: Python<'_>,
+        x: i64,
+        y: i64,
+        w: Option<u32>,
+        h: Option<u32>,
+    ) -> PyResult<Py<PyAny>> {
+        match (w, h) {
+            (Some(w), Some(h)) => {
+                let entity = image_get_region(self.entity, x, y, w, h)
+                    .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+                Ok(Py::new(py, Image::wrap(entity))?.into_any())
+            }
+            (None, None) => {
+                let p = image_get_pixel(self.entity, x, y)
+                    .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+                let color = crate::color::PyColor(bevy::prelude::Color::Srgba(
+                    p.map_or(Srgba::NONE, pixel_to_srgba),
+                ));
+                Ok(Py::new(py, color)?.into_any())
+            }
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
+                "get() takes x, y or x, y, w, h",
+            )),
+        }
     }
 
     /// Write a single pixel (Processing `set`); outside the image it is dropped. Accepts a
@@ -830,8 +1056,8 @@ impl Geometry {
 
     #[pyo3(signature = (*args))]
     pub fn color(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let v = extract_vec4(args)?;
-        geometry_color(self.entity, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
+        geometry_color(self.entity, color).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     #[pyo3(signature = (*args))]
@@ -972,6 +1198,35 @@ impl Graphics {
     }
 }
 
+thread_local! {
+    /// GLFW and the engine started before the first window, so displays can be read in `setup()`.
+    static EARLY_CONTEXT: std::cell::RefCell<Option<GlfwContext>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start GLFW and the engine with no window, and mirror the monitors.
+fn start_context(asset_path: &str, log_level: Option<&str>) -> PyResult<GlfwContext> {
+    let mut glfw_ctx = GlfwContext::init().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+
+    let mut config = Config::new();
+    config.set(ConfigKey::AssetRootPath, asset_path.to_string());
+    if let Some(level) = log_level {
+        config.set(ConfigKey::LogLevel, level.to_string());
+    }
+    init(config).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+    glfw_ctx.sync_monitors();
+    Ok(glfw_ctx)
+}
+
+/// Start the context ahead of `size()`; the first windowed `Graphics` adopts it.
+pub(crate) fn start_early(asset_path: &str, log_level: Option<&str>) -> PyResult<()> {
+    if EARLY_CONTEXT.with(|early| early.borrow().is_some()) {
+        return Ok(());
+    }
+    let ctx = start_context(asset_path, log_level)?;
+    EARLY_CONTEXT.with(|early| *early.borrow_mut() = Some(ctx));
+    Ok(())
+}
+
 #[pymethods]
 impl Graphics {
     /// Opaque id for this object.
@@ -987,15 +1242,12 @@ impl Graphics {
         log_level: Option<&str>,
         transparent: bool,
     ) -> PyResult<Self> {
-        let mut glfw_ctx = GlfwContext::new(width, height, transparent)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-
-        let mut config = Config::new();
-        config.set(ConfigKey::AssetRootPath, asset_path.to_string());
-        if let Some(level) = log_level {
-            config.set(ConfigKey::LogLevel, level.to_string());
-        }
-        init(config).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        let started = EARLY_CONTEXT.with(|early| early.borrow_mut().take());
+        let mut glfw_ctx = match started {
+            Some(ctx) => ctx,
+            None => start_context(asset_path, log_level)?,
+        };
+        glfw_ctx.open_window(width, height, transparent);
 
         let surface = glfw_ctx
             .create_surface(width, height, transparent)
@@ -1046,9 +1298,32 @@ impl Graphics {
         self.surface.focused()
     }
 
-    #[getter]
-    pub fn pixel_density(&self) -> PyResult<f32> {
-        self.surface.pixel_density()
+    /// `pixel_density()` reads the density, `pixel_density(d)` sets it.
+    #[pyo3(signature = (density=None))]
+    pub fn pixel_density(&self, py: Python<'_>, density: Option<f32>) -> PyResult<Py<PyAny>> {
+        let offscreen = image_size(self.surface.entity).is_ok();
+        match density {
+            None if offscreen => Ok(1.0f32.into_pyobject(py)?.into_any().unbind()),
+            None => Ok(self
+                .surface
+                .pixel_density()?
+                .into_pyobject(py)?
+                .into_any()
+                .unbind()),
+            Some(d) if offscreen => {
+                if d == 1.0 {
+                    Ok(py.None())
+                } else {
+                    Err(PyValueError::new_err(
+                        "an offscreen Graphics has a pixel density of 1",
+                    ))
+                }
+            }
+            Some(d) => {
+                self.surface.set_pixel_density(d)?;
+                Ok(py.None())
+            }
+        }
     }
 
     #[getter]
@@ -1125,13 +1400,34 @@ impl Graphics {
         write_png_file(filename, raw.width, raw.height, &rgba)
     }
 
-    /// Read a single pixel as a `Color` (Processing `get`).
-    pub fn get(&self, x: i64, y: i64) -> PyResult<crate::color::PyColor> {
-        let p = graphics_get_pixel(self.entity, x, y)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(crate::color::PyColor(bevy::prelude::Color::Srgba(
-            p.map_or(Srgba::NONE, Srgba::from),
-        )))
+    /// `get(x, y)` reads one pixel as a `Color`; `get(x, y, w, h)` copies a block into a new `Image`.
+    #[pyo3(signature = (x, y, w=None, h=None))]
+    pub fn get(
+        &self,
+        py: Python<'_>,
+        x: i64,
+        y: i64,
+        w: Option<u32>,
+        h: Option<u32>,
+    ) -> PyResult<Py<PyAny>> {
+        match (w, h) {
+            (Some(w), Some(h)) => {
+                let entity = graphics_get_region(self.entity, x, y, w, h)
+                    .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+                Ok(Py::new(py, Image::wrap(entity))?.into_any())
+            }
+            (None, None) => {
+                let p = graphics_get_pixel(self.entity, x, y)
+                    .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+                let color = crate::color::PyColor(bevy::prelude::Color::Srgba(
+                    p.map_or(Srgba::NONE, pixel_to_srgba),
+                ));
+                Ok(Py::new(py, color)?.into_any())
+            }
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
+                "get() takes x, y or x, y, w, h",
+            )),
+        }
     }
 
     /// Write a single pixel (Processing `set`); outside the canvas it is dropped.
@@ -1451,8 +1747,28 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Line { x1, y1, x2, y2 })
+    /// `line(x1, y1, x2, y2)`, or in 3D `line(x1, y1, z1, x2, y2, z2)`.
+    #[pyo3(signature = (x1, y1, x2, y2, *args))]
+    pub fn line(
+        &self,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let (from, to) = match rest[..] {
+            [] => (Vec3::new(x1, y1, 0.0), Vec3::new(x2, y2, 0.0)),
+            // six numbers read as two points
+            [a, b] => (Vec3::new(x1, y1, x2), Vec3::new(y2, a, b)),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "line() takes 4 numbers, or 6 in 3D",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::Line { from, to })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -1498,9 +1814,15 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn point(&self, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Point { x, y })
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    #[pyo3(signature = (x, y, z=0.0))]
+    pub fn point(&self, x: f32, y: f32, z: f32) -> PyResult<()> {
+        graphics_record_command(
+            self.entity,
+            DrawCommand::Point {
+                at: Vec3::new(x, y, z),
+            },
+        )
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn square(&self, x: f32, y: f32, s: f32) -> PyResult<()> {
@@ -1525,10 +1847,13 @@ impl Graphics {
         h: f32,
         start: f32,
         stop: f32,
-        mode: &str,
+        mode: Option<&str>,
     ) -> PyResult<()> {
-        let mode = ArcMode::parse(mode)
-            .ok_or_else(|| PyValueError::new_err(format!("unknown arc mode: {mode:?}")))?;
+        let mode = match mode {
+            Some(mode) => ArcMode::parse(mode)
+                .ok_or_else(|| PyValueError::new_err(format!("unknown arc mode: {mode:?}")))?,
+            None => ArcMode::default(),
+        };
         graphics_record_command(
             self.entity,
             DrawCommand::Arc {
@@ -1612,11 +1937,93 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn vertex(&self, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::ShapeVertex { x, y })
+    /// `vertex(x, y)`, `vertex(x, y, z)`, `vertex(x, y, u, v)` or `vertex(x, y, z, u, v)`.
+    #[pyo3(signature = (x, y, *args))]
+    pub fn vertex(&self, x: f32, y: f32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let (position, uv) = match rest[..] {
+            [] => (Vec3::new(x, y, 0.0), None),
+            [z] => (Vec3::new(x, y, z), None),
+            [u, v] => (Vec3::new(x, y, 0.0), Some(Vec2::new(u, v))),
+            [z, u, v] => (Vec3::new(x, y, z), Some(Vec2::new(u, v))),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "vertex() takes x, y or x, y, z, optionally followed by u, v",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::ShapeVertex { position, uv })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    /// The normal of the vertices that follow in the current shape.
+    #[pyo3(signature = (*args))]
+    pub fn normal(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let normal = extract_vec3(args)?;
+        graphics_record_command(self.entity, DrawCommand::ShapeNormal(normal))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Changes a renderer setting (Processing `hint`).
+    pub fn hint(&self, which: &str) -> PyResult<()> {
+        use processing::prelude::constants as consts;
+        let is = |name: &str| which.eq_ignore_ascii_case(name);
+        let command = match () {
+            _ if is(consts::ENABLE_STROKE_PERSPECTIVE) => DrawCommand::StrokePerspective(true),
+            _ if is(consts::DISABLE_STROKE_PERSPECTIVE) => DrawCommand::StrokePerspective(false),
+            _ if is(consts::ENABLE_DEPTH_SORT) => DrawCommand::DepthSort(true),
+            _ if is(consts::DISABLE_DEPTH_SORT) => DrawCommand::DepthSort(false),
+            _ if is(consts::ENABLE_DEPTH_TEST) => return self.depth_test(true),
+            _ if is(consts::DISABLE_DEPTH_TEST) => return self.depth_test(false),
+            _ if is(consts::ENABLE_DEPTH_MASK) => return self.depth_write(true),
+            _ if is(consts::DISABLE_DEPTH_MASK) => return self.depth_write(false),
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unsupported hint: {which:?}"
+                )));
+            }
+        };
+        graphics_record_command(self.entity, command)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Whether the translucent shapes that follow are drawn back to front, whatever their order.
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_sort(&self, value: bool) -> PyResult<()> {
+        graphics_record_command(self.entity, DrawCommand::DepthSort(value))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Whether the shapes that follow are hidden by what is in front of them.
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_test(&self, value: bool) -> PyResult<()> {
+        graphics_depth_test(self.entity, value).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Whether the shapes that follow hide what is drawn behind them afterwards.
+    #[pyo3(signature = (value=true, /))]
+    pub fn depth_write(&self, value: bool) -> PyResult<()> {
+        graphics_depth_write(self.entity, value)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// How tightly `curve()` and `curve_vertex()` fit their points: 0 is the default curve, 1 straight lines.
+    pub fn curve_tightness(&self, tightness: f32) -> PyResult<()> {
+        graphics_record_command(self.entity, DrawCommand::CurveTightness(tightness))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// `IMAGE` reads `vertex()` texture coordinates in pixels of the texture, `NORMAL` from 0 to 1.
+    pub fn texture_mode(&self, mode: &str) -> PyResult<()> {
+        let mode = processing::prelude::TextureMode::parse(mode)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown texture mode: {mode:?}")))?;
+        graphics_record_command(self.entity, DrawCommand::TextureMode(mode))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Two control points and an end point: six numbers, or nine in 3D (`x, y, z` each).
+    #[pyo3(signature = (cx1, cy1, cx2, cy2, x, y, *args))]
+    #[allow(clippy::too_many_arguments)]
     pub fn bezier_vertex(
         &self,
         cx1: f32,
@@ -1625,32 +2032,65 @@ impl Graphics {
         cy2: f32,
         x: f32,
         y: f32,
+        args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let [c1, c2, to] = match rest[..] {
+            [] => [
+                Vec3::new(cx1, cy1, 0.0),
+                Vec3::new(cx2, cy2, 0.0),
+                Vec3::new(x, y, 0.0),
+            ],
+            // nine numbers read as three points
+            [a, b, c] => [
+                Vec3::new(cx1, cy1, cx2),
+                Vec3::new(cy2, x, y),
+                Vec3::new(a, b, c),
+            ],
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "bezier_vertex() takes 6 numbers, or 9 in 3D",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::ShapeBezierVertex { c1, c2, to })
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// A control point and an end point: four numbers, or six in 3D (`x, y, z` each).
+    #[pyo3(signature = (cx, cy, x, y, *args))]
+    pub fn quadratic_vertex(
+        &self,
+        cx: f32,
+        cy: f32,
+        x: f32,
+        y: f32,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<()> {
+        let rest: Vec<f32> = args.extract()?;
+        let [c, to] = match rest[..] {
+            [] => [Vec3::new(cx, cy, 0.0), Vec3::new(x, y, 0.0)],
+            // six numbers read as two points
+            [a, b] => [Vec3::new(cx, cy, x), Vec3::new(y, a, b)],
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "quadratic_vertex() takes 4 numbers, or 6 in 3D",
+                ));
+            }
+        };
+        graphics_record_command(self.entity, DrawCommand::ShapeQuadraticVertex { c, to })
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    #[pyo3(signature = (x, y, z=0.0))]
+    pub fn curve_vertex(&self, x: f32, y: f32, z: f32) -> PyResult<()> {
         graphics_record_command(
             self.entity,
-            DrawCommand::ShapeBezierVertex {
-                cx1,
-                cy1,
-                cx2,
-                cy2,
-                x,
-                y,
+            DrawCommand::ShapeCurveVertex {
+                to: Vec3::new(x, y, z),
             },
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
-    }
-
-    pub fn quadratic_vertex(&self, cx: f32, cy: f32, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(
-            self.entity,
-            DrawCommand::ShapeQuadraticVertex { cx, cy, x, y },
-        )
-        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
-    }
-
-    pub fn curve_vertex(&self, x: f32, y: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::ShapeCurveVertex { x, y })
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn begin_contour(&self) -> PyResult<()> {
@@ -1665,14 +2105,18 @@ impl Graphics {
 
     // --- Font ---
 
-    pub fn load_font(&self, path: &str) -> PyResult<Font> {
-        font_load(path)
+    /// `size` is the text size `text_font(font)` sets along with the font.
+    #[pyo3(signature = (path, size=None))]
+    pub fn load_font(&self, path: &str, size: Option<f32>) -> PyResult<Font> {
+        font_load(path, size)
             .map(|entity| Font { entity })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn create_font(&self, name: &str) -> PyResult<Font> {
-        font_create(name)
+    /// `size` is the text size `text_font(font)` sets along with the font.
+    #[pyo3(signature = (name, size=None))]
+    pub fn create_font(&self, name: &str, size: Option<f32>) -> PyResult<Font> {
+        font_create(name, size)
             .map(|entity| Font { entity })
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
@@ -1681,15 +2125,36 @@ impl Graphics {
         font_list().map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    #[pyo3(signature = (font=None))]
-    pub fn text_font(&self, font: Option<&Font>) -> PyResult<()> {
-        graphics_text_font(self.entity, font.map(|f| f.entity))
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    /// `font` is a `Font` or a family name; `None` restores the default font.
+    #[pyo3(signature = (font=None, size=None))]
+    pub fn text_font(&self, font: Option<&Bound<'_, PyAny>>, size: Option<f32>) -> PyResult<()> {
+        let result = match font {
+            None => graphics_text_font(self.entity, None),
+            Some(font) => {
+                if let Ok(name) = font.extract::<String>() {
+                    graphics_text_font_family(self.entity, &name)
+                } else {
+                    let font = font.cast::<Font>().map_err(|_| {
+                        pyo3::exceptions::PyTypeError::new_err(
+                            "text_font() expects a Font or a font name",
+                        )
+                    })?;
+                    graphics_text_font(self.entity, Some(font.borrow().entity))
+                }
+            }
+        };
+        result.map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        match size {
+            Some(size) => self.text_size(Some(size)).map(|_| ()),
+            None => Ok(()),
+        }
     }
 
     // --- Text ---
 
-    #[pyo3(signature = (content, x, y, *args, max_w=None, max_h=None))]
+    /// Draws text in the fill color; `stroke_weight` also outlines it in the stroke color.
+    #[pyo3(signature = (content, x, y, *args, max_w=None, max_h=None, stroke_weight=None))]
+    #[allow(clippy::too_many_arguments)]
     pub fn text(
         &self,
         content: &str,
@@ -1698,6 +2163,7 @@ impl Graphics {
         args: &Bound<'_, pyo3::types::PyTuple>,
         max_w: Option<f32>,
         max_h: Option<f32>,
+        stroke_weight: Option<f32>,
     ) -> PyResult<()> {
         // text(content, x, y) or text(content, x, y, z) or text(content, x, y, max_w, max_h)
         let (z, mw, mh) = match args.len() {
@@ -1732,6 +2198,7 @@ impl Graphics {
                 z,
                 max_w: mw,
                 max_h: mh,
+                stroke_weight,
             },
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
@@ -1860,9 +2327,16 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn text_size(&self, size: f32) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::TextSize(size))
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    /// Sets the text size; with no argument, returns the current one.
+    #[pyo3(signature = (size=None))]
+    pub fn text_size(&self, size: Option<f32>) -> PyResult<Option<f32>> {
+        match size {
+            Some(size) => {
+                graphics_record_command(self.entity, DrawCommand::TextSize(size)).map(|_| None)
+            }
+            None => graphics_text_size(self.entity).map(Some),
+        }
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     #[pyo3(signature = (h, v=None))]
@@ -1961,6 +2435,11 @@ impl Graphics {
             Ok(image) => Ok(Image::wrap(image)),
             Err(e) => Err(PyRuntimeError::new_err(format!("{e}"))),
         }
+    }
+
+    /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
+    pub fn request_image(&self, file: &str) -> PyResult<Image> {
+        image_request(file).map(Image::wrap).map_err(rt_err)
     }
 
     /// Draws an image to the screen.
@@ -2396,6 +2875,11 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    /// Draws that follow are not lit.
+    pub fn no_lights(&self) -> PyResult<()> {
+        self.unlit()
+    }
+
     pub fn draw_geometry(&self, geometry: &Geometry) -> PyResult<()> {
         graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
@@ -2463,7 +2947,7 @@ impl Graphics {
     }
 
     pub fn blend_mode(&self, mode: &PyBlendMode) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::BlendMode(mode.blend_state))
+        graphics_record_command(self.entity, DrawCommand::BlendMode(mode.blend))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -2503,33 +2987,47 @@ impl Graphics {
         dst_rect: Option<[f32; 4]>,
         opacity: f32,
     ) -> PyResult<()> {
-        let code = mode.composite_mode().ok_or_else(|| {
-            PyValueError::new_err(
-                "blend(): custom blend modes are unsupported here; use a named mode \
-                 (BLEND, ADD, SUBTRACT, DARKEST, LIGHTEST, DIFFERENCE, EXCLUSION, \
-                 MULTIPLY, SCREEN, REPLACE)",
-            )
-        })?;
-        let src_entity = src.extract::<ImageRef>()?.texture()?;
-        let sr = normalize_src_rect(src_entity, src_rect)?;
-        let dr = normalize_rect(dst_rect, self.width as f32, self.height as f32);
-        composite_apply(self.entity, src_entity, code, sr, dr, opacity)
+        blend_into(
+            FilterTarget::Graphics(self.entity),
+            (self.width as f32, self.height as f32),
+            src,
+            mode,
+            src_rect,
+            dst_rect,
+            opacity,
+        )
     }
 
-    /// Copies a source onto this graphics, replacing pixels (Processing `copy`).
-    /// `src` may be an `Image`, webcam, or `Graphics`. See `blend` for the
-    /// `src_rect`/`dst_rect` semantics.
-    #[pyo3(signature = (src, *, src_rect=None, dst_rect=None))]
+    /// Copies pixels onto this graphics from an `Image`, webcam, `Graphics` or itself.
+    #[pyo3(signature = (*args, src_rect=None, dst_rect=None))]
     pub fn copy(
         &self,
-        src: &Bound<'_, PyAny>,
+        args: &Bound<'_, PyTuple>,
         src_rect: Option<[f32; 4]>,
         dst_rect: Option<[f32; 4]>,
     ) -> PyResult<()> {
-        let src_entity = src.extract::<ImageRef>()?.texture()?;
-        let sr = normalize_src_rect(src_entity, src_rect)?;
-        let dr = normalize_rect(dst_rect, self.width as f32, self.height as f32);
-        composite_apply(self.entity, src_entity, COMPOSITE_MODE_REPLACE, sr, dr, 1.0)
+        let (src, rects) = match args.len() {
+            0 => (None, None),
+            1 => (Some(args.get_item(0)?), None),
+            8 => (None, Some(args.extract::<[f32; 8]>()?)),
+            9 => (
+                Some(args.get_item(0)?),
+                Some(args.get_slice(1, 9).extract::<[f32; 8]>()?),
+            ),
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "copy() takes src, or sx, sy, sw, sh, dx, dy, dw, dh, or src followed by those eight",
+                ));
+            }
+        };
+        copy_into(
+            FilterTarget::Graphics(self.entity),
+            (self.width as f32, self.height as f32),
+            src,
+            rects,
+            src_rect,
+            dst_rect,
+        )
     }
 
     /// Feedback pass: re-samples this graphics' previous frame with a
@@ -2550,15 +3048,7 @@ impl Graphics {
     /// Applies a mask source's brightness as this graphics' alpha channel
     /// (Processing `mask`). `mask` may be an `Image`, webcam, or `Graphics`.
     pub fn mask(&self, mask: &Bound<'_, PyAny>) -> PyResult<()> {
-        let src_entity = mask.extract::<ImageRef>()?.texture()?;
-        composite_apply(
-            self.entity,
-            src_entity,
-            COMPOSITE_MODE_MASK,
-            [0.0, 0.0, 1.0, 1.0],
-            [0.0, 0.0, 1.0, 1.0],
-            1.0,
-        )
+        mask_into(FilterTarget::Graphics(self.entity), mask)
     }
 
     #[pyo3(name = "color_mode", signature = (mode, max1=None, max2=None, max3=None, max_alpha=None))]
@@ -2715,6 +3205,22 @@ impl Graphics {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    /// A perspective view through a window at distance `near`, which need not be centered;
+    /// `bottom` and `top` are heights above the view axis, as in Processing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frustum(
+        &self,
+        left: f32,
+        right: f32,
+        bottom: f32,
+        top: f32,
+        near: f32,
+        far: f32,
+    ) -> PyResult<()> {
+        graphics_frustum(self.entity, left, right, bottom, top, near, far)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     pub fn orbit_camera(&self) -> PyResult<()> {
         graphics_orbit_camera(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
@@ -2761,122 +3267,156 @@ impl Graphics {
         camera_reset(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    /// Adds a directional light to this frame.
-    #[pyo3(signature = (color, illuminance, *, position=None, look_at=None))]
+    /// Adds a directional light to this frame; a strength of 1 lights a white surface facing it to white.
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None))]
     pub fn directional_light(
         &self,
-        color: crate::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
     ) -> PyResult<()> {
-        let kind = LightKind::Directional {
-            color: color.into_color()?,
-            illuminance,
-        };
+        let kind = LightKind::directional(self.light_color(color)?, strength);
         self.add_light(kind, position, look_at)
     }
 
-    /// Adds a point light to this frame.
-    #[pyo3(signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    /// Adds a point light to this frame; with a `reach` it dims with distance and has its strength at that distance.
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     pub fn point_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<()> {
-        let kind = LightKind::Point {
-            color: color.into_color()?,
-            intensity,
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
             range,
-            radius,
         };
+        let kind = LightKind::point(self.light_color(color)?, strength, falloff, radius);
         self.add_light(kind, position, look_at)
     }
 
-    /// Adds a spot light to this frame.
-    #[pyo3(signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
+    /// Adds a spot light to this frame; `angle` is from its axis to the edge of the cone.
+    #[pyo3(signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
     #[allow(clippy::too_many_arguments)]
     pub fn spot_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<()> {
-        let kind = LightKind::Spot {
-            color: color.into_color()?,
-            intensity,
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
             range,
-            radius,
-            inner_angle,
-            outer_angle,
         };
+        let kind = LightKind::spot(
+            self.light_color(color)?,
+            strength,
+            falloff,
+            radius,
+            angle,
+            softness,
+        );
         self.add_light(kind, position, look_at)
     }
 
+    /// Adds light from every direction to this frame; a strength of 1 shows surfaces in their own color.
+    #[pyo3(signature = (color, strength=1.0))]
+    pub fn ambient_light(&self, color: &Bound<'_, PyAny>, strength: f32) -> PyResult<()> {
+        graphics_ambient_light(self.entity, self.light_color(color)?, strength)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Adds the default lighting to this frame: a gray ambient light and a light along the -z axis.
+    pub fn lights(&self) -> PyResult<()> {
+        graphics_lights(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// Creates a directional light.
-    #[pyo3(signature = (color, illuminance, *, position=None, look_at=None))]
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None))]
     pub fn create_directional_light(
         &self,
-        color: crate::color::ColorLike,
-        illuminance: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
     ) -> PyResult<Light> {
-        let color = color.into_color()?;
-        let entity = light_create_directional(self.entity, color, illuminance)
+        let color = self.light_color(color)?;
+        let entity = light_create_directional(self.entity, color, strength)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Light::placed(entity, position, look_at)
     }
 
     /// Creates a point light.
-    #[pyo3(signature = (color, intensity, range, radius, *, position=None, look_at=None))]
+    #[pyo3(signature = (color, strength=1.0, *, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
+    #[allow(clippy::too_many_arguments)]
     pub fn create_point_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
-        let color = color.into_color()?;
-        let entity = light_create_point(self.entity, color, intensity, range, radius)
+        let color = self.light_color(color)?;
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
+            range,
+        };
+        let entity = light_create_point(self.entity, color, strength, falloff, radius)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Light::placed(entity, position, look_at)
     }
 
     /// Creates a spot light.
-    #[pyo3(signature = (color, intensity, range, radius, inner_angle, outer_angle, *, position=None, look_at=None))]
+    #[pyo3(signature = (color, strength=1.0, *, angle=std::f32::consts::FRAC_PI_4, softness=0.15, position=None, look_at=None, reach=None, falloff=2.0, range=None, radius=0.0))]
     #[allow(clippy::too_many_arguments)]
     pub fn create_spot_light(
         &self,
-        color: crate::color::ColorLike,
-        intensity: f32,
-        range: f32,
-        radius: f32,
-        inner_angle: f32,
-        outer_angle: f32,
+        color: &Bound<'_, PyAny>,
+        strength: f32,
+        angle: f32,
+        softness: f32,
         position: Option<Vec3Like>,
         look_at: Option<Vec3Like>,
+        reach: Option<f32>,
+        falloff: f32,
+        range: Option<f32>,
+        radius: f32,
     ) -> PyResult<Light> {
-        let color = color.into_color()?;
+        let color = self.light_color(color)?;
+        let falloff = light::Falloff {
+            reach,
+            exponent: falloff,
+            range,
+        };
         let entity = light_create_spot(
             self.entity,
             color,
-            intensity,
-            range,
+            strength,
+            falloff,
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Light::placed(entity, position, look_at)
@@ -2939,6 +3479,20 @@ impl Graphics {
 }
 
 impl Graphics {
+    /// A light's color, written like the arguments of `fill()`; several channels go in a tuple.
+    fn light_color(&self, color: &Bound<'_, PyAny>) -> PyResult<bevy::color::Color> {
+        let args = match color.cast::<PyTuple>() {
+            Ok(channels) => channels.clone(),
+            Err(_) => match color.cast::<pyo3::types::PyList>() {
+                Ok(channels) => channels.to_tuple(),
+                Err(_) => PyTuple::new(color.py(), [color])?,
+            },
+        };
+        let mode = graphics_get_color_mode(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        extract_color_with_mode(&args, &mode)
+    }
+
     fn add_light(
         &self,
         kind: LightKind,

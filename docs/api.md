@@ -34,13 +34,37 @@ rendering texture that the camera draws to (`ViewTarget`), which is not typicall
 For consistency, all image functions should accept a graphics object, although its internal image representation is 
 not guaranteed to be the same as a user-created image.
 
+`depth_test(False)` draws the shapes that follow over everything already drawn, whatever is in front of them, and
+`depth_write(False)` lets shapes drawn later cover them; Processing's `hint()` names for both work too. Neither is
+saved by `push()`. Changing either one renders what was drawn so far, so shapes are drawn in the order of the calls
+around a change. A material has the same two settings, which win over these; a material that sets one is drawn after
+the shapes that write depth.
+
+Translucent shapes blend correctly only when drawn back to front. Separate draws are ordered that way already;
+`depth_sort()` (Processing's `hint(ENABLE_DEPTH_SORT)`) also orders the triangles of shapes that were batched into one
+draw, which costs a sort every frame.
+
+`frustum(left, right, bottom, top, near, far)` is a perspective view through that window at distance `near`; the
+window does not have to be centered, which is how a large image is rendered in tiles. As in Processing, the `bottom` and `top` of
+`ortho()` and `frustum()` are heights above the view axis, so the top of the screen shows y = `-top`.
+
 ### Light
 
 `directional_light`, `point_light` and `spot_light` add a light to the frame. `create_directional_light`,
 `create_point_light` and `create_spot_light` return a `Light` that `light(l)` adds to the frame. Both use the current
 matrix. A `Light` belongs to the graphics that created it.
 
-A light also lights shapes drawn before it in the frame, unless a flush (such as `filter`) came between them.
+A light's strength is a plain number: at 1, a white matte surface facing a directional light renders white. The color
+is separate, and strengths add up in linear light. `ambient_light` lights every surface evenly, and `lights()` is an
+ambient light plus a directional light along the -z axis. There is no light until a sketch adds one.
+
+Point and spot lights are equally strong at every distance unless `reach` is given, which is the distance at which the
+light has its stated strength; `falloff` is the exponent it dims by with distance (2 is physical) and `range`
+cuts it off. A spot light's `angle` runs from its axis to the edge of the cone, and `softness` fades that much of it.
+
+Shapes drawn after a light in the frame are lit; `no_lights()` turns that off for the shapes that follow. A shape with
+a material property set (such as `roughness`) is lit wherever it is drawn, also by lights that come later in the frame,
+unless a flush (such as `filter`) came between them.
 
 ### Image
 
@@ -49,6 +73,10 @@ or created as empty canvases for off-screen rendering. In Bevy, images are repre
 simultaneously as GPU resources and CPU-side data structures and have a lifecycle that requires the use to load pixels
 from the GPU to the CPU before accessing pixel data directly and to flush pixel data from the CPU to the GPU after
 modifying pixel data directly.
+
+An image can be the target of the same filters and composites as a graphics: `filter`, `mask`, `blend` and `copy`
+rewrite its own pixels. `request_image` returns an image at once and loads its file in the background; until then its
+size is 0, and a failed load leaves it at -1 in Python.
 
 ### Font
 
@@ -90,6 +118,11 @@ This API also helps define the high level interface to work with shaders, which 
 While materials are typically defined in terms of their interaction with light in a 3D scene, the simplest "sketch"
 implementation of a shader is simply a fragment shader that is applied to a full-screen quad. In this way, materials
 can also be used to implement 2D image processing effects, etc.
+
+A material's blend mode sets how it combines with what is behind it; a material without one follows the blend mode it
+is drawn with. Its mask is separate: fragments with alpha below the cutoff are discarded, with or without blending. A
+custom shader takes part by importing `processing::material` and calling `mask(alpha)`, or by reading `mask_cutoff`
+itself. Material bindings from 100 up are the engine's; a shader declares its own below that.
 
 ### Shader
 

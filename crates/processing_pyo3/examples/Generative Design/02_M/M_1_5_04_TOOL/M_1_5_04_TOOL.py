@@ -91,7 +91,7 @@ class Agent:
         line(0, -agent_width, 0, agent_width)
         pop_matrix()
 
-        self.p_old.set(self.p)
+        self.p_old = self.p.copy()
         self.z_noise += self.z_noise_velocity
 
     def update2(self):
@@ -115,7 +115,7 @@ class Agent:
         agent_width = remap(self.randomizer, 0, 1, agent_width_min, agent_width_max) * 2
         ellipse(self.p_old.x, self.p_old.y, agent_width, agent_width)
 
-        self.p_old.set(self.p)
+        self.p_old = self.p.copy()
         self.z_noise += self.z_noise_velocity
 
     def set_noise_sticking(self, sticking_range):

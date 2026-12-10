@@ -20,7 +20,7 @@ resolver = "3"
 members = ["crates/*", "tools/*"]
 
 [workspace.package]
-rust-version = "1.95"
+rust-version = "1.100"
 
 [workspace.lints.clippy]
 type_complexity = "allow"
@@ -52,17 +52,16 @@ bevy = { git = "https://github.com/processing/bevy", branch = "main", default-fe
   "wayland",
   "webgl2",
   "x11",
-  "shader_format_wesl",
   "free_camera",
   "pan_camera",
 
   # image formats Processing loads
   "jpeg",
 ] }
-bevy_naga_reflect = { git = "https://github.com/tychedelia/bevy_naga_reflect" }
+bevy_naga_reflect = { git = "https://github.com/tychedelia/bevy_naga_reflect", branch = "bevy-020-fixes" }
 bevy_cuda = { git = "https://github.com/tychedelia/bevy_cuda" }
 naga = { version = "29", features = ["wgsl-in"] }
-wesl = { version = "0.3", default-features = false }
+wesl = { version = "0.6", features = ["naga-ext"] }
 pyo3 = { git = "https://github.com/PyO3/pyo3", branch = "main" }
 pyo3-introspection = { git = "https://github.com/PyO3/pyo3", branch = "main" }
 processing = { path = "." }
@@ -123,6 +122,16 @@ bevy_time = { git = "https://github.com/processing/bevy", branch = "main" }
 bevy_transform = { git = "https://github.com/processing/bevy", branch = "main" }
 bevy_utils = { git = "https://github.com/processing/bevy", branch = "main" }
 
+# Use our Firewheel fork (upstream 0.15 plus our fixes) so fixes can be upstreamed
+firewheel = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-core = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-graph = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-nodes = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-cpal = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-macros = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-rtaudio = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+firewheel-symphonium = { git = "https://github.com/catilac/Firewheel", branch = "processing-dev" }
+
 [[example]]
 name = "rectangle"
 path = "examples/rectangle.rs"
@@ -166,6 +175,14 @@ path = "examples/pbr.rs"
 [[example]]
 name = "midi"
 path = "examples/midi.rs"
+
+[[example]]
+name = "audio_cube"
+path = "examples/audio_cube.rs"
+
+[[example]]
+name = "audio_modular"
+path = "examples/audio_modular.rs"
 
 [[example]]
 name = "osc"

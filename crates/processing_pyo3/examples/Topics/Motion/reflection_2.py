@@ -81,8 +81,8 @@ class Orb:
 
     def move(self):
         # Move orb
-        self.velocity.add(gravity)
-        self.position.add(self.velocity)
+        self.velocity += gravity
+        self.position += self.velocity
 
     def display(self):
         # Draw orb

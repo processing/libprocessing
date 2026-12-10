@@ -485,8 +485,8 @@ pub fn js_shear_y(graphics_id: BigInt, angle: f64) -> Result<()> {
 pub fn js_set_blend_mode(graphics_id: BigInt, mode: u8) -> Result<()> {
     let graphics = ent(graphics_id);
     check((|| {
-        let blend_state = BlendMode::try_from(mode)?.to_blend_state();
-        graphics_record_command(graphics, DrawCommand::BlendMode(blend_state))
+        let blend = BlendMode::try_from(mode)?.to_blend();
+        graphics_record_command(graphics, DrawCommand::BlendMode(blend))
     })())
 }
 
@@ -505,7 +505,10 @@ pub fn js_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        graphics_record_command(graphics, DrawCommand::BlendMode(Some(blend_state)))
+        graphics_record_command(
+            graphics,
+            DrawCommand::BlendMode(Some(Blend::Equation(blend_state))),
+        )
     })())
 }
 
@@ -564,10 +567,8 @@ pub fn js_line(graphics_id: BigInt, x1: f64, y1: f64, x2: f64, y2: f64) -> Resul
     record(
         graphics_id,
         DrawCommand::Line {
-            x1: x1 as f32,
-            y1: y1 as f32,
-            x2: x2 as f32,
-            y2: y2 as f32,
+            from: vec3(x1, y1, 0.0),
+            to: vec3(x2, y2, 0.0),
         },
     )
 }
@@ -627,8 +628,7 @@ pub fn js_point(graphics_id: BigInt, x: f64, y: f64) -> Result<()> {
     record(
         graphics_id,
         DrawCommand::Point {
-            x: x as f32,
-            y: y as f32,
+            at: vec3(x, y, 0.0),
         },
     )
 }
@@ -865,8 +865,8 @@ pub fn js_vertex(graphics_id: BigInt, x: f64, y: f64) -> Result<()> {
     record(
         graphics_id,
         DrawCommand::ShapeVertex {
-            x: x as f32,
-            y: y as f32,
+            position: vec3(x, y, 0.0),
+            uv: None,
         },
     )
 }
@@ -884,12 +884,9 @@ pub fn js_bezier_vertex(
     record(
         graphics_id,
         DrawCommand::ShapeBezierVertex {
-            cx1: cx1 as f32,
-            cy1: cy1 as f32,
-            cx2: cx2 as f32,
-            cy2: cy2 as f32,
-            x: x as f32,
-            y: y as f32,
+            c1: vec3(cx1, cy1, 0.0),
+            c2: vec3(cx2, cy2, 0.0),
+            to: vec3(x, y, 0.0),
         },
     )
 }
@@ -899,10 +896,8 @@ pub fn js_quadratic_vertex(graphics_id: BigInt, cx: f64, cy: f64, x: f64, y: f64
     record(
         graphics_id,
         DrawCommand::ShapeQuadraticVertex {
-            cx: cx as f32,
-            cy: cy as f32,
-            x: x as f32,
-            y: y as f32,
+            c: vec3(cx, cy, 0.0),
+            to: vec3(x, y, 0.0),
         },
     )
 }
@@ -912,8 +907,7 @@ pub fn js_curve_vertex(graphics_id: BigInt, x: f64, y: f64) -> Result<()> {
     record(
         graphics_id,
         DrawCommand::ShapeCurveVertex {
-            x: x as f32,
-            y: y as f32,
+            to: vec3(x, y, 0.0),
         },
     )
 }
@@ -930,12 +924,12 @@ pub fn js_end_contour(graphics_id: BigInt) -> Result<()> {
 
 #[napi(js_name = "loadFont")]
 pub fn js_load_font(path: String) -> Result<BigInt> {
-    check(font_load(&path)).map(id)
+    check(font_load(&path, None)).map(id)
 }
 
 #[napi(js_name = "createFont")]
 pub fn js_create_font(name: String) -> Result<BigInt> {
-    check(font_create(&name)).map(id)
+    check(font_create(&name, None)).map(id)
 }
 
 #[napi(js_name = "fontVariationCount")]
@@ -976,6 +970,7 @@ fn text_command(content: String, x: f64, y: f64, z: f64, max: Option<(f64, f64)>
         z: z as f32,
         max_w: max.map(|(w, _)| w as f32),
         max_h: max.map(|(_, h)| h as f32),
+        stroke_weight: None,
     }
 }
 
@@ -1348,6 +1343,42 @@ pub fn js_perspective(
     ))
 }
 
+#[napi(js_name = "frustum")]
+pub fn js_frustum(
+    graphics_id: BigInt,
+    left: f64,
+    right: f64,
+    bottom: f64,
+    top: f64,
+    near: f64,
+    far: f64,
+) -> Result<()> {
+    check(graphics_frustum(
+        ent(graphics_id),
+        left as f32,
+        right as f32,
+        bottom as f32,
+        top as f32,
+        near as f32,
+        far as f32,
+    ))
+}
+
+#[napi(js_name = "depthTest")]
+pub fn js_depth_test(graphics_id: BigInt, value: bool) -> Result<()> {
+    check(graphics_depth_test(ent(graphics_id), value))
+}
+
+#[napi(js_name = "depthWrite")]
+pub fn js_depth_write(graphics_id: BigInt, value: bool) -> Result<()> {
+    check(graphics_depth_write(ent(graphics_id), value))
+}
+
+#[napi(js_name = "curveTightness")]
+pub fn js_curve_tightness(graphics_id: BigInt, tightness: f64) -> Result<()> {
+    record(graphics_id, DrawCommand::CurveTightness(tightness as f32))
+}
+
 #[napi(js_name = "ortho")]
 pub fn js_ortho(
     graphics_id: BigInt,
@@ -1715,7 +1746,7 @@ pub fn js_geometry_normal(geo_id: BigInt, nx: f64, ny: f64, nz: f64) -> Result<(
 pub fn js_geometry_color(geo_id: BigInt, r: f64, g: f64, b: f64, a: f64) -> Result<()> {
     check(geometry_color(
         ent(geo_id),
-        Vec4::new(r as f32, g as f32, b as f32, a as f32),
+        bevy::color::Color::srgba(r as f32, g as f32, b as f32, a as f32),
     ))
 }
 
@@ -1982,13 +2013,13 @@ pub fn js_light_create_directional(
     c3: f64,
     a: f64,
     space: u8,
-    illuminance: f64,
+    strength: f64,
 ) -> Result<BigInt> {
     let graphics = ent(graphics_id);
     let color = Color::new(c1, c2, c3, a, space);
     check((|| {
         let mode = graphics_get_color_mode(graphics)?;
-        light_create_directional(graphics, color.resolve(&mode), illuminance as f32)
+        light_create_directional(graphics, color.resolve(&mode), strength as f32)
     })())
     .map(id)
 }
@@ -2001,8 +2032,10 @@ pub fn js_light_create_point(
     c3: f64,
     a: f64,
     space: u8,
-    intensity: f64,
-    range: f64,
+    strength: f64,
+    reach: Option<f64>,
+    falloff: f64,
+    range: Option<f64>,
     radius: f64,
 ) -> Result<BigInt> {
     let graphics = ent(graphics_id);
@@ -2012,8 +2045,12 @@ pub fn js_light_create_point(
         light_create_point(
             graphics,
             color.resolve(&mode),
-            intensity as f32,
-            range as f32,
+            strength as f32,
+            light::Falloff {
+                reach: reach.map(|v| v as f32),
+                exponent: falloff as f32,
+                range: range.map(|v| v as f32),
+            },
             radius as f32,
         )
     })())
@@ -2028,11 +2065,13 @@ pub fn js_light_create_spot(
     c3: f64,
     a: f64,
     space: u8,
-    intensity: f64,
-    range: f64,
+    strength: f64,
+    reach: Option<f64>,
+    falloff: f64,
+    range: Option<f64>,
     radius: f64,
-    inner_angle: f64,
-    outer_angle: f64,
+    angle: f64,
+    softness: f64,
 ) -> Result<BigInt> {
     let graphics = ent(graphics_id);
     let color = Color::new(c1, c2, c3, a, space);
@@ -2041,11 +2080,15 @@ pub fn js_light_create_spot(
         light_create_spot(
             graphics,
             color.resolve(&mode),
-            intensity as f32,
-            range as f32,
+            strength as f32,
+            light::Falloff {
+                reach: reach.map(|v| v as f32),
+                exponent: falloff as f32,
+                range: range.map(|v| v as f32),
+            },
             radius as f32,
-            inner_angle as f32,
-            outer_angle as f32,
+            angle as f32,
+            softness as f32,
         )
     })())
     .map(id)
@@ -2096,9 +2139,29 @@ pub fn js_material(graphics_id: BigInt, mat_id: BigInt) -> Result<()> {
     record(graphics_id, DrawCommand::Material(ent(mat_id)))
 }
 
-#[napi(js_name = "materialSetAlphaMode")]
-pub fn js_material_set_alpha_mode(mat_id: BigInt, mode: u8, cutoff: f64) -> Result<()> {
-    check(material_set_alpha_mode(ent(mat_id), mode, cutoff as f32))
+#[napi(js_name = "materialSetMask")]
+pub fn js_material_set_mask(mat_id: BigInt, cutoff: f64) -> Result<()> {
+    check(material_set_mask(ent(mat_id), Some(cutoff as f32)))
+}
+
+#[napi(js_name = "materialNoMask")]
+pub fn js_material_no_mask(mat_id: BigInt) -> Result<()> {
+    check(material_set_mask(ent(mat_id), None))
+}
+
+#[napi(js_name = "materialSetBlendMode")]
+pub fn js_material_set_blend_mode(mat_id: BigInt, mode: u8) -> Result<()> {
+    let mat = ent(mat_id);
+    check((|| {
+        let blend = BlendMode::try_from(mode)?.to_material_blend();
+        material_set_blend_mode(mat, Some(blend))
+    })())
+}
+
+/// The material follows the current blend mode again.
+#[napi(js_name = "materialNoBlendMode")]
+pub fn js_material_no_blend_mode(mat_id: BigInt) -> Result<()> {
+    check(material_set_blend_mode(ent(mat_id), None))
 }
 
 #[napi(js_name = "materialSetDoubleSided")]
@@ -2116,6 +2179,11 @@ pub fn js_material_set_depth_write(mat_id: BigInt, value: bool) -> Result<()> {
     check(material_set_depth_write(ent(mat_id), value))
 }
 
+#[napi(js_name = "materialSetDepthTest")]
+pub fn js_material_set_depth_test(mat_id: BigInt, value: bool) -> Result<()> {
+    check(material_set_depth_test(ent(mat_id), value))
+}
+
 #[napi(js_name = "materialSetCustomBlendMode")]
 pub fn js_material_set_custom_blend_mode(
     mat_id: BigInt,
@@ -2131,7 +2199,7 @@ pub fn js_material_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        material_set_custom_blend(mat, blend_state)
+        material_set_blend_mode(mat, Some(Blend::Equation(blend_state)))
     })())
 }
 

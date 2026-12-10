@@ -48,7 +48,14 @@ impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderLayersManager>()
             .add_systems(First, crate::image::clear_background_blits)
-            .add_systems(PostUpdate, sync_to_surface);
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_to_surface,
+                    cluster_view_range
+                        .before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
+                ),
+            );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,
@@ -154,7 +161,7 @@ pub(crate) const Y_FLIP: Mat4 = Mat4::from_cols(
 );
 
 /// Orthographic projection over a y-down world: `bottom` is the smallest visible y (screen
-/// top), `top` the largest (screen bottom), as in Processing's `ortho(left, right, bottom, top)`.
+/// top), `top` the largest (screen bottom). `ortho()` converts from Processing's bounds.
 #[derive(Debug, Clone, Reflect)]
 pub struct ProcessingProjection {
     pub left: f32,
@@ -188,7 +195,7 @@ impl CameraProjection for ProcessingProjection {
     fn get_clip_from_view(&self) -> Mat4 {
         // far/near swapped for reverse-z, which the depth compare (GreaterEqual) assumes
         Y_FLIP
-            * Mat4::orthographic_rh(
+            * bevy::math::proj::orthographic(
                 self.left,
                 self.right,
                 self.bottom,
@@ -267,6 +274,68 @@ impl CameraProjection for ProcessingPerspective {
     }
 }
 
+/// Perspective projection through a window on the near plane, which need not be centered.
+#[derive(Debug, Clone, Reflect)]
+pub struct ProcessingFrustum {
+    pub left: f32,
+    pub right: f32,
+    /// the smallest visible y on the near plane (screen top), as in `ProcessingProjection`
+    pub bottom: f32,
+    pub top: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl CameraProjection for ProcessingFrustum {
+    fn get_clip_from_view(&self) -> Mat4 {
+        let width = self.right - self.left;
+        let height = self.top - self.bottom;
+        // bevy's infinite reverse-z perspective, with the window's offset from the view axis
+        Y_FLIP
+            * Mat4::from_cols(
+                Vec4::new(2.0 * self.near / width, 0.0, 0.0, 0.0),
+                Vec4::new(0.0, 2.0 * self.near / height, 0.0, 0.0),
+                Vec4::new(
+                    (self.right + self.left) / width,
+                    (self.top + self.bottom) / height,
+                    0.0,
+                    -1.0,
+                ),
+                Vec4::new(0.0, 0.0, self.near, 0.0),
+            )
+    }
+
+    fn get_clip_from_view_for_sub(&self, _sub_view: &bevy::camera::SubCameraView) -> Mat4 {
+        // sub-views are not supported on the canvas
+        self.get_clip_from_view()
+    }
+
+    fn update(&mut self, _width: f32, _height: f32) {}
+
+    fn far(&self) -> f32 {
+        self.far
+    }
+
+    fn get_frustum_corners(&self, z_near: f32, z_far: f32) -> [Vec3A; 8] {
+        // order: bottom-right, top-right, top-left, bottom-left for near, then far
+        let corners = |z: f32| {
+            let scale = z.abs() / self.near;
+            let (l, r) = (self.left * scale, self.right * scale);
+            let (b, t) = (self.bottom * scale, self.top * scale);
+            [
+                Vec3A::new(r, b, z),
+                Vec3A::new(r, t, z),
+                Vec3A::new(l, t, z),
+                Vec3A::new(l, b, z),
+            ]
+        };
+        let (near, far) = (corners(z_near), corners(z_far));
+        [
+            near[0], near[1], near[2], near[3], far[0], far[1], far[2], far[3],
+        ]
+    }
+}
+
 pub fn create(
     In((width, height, surface_entity, texture_format)): In<(u32, u32, Entity, TextureFormat)>,
     mut commands: Commands,
@@ -339,7 +408,10 @@ pub fn create(
         CommandBuffer::new(),
         RenderState::default(),
         crate::image::BackgroundBlit::default(),
-        crate::color::ColorMode::default(),
+        (
+            crate::color::ColorMode::default(),
+            crate::render::pool::DrawPool::default(),
+        ),
         SurfaceSize(width, height),
         Graphics {
             readback_buffer,
@@ -349,6 +421,9 @@ pub fn create(
             dirty: None,
         },
     ));
+    // no ambient light until a sketch asks for one
+    entity_commands.insert(crate::light::ambient(LinearRgba::BLACK, 0.0));
+    entity_commands.insert(bevy::light::cluster::ClusterConfig::default());
 
     if is_hdr {
         entity_commands.insert(Hdr);
@@ -413,6 +488,24 @@ pub fn sync_to_surface(
     }
 }
 
+/// Light clusters span the view's depth range; Bevy's default lags frames behind a new light.
+fn cluster_view_range(
+    mut cameras: Query<
+        (&Projection, &mut bevy::light::cluster::ClusterConfig),
+        (Changed<Projection>, With<Graphics>),
+    >,
+) {
+    use bevy::light::cluster::{ClusterConfig, ClusterFarZMode};
+    for (projection, mut config) in &mut cameras {
+        let far = ClusterFarZMode::Constant(projection.far());
+        if let ClusterConfig::XYZ { z_config, .. } | ClusterConfig::FixedZ { z_config, .. } =
+            &mut *config
+        {
+            z_config.far_z_mode = far;
+        }
+    }
+}
+
 /// The view `mode_3d()` sets up for a canvas, which `camera()`, `perspective()` and `ortho()`
 /// fall back to for arguments left out.
 #[derive(Debug, Clone, Copy)]
@@ -458,8 +551,12 @@ pub fn mode_3d(
     In(entity): In<Entity>,
     mut projections: Query<&mut Projection>,
     mut transforms: Query<&mut Transform>,
+    mut states: Query<&mut RenderState>,
     sizes: Query<&SurfaceSize>,
 ) -> Result<()> {
+    if let Ok(mut state) = states.get_mut(entity) {
+        state.three_d = true;
+    }
     let SurfaceSize(width, height) = sizes
         .get(entity)
         .map_err(|_| ProcessingError::GraphicsNotFound)?;
@@ -504,8 +601,12 @@ pub fn mode_2d(
     In(entity): In<Entity>,
     mut projections: Query<&mut Projection>,
     mut transforms: Query<&mut Transform>,
+    mut states: Query<&mut RenderState>,
     sizes: Query<&SurfaceSize>,
 ) -> Result<()> {
+    if let Ok(mut state) = states.get_mut(entity) {
+        state.three_d = false;
+    }
     let SurfaceSize(width, height) = sizes
         .get(entity)
         .map_err(|_| ProcessingError::GraphicsNotFound)?;
@@ -538,7 +639,9 @@ pub fn perspective(
     Ok(())
 }
 
-pub struct OrthoArgs {
+/// The edges of the visible volume, for `ortho()` and `frustum()`. As in Processing, `bottom`
+/// and `top` are heights above the view axis: the top of the screen shows y = `-top`.
+pub struct ViewBounds {
     pub left: f32,
     pub right: f32,
     pub bottom: f32,
@@ -550,7 +653,7 @@ pub struct OrthoArgs {
 pub fn ortho(
     In((
         entity,
-        OrthoArgs {
+        ViewBounds {
             left,
             right,
             bottom,
@@ -558,7 +661,7 @@ pub fn ortho(
             near,
             far,
         },
-    )): In<(Entity, OrthoArgs)>,
+    )): In<(Entity, ViewBounds)>,
     mut projections: Query<&mut Projection>,
 ) -> Result<()> {
     let mut projection = projections
@@ -568,11 +671,44 @@ pub fn ortho(
     *projection = Projection::custom(ProcessingProjection {
         left,
         right,
+        bottom: -top,
+        top: -bottom,
+        near,
+        far,
+        fit_canvas: false,
+    });
+
+    Ok(())
+}
+
+pub fn frustum(
+    In((entity, bounds)): In<(Entity, ViewBounds)>,
+    mut projections: Query<&mut Projection>,
+) -> Result<()> {
+    let ViewBounds {
+        left,
+        right,
         bottom,
         top,
         near,
         far,
-        fit_canvas: false,
+    } = bounds;
+    if left == right || bottom == top || near <= 0.0 || far <= near {
+        return Err(ProcessingError::InvalidArgument(
+            "frustum() needs left != right, bottom != top and 0 < near < far".to_string(),
+        ));
+    }
+    let mut projection = projections
+        .get_mut(entity)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?;
+
+    *projection = Projection::custom(ProcessingFrustum {
+        left,
+        right,
+        bottom: -top,
+        top: -bottom,
+        near,
+        far,
     });
 
     Ok(())
@@ -762,6 +898,7 @@ pub fn flush(app: &mut App, entity: Entity) -> Result<()> {
         }
     }
     graphics_mut!(app, entity).remove::<Flush>();
+    crate::destroy::run_pending(app.world_mut());
     Ok(())
 }
 
@@ -875,6 +1012,43 @@ fn pixel_scale(app: &App, entity: Entity) -> Result<(u32, u32, f64, f64)> {
     ))
 }
 
+/// The color of logical pixel (`lx`, `ly`), an alpha-weighted average of its physical pixels.
+fn logical_pixel(
+    data: &[u8],
+    format: TextureFormat,
+    (pw, ph): (usize, usize),
+    (sx, sy): (f64, f64),
+    lx: i64,
+    ly: i64,
+) -> Result<LinearRgba> {
+    let px_size = pixel_size(format)?;
+    let px0 = ((lx as f64 * sx) as usize).min(pw - 1);
+    let py0 = ((ly as f64 * sy) as usize).min(ph - 1);
+    let px1 = (((lx + 1) as f64 * sx) as usize).clamp(px0 + 1, pw);
+    let py1 = (((ly + 1) as f64 * sy) as usize).clamp(py0 + 1, ph);
+    let mut sum = [0.0f32; 4];
+    for py in py0..py1 {
+        for px in px0..px1 {
+            let at = (py * pw + px) * px_size;
+            let p = crate::image::decode_pixel(&data[at..at + px_size], format)?;
+            sum[0] += p.red * p.alpha;
+            sum[1] += p.green * p.alpha;
+            sum[2] += p.blue * p.alpha;
+            sum[3] += p.alpha;
+        }
+    }
+    if sum[3] <= 0.0 {
+        return Ok(LinearRgba::NONE);
+    }
+    let count = ((px1 - px0) * (py1 - py0)) as f32;
+    Ok(LinearRgba::new(
+        sum[0] / sum[3],
+        sum[1] / sum[3],
+        sum[2] / sum[3],
+        sum[3] / count,
+    ))
+}
+
 /// The pixel at logical (`x`, `y`); `None` outside the canvas
 pub fn get_pixel(app: &mut App, entity: Entity, x: i64, y: i64) -> Result<Option<LinearRgba>> {
     let (lw, lh, sx, sy) = pixel_scale(app, entity)?;
@@ -889,11 +1063,60 @@ pub fn get_pixel(app: &mut App, entity: Entity, x: i64, y: i64) -> Result<Option
     let Some(data) = graphics.pixels.as_deref() else {
         return Ok(None);
     };
-    let px_size = pixel_size(graphics.texture_format)?;
-    let px = ((x as f64 * sx) as usize).min(graphics.size.width as usize - 1);
-    let py = ((y as f64 * sy) as usize).min(graphics.size.height as usize - 1);
-    let at = (py * graphics.size.width as usize + px) * px_size;
-    crate::image::decode_pixel(&data[at..at + px_size], graphics.texture_format).map(Some)
+    let physical = (graphics.size.width as usize, graphics.size.height as usize);
+    logical_pixel(data, graphics.texture_format, physical, (sx, sy), x, y).map(Some)
+}
+
+/// A new `width` x `height` image of the logical block at (`x`, `y`).
+pub fn get_region(
+    app: &mut App,
+    entity: Entity,
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+) -> Result<Entity> {
+    if width == 0 || height == 0 {
+        return Err(ProcessingError::InvalidArgument(
+            "a sub-image needs a width and height above zero".to_string(),
+        ));
+    }
+    let (lw, lh, sx, sy) = pixel_scale(app, entity)?;
+    ensure_pixels(app, entity)?;
+    let graphics = app
+        .world()
+        .get::<Graphics>(entity)
+        .ok_or(ProcessingError::GraphicsNotFound)?;
+    let data = graphics
+        .pixels
+        .as_deref()
+        .ok_or(ProcessingError::GraphicsNotFound)?;
+    let format = graphics.texture_format;
+    let (pw, ph) = (graphics.size.width as usize, graphics.size.height as usize);
+
+    let mut pixels = Vec::with_capacity(width as usize * height as usize);
+    for row in 0..height as i64 {
+        for col in 0..width as i64 {
+            let (lx, ly) = (x + col, y + row);
+            if lx < 0 || ly < 0 || lx >= lw as i64 || ly >= lh as i64 {
+                pixels.push(LinearRgba::NONE);
+                continue;
+            }
+            pixels.push(logical_pixel(data, format, (pw, ph), (sx, sy), lx, ly)?);
+        }
+    }
+
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let bytes = pixels_to_bytes(&pixels, format)?;
+    let size = Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    Ok(app
+        .world_mut()
+        .run_system_cached_with(crate::image::create, (size, bytes, format))
+        .unwrap())
 }
 
 /// Sets the pixel at logical (`x`, `y`), which covers a block of physical pixels
@@ -1112,7 +1335,10 @@ pub fn readback_raw(
 
     r.recv().expect("Failed to receive the map_async message");
 
-    let data = buffer_slice.get_mapped_range().to_vec();
+    let data = buffer_slice
+        .get_mapped_range()
+        .expect("Failed to get mapped range for readback")
+        .to_vec();
 
     graphics.readback_buffer.unmap();
 
@@ -1356,5 +1582,95 @@ mod projection_tests {
             "positive world x must be screen-right, got {right}"
         );
         assert!(ndc(Vec3::new(0.0, 0.0, -10.0)).z > ndc(Vec3::new(0.0, 0.0, -100.0)).z);
+    }
+
+    /// Processing reads `bottom` and `top` as heights above the view axis, in a y-down world.
+    #[test]
+    fn the_top_of_the_screen_shows_minus_top() {
+        let bounds = || ViewBounds {
+            left: -4.0,
+            right: 4.0,
+            bottom: 1.0,
+            top: 3.0,
+            near: 2.0,
+            far: 100.0,
+        };
+        let mut world = World::new();
+        let camera = world.spawn(Projection::default()).id();
+        let mut screen_y = |world: &mut World, y: f32| {
+            let clip = world
+                .get::<Projection>(camera)
+                .unwrap()
+                .get_clip_from_view();
+            let c = clip * Vec4::new(0.0, y, -2.0, 1.0);
+            c.y / c.w
+        };
+
+        world
+            .run_system_cached_with(ortho, (camera, bounds()))
+            .unwrap()
+            .unwrap();
+        assert!((screen_y(&mut world, -3.0) - 1.0).abs() < 1e-5);
+        assert!((screen_y(&mut world, -1.0) + 1.0).abs() < 1e-5);
+
+        world
+            .run_system_cached_with(frustum, (camera, bounds()))
+            .unwrap()
+            .unwrap();
+        assert!((screen_y(&mut world, -3.0) - 1.0).abs() < 1e-5);
+        assert!((screen_y(&mut world, -1.0) + 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_centered_frustum_is_the_perspective_projection() {
+        let fov = std::f32::consts::PI / 3.0;
+        let (near, aspect) = (2.0, 1.5);
+        let half_height = near * (fov / 2.0).tan();
+        let frustum = ProcessingFrustum {
+            left: -half_height * aspect,
+            right: half_height * aspect,
+            bottom: -half_height,
+            top: half_height,
+            near,
+            far: 1000.0,
+        };
+        let perspective = ProcessingPerspective {
+            inner: PerspectiveProjection {
+                fov,
+                aspect_ratio: aspect,
+                near,
+                far: 1000.0,
+                near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -near),
+            },
+            fit_canvas: false,
+        };
+        let difference = frustum.get_clip_from_view() - perspective.get_clip_from_view();
+        assert!(difference.to_cols_array().iter().all(|d| d.abs() < 1e-5));
+    }
+
+    #[test]
+    fn a_frustum_window_fills_the_screen() {
+        let frustum = ProcessingFrustum {
+            left: 1.0,
+            right: 3.0,
+            bottom: -2.0,
+            top: -1.0,
+            near: 4.0,
+            far: 100.0,
+        };
+        let clip = frustum.get_clip_from_view();
+        let ndc = |x: f32, y: f32, scale: f32| {
+            let c = clip * Vec4::new(x * scale, y * scale, -4.0 * scale, 1.0);
+            c.truncate() / c.w
+        };
+        // the window's corners reach the screen's, at any distance; `bottom` is the screen top
+        for scale in [1.0, 7.0] {
+            let top_left = ndc(1.0, -2.0, scale);
+            let bottom_right = ndc(3.0, -1.0, scale);
+            assert!((top_left.truncate() - Vec2::new(-1.0, 1.0)).length() < 1e-5);
+            assert!((bottom_right.truncate() - Vec2::new(1.0, -1.0)).length() < 1e-5);
+        }
+        // reverse-z: the near plane is depth 1
+        assert!((ndc(2.0, -1.5, 1.0).z - 1.0).abs() < 1e-5);
     }
 }

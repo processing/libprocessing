@@ -4,6 +4,7 @@ pub mod camera;
 pub mod ci;
 pub mod color;
 pub mod compute;
+pub mod destroy;
 pub mod geometry;
 pub mod gltf;
 pub mod graphics;
@@ -68,6 +69,24 @@ use crate::render::command::DrawCommand;
 #[derive(Component)]
 pub struct Flush;
 
+/// Registers one of the renderer's own shaders under `$handle` while the app is built.
+macro_rules! internal_shader {
+    ($app:expr, $handle:expr, $path:literal) => {{
+        let _ = $app
+            .world_mut()
+            .resource_mut::<bevy::asset::Assets<bevy::shader::Shader>>()
+            .insert(
+                $handle.id(),
+                bevy::shader::Shader::from_wesl(
+                    include_str!($path),
+                    // named as an embedded asset, so the module resolves as `crate::module::file`
+                    format!("embedded://{}/{}", module_path!().replace("::", "/"), $path),
+                ),
+            );
+    }};
+}
+pub(crate) use internal_shader;
+
 pub struct ProcessingRenderPlugin;
 
 impl Plugin for ProcessingRenderPlugin {
@@ -98,6 +117,7 @@ impl Plugin for ProcessingRenderPlugin {
             bevy::camera_controller::pan_camera::PanCameraPlugin,
             text::font::TextPlugin,
         ))
+        .add_plugins(render::line::LineMaterialPlugin)
         .add_plugins(ci::CiPlugin);
 
         // Processing strokes every edge of a shape, so the wireframe pass never culls
@@ -593,6 +613,11 @@ pub fn filter_destroy(entity: Entity) -> error::Result<()> {
 }
 
 fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
+    builtin_filter_or_new(source, passes).map(|(filter, _)| filter)
+}
+
+/// A built-in filter, and whether this call created it.
+fn builtin_filter_or_new(source: &'static str, passes: u32) -> error::Result<(Entity, bool)> {
     app_mut(|app| {
         if let Some(&filter) = app
             .world()
@@ -600,7 +625,7 @@ fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
             .builtins
             .get(source)
         {
-            return Ok(filter);
+            return Ok((filter, false));
         }
         let shader = app
             .world_mut()
@@ -616,7 +641,7 @@ fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
             .resource_mut::<render::filter::FilterRegistry>()
             .builtins
             .insert(source, filter);
-        Ok(filter)
+        Ok((filter, true))
     })
 }
 
@@ -631,13 +656,22 @@ macro_rules! builtin_filter {
 
 builtin_filter!(filter_invert, INVERT);
 builtin_filter!(filter_gray, GRAY);
-builtin_filter!(filter_threshold, THRESHOLD);
 builtin_filter!(filter_posterize, POSTERIZE);
 builtin_filter!(filter_opaque, OPAQUE);
 builtin_filter!(filter_erode, ERODE);
 builtin_filter!(filter_dilate, DILATE);
 builtin_filter!(filter_composite, COMPOSITE);
 builtin_filter!(filter_feedback, FEEDBACK);
+builtin_filter!(filter_copy_region, COPY_REGION);
+
+/// The built-in `THRESHOLD` filter; its level starts at 0.5.
+pub fn filter_threshold() -> error::Result<Entity> {
+    let (filter, created) = builtin_filter_or_new(render::filter::builtin::THRESHOLD, 1)?;
+    if created {
+        filter_set(filter, "level", shader_value::ShaderValue::Float(0.5))?;
+    }
+    Ok(filter)
+}
 
 pub fn filter_set_passes(entity: Entity, passes: u32) -> error::Result<()> {
     app_mut(|app| {
@@ -689,6 +723,17 @@ pub fn graphics_update(graphics_entity: Entity, pixels: &[LinearRgba]) -> error:
             .size;
         graphics::write_region(app, graphics_entity, 0, 0, size.width, size.height, pixels)
     })
+}
+
+/// A new image of the logical block at (`x`, `y`) of the surface.
+pub fn graphics_get_region(
+    graphics_entity: Entity,
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+) -> error::Result<Entity> {
+    app_mut(|app| graphics::get_region(app, graphics_entity, x, y, width, height))
 }
 
 /// Update a region of the graphics surface with new pixel data.
@@ -753,10 +798,13 @@ pub fn graphics_get_color_mode(graphics_entity: Entity) -> error::Result<color::
 
 /// Record a drawing command for a window
 pub fn graphics_record_command(graphics_entity: Entity, cmd: DrawCommand) -> error::Result<()> {
+    // no system dispatch: called once per draw command
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(graphics::record_command, (graphics_entity, cmd))
-            .unwrap()
+            .get_mut::<render::command::CommandBuffer>(graphics_entity)
+            .ok_or(error::ProcessingError::GraphicsNotFound)?
+            .push(cmd);
+        Ok(())
     })
 }
 
@@ -902,6 +950,73 @@ pub fn graphics_perspective(
     })
 }
 
+/// Whether the draws that follow are hidden by what is in front of them.
+pub fn graphics_depth_test(graphics_entity: Entity, value: bool) -> error::Result<()> {
+    graphics_set_depth(graphics_entity, |depth| &mut depth.test, value)
+}
+
+/// Whether the draws that follow hide what is drawn behind them afterwards.
+pub fn graphics_depth_write(graphics_entity: Entity, value: bool) -> error::Result<()> {
+    graphics_set_depth(graphics_entity, |depth| &mut depth.write, value)
+}
+
+fn graphics_set_depth(
+    graphics_entity: Entity,
+    field: fn(&mut render::material::Depth) -> &mut bool,
+    value: bool,
+) -> error::Result<()> {
+    app_mut(|app| {
+        let mut state = app
+            .world_mut()
+            .get_mut::<render::RenderState>(graphics_entity)
+            .ok_or(error::ProcessingError::GraphicsNotFound)?;
+        if *field(&mut state.depth) == value {
+            return Ok(());
+        }
+        // the draws so far keep the depth state they were made with
+        graphics::flush_pending(app, graphics_entity)?;
+        if let Some(mut state) = app
+            .world_mut()
+            .get_mut::<render::RenderState>(graphics_entity)
+        {
+            *field(&mut state.depth) = value;
+        }
+        Ok(())
+    })
+}
+
+/// A perspective view through the window `left..right`, `bottom..top` at distance `near`.
+#[allow(clippy::too_many_arguments)]
+pub fn graphics_frustum(
+    graphics_entity: Entity,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> error::Result<()> {
+    app_mut(|app| {
+        flush(app, graphics_entity)?;
+        app.world_mut()
+            .run_system_cached_with(
+                graphics::frustum,
+                (
+                    graphics_entity,
+                    graphics::ViewBounds {
+                        left,
+                        right,
+                        bottom,
+                        top,
+                        near,
+                        far,
+                    },
+                ),
+            )
+            .unwrap()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn graphics_ortho(
     graphics_entity: Entity,
@@ -919,7 +1034,7 @@ pub fn graphics_ortho(
                 graphics::ortho,
                 (
                     graphics_entity,
-                    graphics::OrthoArgs {
+                    graphics::ViewBounds {
                         left,
                         right,
                         bottom,
@@ -1180,9 +1295,68 @@ pub async fn image_load(path: &str) -> error::Result<Entity> {
     })
 }
 
+/// Start loading an image and return it at once; its size is 0 until the file is read.
+pub fn image_request(path: &str) -> error::Result<Entity> {
+    let path = PathBuf::from(path);
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(image::request, path)
+            .unwrap()
+    })
+}
+
+/// Whether a requested image has loaded, is loading or failed.
+pub fn image_load_status(entity: Entity) -> error::Result<image::LoadStatus> {
+    app_mut(|app| image::load_status(app.world(), entity))
+}
+
 /// Resize an existing image to new size.
 pub fn image_resize(entity: Entity, new_size: Extent3d) -> error::Result<()> {
-    app_mut(|app| image::resize(app, entity, new_size))
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        image::resize(app, entity, new_size)
+    })
+}
+
+/// A new image with the same pixels.
+pub fn image_copy(entity: Entity) -> error::Result<Entity> {
+    let (width, height) = image_size(entity)?;
+    image_get_region(entity, 0, 0, width, height)
+}
+
+/// Apply a filter to an image's own pixels.
+pub fn image_apply_filter(entity: Entity, filter_entity: Entity) -> error::Result<()> {
+    use render::filter::builtin;
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        render::filter::apply_to_image(app, entity, filter_entity)?;
+
+        let registry = app.world().resource::<render::filter::FilterRegistry>();
+        let is = |source: &'static str| registry.builtins.get(source) == Some(&filter_entity);
+        let opaque = is(builtin::OPAQUE);
+        // these leave alpha alone; any other shader may have written it
+        let keeps_alpha = [
+            builtin::INVERT,
+            builtin::GRAY,
+            builtin::THRESHOLD,
+            builtin::POSTERIZE,
+            builtin::ERODE,
+            builtin::DILATE,
+            builtin::BLUR,
+        ]
+        .into_iter()
+        .any(is);
+        let mut p_image = app
+            .world_mut()
+            .get_mut::<image::Image>(entity)
+            .ok_or(error::ProcessingError::ImageNotFound)?;
+        if opaque {
+            p_image.translucent = false;
+        } else if !keeps_alpha {
+            p_image.translucent = true;
+        }
+        Ok(())
+    })
 }
 
 /// Get the pixel dimensions `(width, height)` of an image.
@@ -1199,6 +1373,10 @@ pub fn image_size(entity: Entity) -> error::Result<(u32, u32)> {
 /// render target (which is flushed first so its latest content is copied).
 pub fn image_copy_from(dst: Entity, src: Entity, src_is_graphics: bool) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), dst)?;
+        if !src_is_graphics {
+            image::check_loaded(app.world(), src)?;
+        }
         let source = if src_is_graphics {
             crate::graphics::flush(app, src)?;
             image::BlitSource::Graphics(src)
@@ -1239,14 +1417,49 @@ pub fn image_copy_from(dst: Entity, src: Entity, src_is_graphics: bool) -> error
 /// One pixel of an image; `None` outside it, where Processing's `get` is transparent black
 pub fn image_get_pixel(entity: Entity, x: i64, y: i64) -> error::Result<Option<LinearRgba>> {
     app_mut(|app| {
+        if image::load_status(app.world(), entity)? != image::LoadStatus::Loaded {
+            return Ok(None);
+        }
         image::sync_cpu(app, entity)?;
         image::cpu_pixel(app.world(), entity, x, y)
+    })
+}
+
+/// A new image holding the block at (`x`, `y`).
+pub fn image_get_region(
+    entity: Entity,
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+) -> error::Result<Entity> {
+    if width == 0 || height == 0 {
+        return Err(error::ProcessingError::InvalidArgument(
+            "a sub-image needs a width and height above zero".to_string(),
+        ));
+    }
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        image::sync_cpu(app, entity)?;
+        let (data, format) = image::cpu_region(app.world(), entity, x, y, width, height)?;
+        let size = Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        Ok(app
+            .world_mut()
+            .run_system_cached_with(image::create, (size, data, format))
+            .unwrap())
     })
 }
 
 /// The image's pixels; served from the CPU copy unless the GPU wrote the texture
 pub fn image_readback(entity: Entity) -> error::Result<Vec<LinearRgba>> {
     app_mut(|app| {
+        if image::load_status(app.world(), entity)? != image::LoadStatus::Loaded {
+            return Ok(Vec::new());
+        }
         image::sync_cpu(app, entity)?;
         image::cpu_pixels(app.world(), entity)
     })
@@ -1255,6 +1468,7 @@ pub fn image_readback(entity: Entity) -> error::Result<Vec<LinearRgba>> {
 /// Replace every pixel of an image.
 pub fn image_update(entity: Entity, pixels: &[LinearRgba]) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         let world = app.world_mut();
         let size = world
             .get::<image::Image>(entity)
@@ -1273,6 +1487,7 @@ pub fn image_update(entity: Entity, pixels: &[LinearRgba]) -> error::Result<()> 
 /// format.
 pub fn image_update_raw(entity: Entity, data: &[u8]) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         let world = app.world_mut();
         image::cpu_write(world, entity, data.to_vec())?;
         let mut p_image = world
@@ -1295,6 +1510,7 @@ pub fn image_update_region(
     pixels: &[LinearRgba],
 ) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         image::sync_cpu(app, entity)?;
         let world = app.world_mut();
         image::cpu_write_region(world, entity, x, y, width, height, pixels)?;
@@ -1320,60 +1536,76 @@ pub fn image_set_sampler(entity: Entity, filter: u8, wrap_x: u8, wrap_y: u8) -> 
 /// Destroy an existing image and free its resources.
 pub fn image_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(image::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(image::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
+/// A strength of 1 lights a white matte surface facing the light to white.
 pub fn light_create_directional(
     graphics_entity: Entity,
     color: Color,
-    illuminance: f32,
+    strength: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Directional { color, illuminance },
+        render::command::LightKind::directional(color, strength),
     )
 }
 
 pub fn light_create_point(
     graphics_entity: Entity,
     color: Color,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    falloff: light::Falloff,
     radius: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Point {
-            color,
-            intensity,
-            range,
-            radius,
-        },
+        render::command::LightKind::point(color, strength, falloff, radius),
     )
 }
 
 pub fn light_create_spot(
     graphics_entity: Entity,
     color: Color,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    falloff: light::Falloff,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Spot {
-            color,
-            intensity,
-            range,
-            radius,
-            inner_angle,
-            outer_angle,
-        },
+        render::command::LightKind::spot(color, strength, falloff, radius, angle, softness),
+    )
+}
+
+/// Adds light from every direction to the frame; a strength of 1 shows surfaces in their own color.
+pub fn graphics_ambient_light(
+    graphics_entity: Entity,
+    color: Color,
+    strength: f32,
+) -> error::Result<()> {
+    graphics_record_command(
+        graphics_entity,
+        DrawCommand::AmbientLight { color, strength },
+    )
+}
+
+/// Adds the default lighting to the frame: a gray ambient light and a light along the -z axis.
+pub fn graphics_lights(graphics_entity: Entity) -> error::Result<()> {
+    // an edge-on face shows mid gray and a facing one white, like Processing's `lights()`
+    let ambient = Color::srgb_u8(128, 128, 128);
+    let direct = 1.0 - ambient.to_linear().red;
+    graphics_ambient_light(graphics_entity, ambient, 1.0)?;
+    graphics_immediate_light(
+        graphics_entity,
+        render::command::LightKind::directional(Color::WHITE, direct),
+        Transform::default().looking_to(Vec3::NEG_Z, Vec3::Y),
     )
 }
 
@@ -1428,9 +1660,11 @@ pub fn graphics_immediate_light(
 
 pub fn light_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(light::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(light::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -1593,7 +1827,7 @@ pub fn geometry_normal(entity: Entity, normal: Vec3) -> error::Result<()> {
     app_mut(|app| geometry::normal(app.world_mut(), entity, normal))
 }
 
-pub fn geometry_color(entity: Entity, color: Vec4) -> error::Result<()> {
+pub fn geometry_color(entity: Entity, color: Color) -> error::Result<()> {
     app_mut(|app| geometry::color(app.world_mut(), entity, color))
 }
 
@@ -1737,9 +1971,11 @@ pub fn geometry_get_indices(entity: Entity, start: usize, end: usize) -> error::
 
 pub fn geometry_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(geometry::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(geometry::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -2052,10 +2288,11 @@ pub fn material_set(
     })
 }
 
-pub fn material_set_alpha_mode(entity: Entity, mode: u8, cutoff: f32) -> error::Result<()> {
+/// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
+pub fn material_set_mask(entity: Entity, cutoff: Option<f32>) -> error::Result<()> {
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(material::set_alpha_mode, (entity, mode, cutoff))
+            .run_system_cached_with(material::set_mask, (entity, cutoff))
             .unwrap()
     })
 }
@@ -2084,22 +2321,33 @@ pub fn material_set_depth_write(entity: Entity, value: bool) -> error::Result<()
     })
 }
 
-pub fn material_set_custom_blend(
+pub fn material_set_depth_test(entity: Entity, value: bool) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(material::set_depth_test, (entity, value))
+            .unwrap()
+    })
+}
+
+/// How a material combines with what is behind it; `None` follows the current blend mode.
+pub fn material_set_blend_mode(
     entity: Entity,
-    blend: bevy::render::render_resource::BlendState,
+    blend: Option<render::command::Blend>,
 ) -> error::Result<()> {
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(material::set_custom_blend, (entity, blend))
+            .run_system_cached_with(material::set_blend_mode, (entity, blend))
             .unwrap()
     })
 }
 
 pub fn material_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(material::destroy, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(material::destroy, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -2456,7 +2704,11 @@ fn ensure_buffer_synced(app: &mut App, entity: Entity) -> error::Result<()> {
         let asset = buffers
             .get_mut_untracked(handle.id())
             .ok_or(error::ProcessingError::BufferNotFound)?;
-        asset.data = Some(bytes);
+        let buffer_size = bytes.len() as u64;
+        asset.data = bevy::render::storage::ShaderBufferData::Initialized {
+            data: bytes.into(),
+            buffer_size,
+        };
     }
 
     let mut buf = world
@@ -2553,7 +2805,7 @@ fn buffer_read_range(entity: Entity, offset: u64, len: u64) -> error::Result<Vec
             .resource::<Assets<bevy::render::storage::ShaderBuffer>>();
         let data = buffers
             .get(&handle)
-            .and_then(|a| a.data.as_ref())
+            .and_then(compute::shader_buffer_bytes)
             .ok_or(error::ProcessingError::BufferNotFound)?;
         Ok(data[offset as usize..(offset + len) as usize].to_vec())
     })
@@ -2561,9 +2813,11 @@ fn buffer_read_range(entity: Entity, offset: u64, len: u64) -> error::Result<Vec
 
 pub fn buffer_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(compute::destroy_buffer, entity)
-            .unwrap()
+        destroy::request(app.world_mut(), move |world| {
+            world
+                .run_system_cached_with(compute::destroy_buffer, entity)
+                .unwrap()
+        })
     })
 }
 
@@ -2675,12 +2929,12 @@ pub fn compute_destroy(entity: Entity) -> error::Result<()> {
 ///
 /// Reading fonts from the filesystem is not available on wasm; callers should
 /// register font bytes through another path there.
-pub fn font_load(path: &str) -> error::Result<Entity> {
+pub fn font_load(path: &str, size: Option<f32>) -> error::Result<Entity> {
     use text::font::{Font, TextContext};
 
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = path;
+        let _ = (path, size);
         return Err(error::ProcessingError::FontLoadError(
             "loading fonts from a file is not supported on wasm".to_string(),
         ));
@@ -2688,10 +2942,39 @@ pub fn font_load(path: &str) -> error::Result<Entity> {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let data = std::fs::read(path)
-            .map_err(|e| error::ProcessingError::FontLoadError(format!("{}: {}", path, e)))?;
+        use bevy::asset::{AssetPath, io::AssetSourceId};
+        use processing_core::config::{Config, ConfigKey};
 
         app_mut(|app| {
+            // read through the asset server, so paths resolve like images do
+            let asset_path = AssetPath::parse(path);
+            let source = match app
+                .world()
+                .resource::<Config>()
+                .get(ConfigKey::AssetRootPath)
+            {
+                Some(_) => AssetSourceId::from("assets_directory"),
+                None => asset_path.source().clone_owned(),
+            };
+            let server = app.world().resource::<AssetServer>().clone();
+            let failed = |e: &dyn std::fmt::Display| {
+                error::ProcessingError::FontLoadError(format!("{path}: {e}"))
+            };
+            let data = bevy::tasks::block_on(async {
+                let source = server.get_source(source).map_err(|e| failed(&e))?;
+                let mut reader = source
+                    .reader()
+                    .read(asset_path.path_cow().clone_owned())
+                    .await
+                    .map_err(|e| failed(&e))?;
+                let mut data = Vec::new();
+                reader
+                    .read_to_end(&mut data)
+                    .await
+                    .map_err(|e| failed(&e))?;
+                error::Result::Ok(data)
+            })?;
+
             let text_cx = app.world().resource::<TextContext>().clone();
             let family_name =
                 text_cx
@@ -2699,27 +2982,23 @@ pub fn font_load(path: &str) -> error::Result<Entity> {
                     .ok_or(error::ProcessingError::FontLoadError(
                         "Could not determine font family name".to_string(),
                     ))?;
-            let entity = app.world_mut().spawn(Font { family_name }).id();
+            let entity = app.world_mut().spawn(Font { family_name, size }).id();
             Ok(entity)
         })
     }
 }
 
-/// Create a font handle from an existing font family name.
-pub fn font_create(name: &str) -> error::Result<Entity> {
-    use text::font::{Font, TextContext};
+/// Create a font handle for a family name; an unknown family falls back to the default font.
+pub fn font_create(name: &str, size: Option<f32>) -> error::Result<Entity> {
+    use text::font::{DEFAULT_FONT_FAMILY, Font, TextContext};
 
     app_mut(|app| {
         let text_cx = app.world().resource::<TextContext>().clone();
-        if !text_cx.has_font(name) {
-            return Err(error::ProcessingError::FontNotFound);
-        }
-        let entity = app
-            .world_mut()
-            .spawn(Font {
-                family_name: name.to_string(),
-            })
-            .id();
+        let family_name = text_cx.resolve_family(name).unwrap_or_else(|| {
+            warn!("font {name:?} is not installed, using the default font");
+            DEFAULT_FONT_FAMILY.to_string()
+        });
+        let entity = app.world_mut().spawn(Font { family_name, size }).id();
         Ok(entity)
     })
 }
@@ -2774,6 +3053,28 @@ pub fn graphics_text_font(
     font_entity: Option<Entity>,
 ) -> error::Result<()> {
     graphics_record_command(graphics_entity, DrawCommand::TextFont(font_entity))
+}
+
+/// Sets the font by family name; an unknown family falls back to the default font.
+pub fn graphics_text_font_family(graphics_entity: Entity, name: &str) -> error::Result<()> {
+    use text::font::{DEFAULT_FONT_FAMILY, TextContext};
+
+    let family = app_mut(|app| {
+        let text_cx = app.world().resource::<TextContext>().clone();
+        Ok(text_cx.resolve_family(name).unwrap_or_else(|| {
+            warn_once!("font {name:?} is not installed, using the default font");
+            DEFAULT_FONT_FAMILY.to_string()
+        }))
+    })?;
+    graphics_record_command(graphics_entity, DrawCommand::TextFontFamily(family))
+}
+
+/// The current text size, including changes queued this frame.
+pub fn graphics_text_size(graphics_entity: Entity) -> error::Result<f32> {
+    app_mut(|app| {
+        let (params, _) = text_query_state(app, graphics_entity, None, None)?;
+        Ok(params.text_size)
+    })
 }
 
 pub fn graphics_text_style(graphics_entity: Entity, style: u8) -> error::Result<()> {
@@ -2876,7 +3177,7 @@ fn text_query_state(
                 cmd => render::apply_text_style_command(&mut style, cmd.clone(), |entity| {
                     world
                         .get::<text::font::Font>(entity)
-                        .map(|f| f.family_name.clone())
+                        .map(|f| (f.family_name.clone(), f.size))
                 }),
             }
         }

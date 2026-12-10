@@ -170,9 +170,9 @@ class Ribbon3d:
     def update(self, the_p, the_is_wraped):
         # shift the values to the right side
         for i in range(self.count - 1, 0, -1):
-            self.p[i].set(self.p[i - 1])
+            self.p[i] = self.p[i - 1]
             self.is_gap[i] = self.is_gap[i - 1]
-        self.p[0].set(the_p)
+        self.p[0] = the_p.copy()
         self.is_gap[0] = the_is_wraped
 
     def draw_mesh_ribbon(self, the_mesh_col, the_width):
@@ -194,11 +194,11 @@ class Ribbon3d:
                 v2 = self.p[i + 1] + self.p[i]
                 v3 = v1.cross(v2)
                 v2 = v1.cross(v3)
-                # v1 = v1.normalize()
-                v2 = v2.normalize()
-                # v3 = v3.normalize()
+                # v1 = v1.normalized()
+                v2 = v2.normalized()
+                # v3 = v3.normalized()
                 # v1.mult(the_width)
-                v2.mult(the_width)
+                v2 *= the_width
                 # v3.mult(the_width)
                 strip.vertex(self.p[i].x + v2.x, self.p[i].y + v2.y, self.p[i].z + v2.z)
                 strip.vertex(self.p[i].x - v2.x, self.p[i].y - v2.y, self.p[i].z - v2.z)
@@ -234,7 +234,7 @@ def draw():
     global rotation_x, rotation_y
 
     background(1.0)
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
 
     push_matrix()
 

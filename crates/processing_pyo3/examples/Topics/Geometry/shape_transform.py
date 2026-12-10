@@ -36,7 +36,7 @@ def setup():
 
 
 def draw():
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.67, 0.37, 0.37)
     fill(1.0, 0.78, 0.78)
     rotate_x(frame_count * angle_inc)
@@ -87,7 +87,7 @@ def build_shape():
 # Adds a flat-shaded triangle: lit geometry needs a normal per vertex
 def add_triangle(g, a, b, c):
     n = (b - a).cross(c - a)
-    n.normalize()
+    n = n.normalized()
     g.normal(n.x, n.y, n.z)
     g.vertex(a.x, a.y, a.z)
     g.vertex(b.x, b.y, b.z)

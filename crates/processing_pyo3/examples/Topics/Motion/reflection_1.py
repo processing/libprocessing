@@ -37,11 +37,12 @@ def setup():
 
     # calculate initial random velocity
     velocity = Vec2.random()
-    velocity.mult(speed)
+    velocity *= speed
 
 
 def draw():
     # draw background
+    global position, velocity
     fill(0.0, 0.05)
     no_stroke()
     rect(0, 0, width, height)
@@ -51,7 +52,7 @@ def draw():
     quad(base1.x, base1.y, base2.x, base2.y, base2.x, height, 0, height)
 
     # calculate base top normal
-    base_delta = (base2 - base1).normalize()
+    base_delta = (base2 - base1).normalized()
     normal = Vec2(-base_delta.y, base_delta.x)
 
     # draw ellipse
@@ -60,10 +61,10 @@ def draw():
     ellipse(position.x, position.y, r * 2, r * 2)
 
     # move ellipse
-    position.add(velocity)
+    position += velocity
 
     # normalized incidence vector
-    incidence = (velocity * -1).normalize()
+    incidence = (velocity * -1).normalized()
 
     # detect and handle collision
     for i in range(len(coords)):
@@ -74,8 +75,8 @@ def draw():
 
             # calculate reflection vector
             # assign reflection vector to direction vector
-            velocity.set(2 * normal.x * dot - incidence.x, 2 * normal.y * dot - incidence.y)
-            velocity.mult(speed)
+            velocity = Vec2(2 * normal.x * dot - incidence.x, 2 * normal.y * dot - incidence.y)
+            velocity *= speed
 
             # draw base top normal at collision point
             stroke(1.0, 0.5, 0.0)

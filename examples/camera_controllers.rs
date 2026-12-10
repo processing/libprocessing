@@ -31,7 +31,7 @@ fn sketch() -> error::Result<()> {
     graphics_orbit_camera(graphics)?;
 
     let dir_light =
-        light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.98, 0.95), 1_500.0)?;
+        light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.98, 0.95), 0.5)?;
     transform_set_position(dir_light, Vec3::new(300.0, -400.0, 300.0))?;
     transform_look_at(dir_light, Vec3::ZERO)?;
 
@@ -62,6 +62,7 @@ fn sketch() -> error::Result<()> {
             graphics,
             DrawCommand::BackgroundColor(bevy::color::Color::srgb(0.05, 0.05, 0.07)),
         )?;
+        graphics_record_command(graphics, DrawCommand::NoStroke)?;
 
         if mode < 2 {
             graphics_record_command(

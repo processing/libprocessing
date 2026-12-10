@@ -20,8 +20,7 @@ fn sketch() -> error::Result<()> {
     transform_set_position(graphics, Vec3::new(0.0, -80.0, 800.0))?;
     transform_look_at(graphics, Vec3::new(0.0, 0.0, 0.0))?;
 
-    let light =
-        light_create_directional(graphics, bevy::color::Color::srgb(0.9, 0.85, 0.8), 300.0)?;
+    let light = light_create_directional(graphics, bevy::color::Color::srgb(0.9, 0.85, 0.8), 0.1)?;
 
     let pbr = material_create_pbr()?;
     material_set(pbr, "roughness", shader_value::ShaderValue::Float(0.35))?;

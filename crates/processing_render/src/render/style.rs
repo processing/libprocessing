@@ -31,8 +31,12 @@ pub struct Style {
     pub stroke_config: StrokeConfig,
     pub material_key: MaterialKey,
     pub blend_state: Option<BlendState>,
+    /// `blend_mode(OPAQUE)`: nothing blends, whatever its alpha
+    pub opaque: bool,
     pub tint_color: Option<Color>,
     pub image_mode: ShapeMode,
+    /// the size of the current texture, which `TextureMode::Image` coordinates are in
+    pub texture_size: Option<Vec2>,
     pub rect_mode: ShapeMode,
     pub ellipse_mode: ShapeMode,
     pub text_font_family: Option<String>,
@@ -46,6 +50,14 @@ pub struct Style {
     pub text_leading: Option<f32>,
     pub text_wrap: TextWrapMode,
     pub text_glyph_colors: Option<Vec<Color>>,
+}
+
+impl Style {
+    /// The stroke color and weight, or `None` when there is nothing to stroke.
+    pub fn stroke(&self) -> Option<(Color, f32)> {
+        let color = self.stroke_color?;
+        (self.stroke_weight > 0.0).then_some((color, self.stroke_weight))
+    }
 }
 
 impl Default for Style {
@@ -62,8 +74,10 @@ impl Default for Style {
                 blend_state: None,
             },
             blend_state: None,
+            opaque: false,
             tint_color: None,
             image_mode: ShapeMode::Corner,
+            texture_size: None,
             rect_mode: ShapeMode::Corner,
             ellipse_mode: ShapeMode::Center,
             text_font_family: None,

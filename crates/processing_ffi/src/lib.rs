@@ -631,8 +631,8 @@ pub extern "C" fn processing_set_blend_mode(graphics_id: u64, mode: u8) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
     error::check(|| {
-        let blend_state = processing::prelude::BlendMode::try_from(mode)?.to_blend_state();
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend_state))
+        let blend = processing::prelude::BlendMode::try_from(mode)?.to_blend();
+        graphics_record_command(graphics_entity, DrawCommand::BlendMode(blend))
     });
 }
 
@@ -652,7 +652,10 @@ pub extern "C" fn processing_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        graphics_record_command(graphics_entity, DrawCommand::BlendMode(Some(blend_state)))
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::BlendMode(Some(Blend::Equation(blend_state))),
+        )
     });
 }
 
@@ -714,7 +717,15 @@ pub extern "C" fn processing_circle(graphics_id: u64, cx: f32, cy: f32, d: f32) 
 pub extern "C" fn processing_line(graphics_id: u64, x1: f32, y1: f32, x2: f32, y2: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_record_command(graphics_entity, DrawCommand::Line { x1, y1, x2, y2 }));
+    error::check(|| {
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::Line {
+                from: Vec3::new(x1, y1, 0.0),
+                to: Vec3::new(x2, y2, 0.0),
+            },
+        )
+    });
 }
 
 /// Draw a triangle.
@@ -782,7 +793,14 @@ pub extern "C" fn processing_quad(
 pub extern "C" fn processing_point(graphics_id: u64, x: f32, y: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_record_command(graphics_entity, DrawCommand::Point { x, y }));
+    error::check(|| {
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::Point {
+                at: Vec3::new(x, y, 0.0),
+            },
+        )
+    });
 }
 
 /// Draw a square.
@@ -1041,7 +1059,15 @@ pub extern "C" fn processing_end_shape(graphics_id: u64, close: bool) {
 pub extern "C" fn processing_vertex(graphics_id: u64, x: f32, y: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_record_command(graphics_entity, DrawCommand::ShapeVertex { x, y }));
+    error::check(|| {
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::ShapeVertex {
+                position: Vec3::new(x, y, 0.0),
+                uv: None,
+            },
+        )
+    });
 }
 
 /// Add a cubic bezier vertex to the current shape.
@@ -1061,12 +1087,9 @@ pub extern "C" fn processing_bezier_vertex(
         graphics_record_command(
             graphics_entity,
             DrawCommand::ShapeBezierVertex {
-                cx1,
-                cy1,
-                cx2,
-                cy2,
-                x,
-                y,
+                c1: Vec3::new(cx1, cy1, 0.0),
+                c2: Vec3::new(cx2, cy2, 0.0),
+                to: Vec3::new(x, y, 0.0),
             },
         )
     });
@@ -1080,7 +1103,10 @@ pub extern "C" fn processing_quadratic_vertex(graphics_id: u64, cx: f32, cy: f32
     error::check(|| {
         graphics_record_command(
             graphics_entity,
-            DrawCommand::ShapeQuadraticVertex { cx, cy, x, y },
+            DrawCommand::ShapeQuadraticVertex {
+                c: Vec3::new(cx, cy, 0.0),
+                to: Vec3::new(x, y, 0.0),
+            },
         )
     });
 }
@@ -1091,7 +1117,12 @@ pub extern "C" fn processing_curve_vertex(graphics_id: u64, x: f32, y: f32) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
     error::check(|| {
-        graphics_record_command(graphics_entity, DrawCommand::ShapeCurveVertex { x, y })
+        graphics_record_command(
+            graphics_entity,
+            DrawCommand::ShapeCurveVertex {
+                to: Vec3::new(x, y, 0.0),
+            },
+        )
     });
 }
 
@@ -1122,7 +1153,7 @@ pub extern "C" fn processing_end_contour(graphics_id: u64) {
 pub unsafe extern "C" fn processing_load_font(path_ptr: *const std::ffi::c_char) -> u64 {
     error::clear_error();
     let path = unsafe { std::ffi::CStr::from_ptr(path_ptr) }.to_string_lossy();
-    error::check(|| font_load(&path).map(|e| e.to_bits())).unwrap_or(0)
+    error::check(|| font_load(&path, None).map(|e| e.to_bits())).unwrap_or(0)
 }
 
 /// Create a font handle from an existing font family name.
@@ -1134,7 +1165,7 @@ pub unsafe extern "C" fn processing_load_font(path_ptr: *const std::ffi::c_char)
 pub unsafe extern "C" fn processing_create_font(name_ptr: *const std::ffi::c_char) -> u64 {
     error::clear_error();
     let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) }.to_string_lossy();
-    error::check(|| font_create(&name).map(|e| e.to_bits())).unwrap_or(0)
+    error::check(|| font_create(&name, None).map(|e| e.to_bits())).unwrap_or(0)
 }
 
 /// Query the number of variable font axes for a font.
@@ -1225,6 +1256,7 @@ pub unsafe extern "C" fn processing_text(
                 z: 0.0,
                 max_w: None,
                 max_h: None,
+                stroke_weight: None,
             },
         )
     });
@@ -1257,6 +1289,7 @@ pub unsafe extern "C" fn processing_text_3d(
                 z,
                 max_w: None,
                 max_h: None,
+                stroke_weight: None,
             },
         )
     });
@@ -1278,6 +1311,7 @@ pub extern "C" fn processing_text_int(graphics_id: u64, value: i32, x: f32, y: f
                 z: 0.0,
                 max_w: None,
                 max_h: None,
+                stroke_weight: None,
             },
         )
     });
@@ -1299,6 +1333,7 @@ pub extern "C" fn processing_text_float(graphics_id: u64, value: f32, x: f32, y:
                 z: 0.0,
                 max_w: None,
                 max_h: None,
+                stroke_weight: None,
             },
         )
     });
@@ -1332,6 +1367,7 @@ pub unsafe extern "C" fn processing_text_box(
                 z: 0.0,
                 max_w: Some(w),
                 max_h: Some(h),
+                stroke_weight: None,
             },
         )
     });
@@ -1614,6 +1650,56 @@ pub unsafe extern "C" fn processing_image_load(path: *const std::ffi::c_char) ->
     error::check(|| image_load(path_str))
         .map(|entity| entity.to_bits())
         .unwrap_or(0)
+}
+
+/// Start loading an image; it has no size until `processing_image_load_status` returns 0.
+///
+/// # Safety
+/// - Init has been called.
+/// - path is a valid null-terminated C string.
+/// - This is called from the same thread as init.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn processing_image_request(path: *const std::ffi::c_char) -> u64 {
+    error::clear_error();
+
+    // SAFETY: Caller guarantees path is a valid C string
+    let c_str = unsafe { std::ffi::CStr::from_ptr(path) };
+    let path_str = match c_str.to_str() {
+        Ok(s) => s,
+        Err(_) => {
+            error::set_error("Invalid UTF-8 in image path");
+            return 0;
+        }
+    };
+
+    error::check(|| image_request(path_str))
+        .map(|entity| entity.to_bits())
+        .unwrap_or(0)
+}
+
+/// 0 when the image has loaded, 1 while it loads, 2 if the load failed.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_image_load_status(image_id: u64) -> u8 {
+    error::clear_error();
+    error::check(|| image_load_status(Entity::from_bits(image_id)))
+        .map(|status| status as u8)
+        .unwrap_or(2)
+}
+
+/// A new image with the same pixels.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_image_copy(image_id: u64) -> u64 {
+    error::clear_error();
+    error::check(|| image_copy(Entity::from_bits(image_id)))
+        .map(|entity| entity.to_bits())
+        .unwrap_or(0)
+}
+
+/// Apply a filter to an image's own pixels.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_image_apply_filter(image_id: u64, filter_id: u64) {
+    error::clear_error();
+    error::check(|| image_apply_filter(Entity::from_bits(image_id), Entity::from_bits(filter_id)));
 }
 
 #[unsafe(no_mangle)]
@@ -1968,6 +2054,48 @@ pub extern "C" fn processing_perspective(
             far,
             bevy::math::Vec4::new(0.0, 0.0, -1.0, -near),
         )
+    });
+}
+
+/// A perspective view through an off-center window on the near plane.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_frustum(
+    graphics_id: u64,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| graphics_frustum(graphics_entity, left, right, bottom, top, near, far));
+}
+
+/// Whether the draws that follow are hidden by what is in front of them.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_depth_test(graphics_id: u64, value: bool) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| graphics_depth_test(graphics_entity, value));
+}
+
+/// Whether the draws that follow hide what is drawn behind them afterwards.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_depth_write(graphics_id: u64, value: bool) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| graphics_depth_write(graphics_entity, value));
+}
+
+/// How tightly curves fit their points; 0 is Catmull-Rom.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_curve_tightness(graphics_id: u64, tightness: f32) {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    error::check(|| {
+        graphics_record_command(graphics_entity, DrawCommand::CurveTightness(tightness))
     });
 }
 
@@ -2405,7 +2533,7 @@ pub extern "C" fn processing_geometry_normal(geo_id: u64, nx: f32, ny: f32, nz: 
 pub extern "C" fn processing_geometry_color(geo_id: u64, r: f32, g: f32, b: f32, a: f32) {
     error::clear_error();
     let entity = Entity::from_bits(geo_id);
-    error::check(|| geometry_color(entity, Vec4::new(r, g, b, a)));
+    error::check(|| geometry_color(entity, bevy::color::Color::srgba(r, g, b, a)));
 }
 
 #[unsafe(no_mangle)]
@@ -2797,17 +2925,26 @@ pub extern "C" fn processing_geometry_sphere(radius: f32, sectors: u32, stacks: 
         .unwrap_or(0)
 }
 
+/// A `reach` or `range` of zero or less means none.
+fn light_falloff(reach: f32, exponent: f32, range: f32) -> processing::prelude::light::Falloff {
+    processing::prelude::light::Falloff {
+        reach: (reach > 0.0).then_some(reach),
+        exponent,
+        range: (range > 0.0).then_some(range),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_light_create_directional(
     graphics_id: u64,
     color: Color,
-    illuminance: f32,
+    strength: f32,
 ) -> u64 {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
     error::check(|| {
         let mode = graphics_get_color_mode(graphics_entity)?;
-        light_create_directional(graphics_entity, color.resolve(&mode), illuminance)
+        light_create_directional(graphics_entity, color.resolve(&mode), strength)
     })
     .map(|e| e.to_bits())
     .unwrap_or(0)
@@ -2817,7 +2954,9 @@ pub extern "C" fn processing_light_create_directional(
 pub extern "C" fn processing_light_create_point(
     graphics_id: u64,
     color: Color,
-    intensity: f32,
+    strength: f32,
+    reach: f32,
+    falloff: f32,
     range: f32,
     radius: f32,
 ) -> u64 {
@@ -2828,8 +2967,8 @@ pub extern "C" fn processing_light_create_point(
         light_create_point(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light_falloff(reach, falloff, range),
             radius,
         )
     })
@@ -2841,11 +2980,13 @@ pub extern "C" fn processing_light_create_point(
 pub extern "C" fn processing_light_create_spot(
     graphics_id: u64,
     color: Color,
-    intensity: f32,
+    strength: f32,
+    reach: f32,
+    falloff: f32,
     range: f32,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> u64 {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
@@ -2854,11 +2995,11 @@ pub extern "C" fn processing_light_create_spot(
         light_create_spot(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light_falloff(reach, falloff, range),
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
     })
     .map(|e| e.to_bits())
@@ -2953,9 +3094,31 @@ pub extern "C" fn processing_material(window_id: u64, mat_id: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn processing_material_set_alpha_mode(mat_id: u64, mode: u8, cutoff: f32) {
+pub extern "C" fn processing_material_set_mask(mat_id: u64, cutoff: f32) {
     error::clear_error();
-    error::check(|| material_set_alpha_mode(Entity::from_bits(mat_id), mode, cutoff));
+    error::check(|| material_set_mask(Entity::from_bits(mat_id), Some(cutoff)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_no_mask(mat_id: u64) {
+    error::clear_error();
+    error::check(|| material_set_mask(Entity::from_bits(mat_id), None));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_set_blend_mode(mat_id: u64, mode: u8) {
+    error::clear_error();
+    error::check(|| {
+        let blend = processing::prelude::BlendMode::try_from(mode)?.to_material_blend();
+        material_set_blend_mode(Entity::from_bits(mat_id), Some(blend))
+    });
+}
+
+/// The material follows the current blend mode again.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_material_no_blend_mode(mat_id: u64) {
+    error::clear_error();
+    error::check(|| material_set_blend_mode(Entity::from_bits(mat_id), None));
 }
 
 #[unsafe(no_mangle)]
@@ -2977,6 +3140,12 @@ pub extern "C" fn processing_material_set_depth_write(mat_id: u64, value: bool) 
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn processing_material_set_depth_test(mat_id: u64, value: bool) {
+    error::clear_error();
+    error::check(|| material_set_depth_test(Entity::from_bits(mat_id), value));
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn processing_material_set_custom_blend_mode(
     mat_id: u64,
     color_src: u8,
@@ -2991,7 +3160,10 @@ pub extern "C" fn processing_material_set_custom_blend_mode(
         let blend_state = custom_blend_state(
             color_src, color_dst, color_op, alpha_src, alpha_dst, alpha_op,
         )?;
-        material_set_custom_blend(Entity::from_bits(mat_id), blend_state)
+        material_set_blend_mode(
+            Entity::from_bits(mat_id),
+            Some(Blend::Equation(blend_state)),
+        )
     });
 }
 

@@ -36,6 +36,7 @@ pub struct ImagePlugin;
 impl Plugin for ImagePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ExtractComponentPlugin::<BackgroundBlit>::default());
+        app.add_systems(PreUpdate, finish_requests);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.init_resource::<BlitterCache>();
             render_app.add_systems(Render, blit_backgrounds.in_set(RenderSystems::Prepare));
@@ -46,6 +47,7 @@ impl Plugin for ImagePlugin {
 
 /// The image a `background(img)` paints over this camera's target before its next pass
 #[derive(Component, Clone, Default, ExtractComponent)]
+#[extract_app(RenderApp)]
 pub struct BackgroundBlit(pub Option<Handle<bevy::image::Image>>);
 
 /// `background(img)` applies to one pass only
@@ -389,48 +391,154 @@ pub fn from_handle(
         .id())
 }
 
-pub fn load(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
+/// `path` in the asset root when one is configured
+fn asset_path(world: &mut World, path: PathBuf) -> AssetPath<'static> {
     let config = world.resource_mut::<Config>();
-    let path: AssetPath = match config.get(ConfigKey::AssetRootPath) {
+    match config.get(ConfigKey::AssetRootPath) {
         Some(_) => {
             AssetPath::from_path_buf(path).with_source(AssetSourceId::from("assets_directory"))
         }
         None => AssetPath::from_path_buf(path),
-    };
+    }
+}
 
+pub fn load(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
+    let path = asset_path(world, path);
     let handle: Handle<bevy::image::Image> = world.get_asset_server().load(path);
 
     while let LoadState::Loading = world.get_asset_server().load_state(&handle) {
         world.run_system_once(handle_internal_asset_events).unwrap();
     }
-    let images = world.resource::<Assets<bevy::image::Image>>();
-    let image = images.get(&handle).ok_or(ProcessingError::ImageNotFound)?;
+    world.run_system_cached_with(from_handle, handle).unwrap()
+}
 
-    let size = image.texture_descriptor.size;
-    let texture_format = image.texture_descriptor.format;
-    let translucent = image_translucent(image);
-    let coherence = Coherence::of_asset(image);
+/// An image whose file is still being read; it has no size until then
+#[derive(Component)]
+pub struct Loading;
 
-    let render_device = world.resource::<RenderDevice>();
+/// An image whose file could not be read
+#[derive(Component)]
+pub struct LoadFailed;
+
+/// Where a requested image is in its load
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoadStatus {
+    Loaded = 0,
+    Loading = 1,
+    Failed = 2,
+}
+
+/// Starts loading `path` and returns its image at once; `finish_requests` fills it in
+pub fn request(In(path): In<PathBuf>, world: &mut World) -> Result<Entity> {
+    let path = asset_path(world, path);
+    let handle: Handle<bevy::image::Image> = world.get_asset_server().load(path);
+    let texture_format = TextureFormat::Rgba8UnormSrgb;
     let readback_buffer = create_readback_buffer(
-        render_device,
-        size.width,
-        size.height,
+        world.resource::<RenderDevice>(),
+        1,
+        1,
         texture_format,
         "Image Readback Buffer",
     )?;
-
     Ok(world
-        .spawn(Image {
-            handle: handle.clone(),
-            readback_buffer,
-            texture_format,
-            size,
-            translucent,
-            coherence,
-            bound_rw: false,
-        })
+        .spawn((
+            Image {
+                handle,
+                readback_buffer,
+                texture_format,
+                size: Extent3d {
+                    width: 0,
+                    height: 0,
+                    depth_or_array_layers: 1,
+                },
+                translucent: false,
+                coherence: Coherence::InSync,
+                bound_rw: false,
+            },
+            Loading,
+        ))
         .id())
+}
+
+/// Gives each requested image its size and pixels once its file has loaded
+pub fn finish_requests(
+    mut commands: Commands,
+    mut requests: Query<(Entity, &mut Image), With<Loading>>,
+    asset_server: Res<AssetServer>,
+    images: Res<Assets<bevy::image::Image>>,
+    render_device: Res<RenderDevice>,
+) {
+    for (entity, mut p_image) in &mut requests {
+        match asset_server.load_state(&p_image.handle) {
+            LoadState::Loaded => {}
+            // the asset server has already logged why
+            LoadState::Failed(_) => {
+                commands
+                    .entity(entity)
+                    .remove::<Loading>()
+                    .insert(LoadFailed);
+                continue;
+            }
+            _ => continue,
+        }
+        let Some(image) = images.get(&p_image.handle) else {
+            continue;
+        };
+        let size = image.texture_descriptor.size;
+        let texture_format = image.texture_descriptor.format;
+        match create_readback_buffer(
+            &render_device,
+            size.width,
+            size.height,
+            texture_format,
+            "Image Readback Buffer",
+        ) {
+            Ok(buffer) => p_image.readback_buffer = buffer,
+            Err(err) => {
+                error!("request_image failed: {err}");
+                commands
+                    .entity(entity)
+                    .remove::<Loading>()
+                    .insert(LoadFailed);
+                continue;
+            }
+        }
+        p_image.size = size;
+        p_image.texture_format = texture_format;
+        p_image.translucent = image_translucent(image);
+        p_image.coherence = Coherence::of_asset(image);
+        commands.entity(entity).remove::<Loading>();
+    }
+}
+
+pub fn load_status(world: &World, entity: Entity) -> Result<LoadStatus> {
+    let entity = world
+        .get_entity(entity)
+        .map_err(|_| ProcessingError::ImageNotFound)?;
+    if !entity.contains::<Image>() {
+        return Err(ProcessingError::ImageNotFound);
+    }
+    Ok(if entity.contains::<Loading>() {
+        LoadStatus::Loading
+    } else if entity.contains::<LoadFailed>() {
+        LoadStatus::Failed
+    } else {
+        LoadStatus::Loaded
+    })
+}
+
+/// An error for pixel work on an image that has no pixels
+pub fn check_loaded(world: &World, entity: Entity) -> Result<()> {
+    match load_status(world, entity)? {
+        LoadStatus::Loaded => Ok(()),
+        LoadStatus::Loading => Err(ProcessingError::InvalidArgument(
+            "the image is still loading".to_string(),
+        )),
+        LoadStatus::Failed => Err(ProcessingError::InvalidArgument(
+            "the image failed to load".to_string(),
+        )),
+    }
 }
 
 /// Scales on the GPU with bilinear filtering, halving first so a large shrink averages
@@ -618,6 +726,7 @@ pub fn readback(
     let bytes_per_row = p_image.size.width as usize * px_size;
     let data: Vec<u8> = buffer_slice
         .get_mapped_range()
+        .expect("Failed to get mapped range for readback")
         .chunks_exact(padded_bytes_per_row)
         .take(p_image.size.height as usize)
         .flat_map(|row| row[..bytes_per_row].iter().copied())
@@ -656,6 +765,48 @@ pub fn cpu_pixels(world: &World, entity: Entity) -> Result<Vec<LinearRgba>> {
         p_image.size.height,
         stride,
     )
+}
+
+/// The bytes of a `width` x `height` block at (`x`, `y`) in the image's format.
+pub fn cpu_region(
+    world: &World,
+    entity: Entity,
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<u8>, TextureFormat)> {
+    let p_image = world
+        .get::<Image>(entity)
+        .ok_or(ProcessingError::ImageNotFound)?;
+    let size = p_image.size;
+    let format = p_image.texture_format;
+    let data = world
+        .resource::<Assets<bevy::image::Image>>()
+        .get(&p_image.handle)
+        .and_then(|image| image.data.as_deref())
+        .ok_or(ProcessingError::ImageNotFound)?;
+    let px_size = pixel_size(format)?;
+    let stride = size.width as usize * px_size;
+    check_len(data.len(), stride, size, format)?;
+
+    let mut region = vec![0u8; width as usize * height as usize * px_size];
+    // the columns of the block that fall inside the image
+    let x0 = x.clamp(0, size.width as i64);
+    let x1 = (x + width as i64).clamp(0, size.width as i64);
+    if x0 < x1 {
+        let run = (x1 - x0) as usize * px_size;
+        for row in 0..height as i64 {
+            let src_y = y + row;
+            if src_y < 0 || src_y >= size.height as i64 {
+                continue;
+            }
+            let src = src_y as usize * stride + x0 as usize * px_size;
+            let dst = (row as usize * width as usize + (x0 - x) as usize) * px_size;
+            region[dst..dst + run].copy_from_slice(&data[src..src + run]);
+        }
+    }
+    Ok((region, format))
 }
 
 /// A CPU buffer that disagrees with the image size would make row math index out of bounds

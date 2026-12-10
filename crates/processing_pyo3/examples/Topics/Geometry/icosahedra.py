@@ -21,7 +21,7 @@ def setup():
 
 
 def draw():
-    directional_light((1.0, 1.0, 1.0), 4000.0, position=(0, 0, 1), look_at=(0, 0, 0))
+    lights()
     background(0.0)
 
     push_matrix()
@@ -30,7 +30,7 @@ def draw():
     rotate_y(frame_count * PI / -200)
     stroke(0.67, 0.0, 0.0)
     no_fill()
-    ico1.create()  # GAP: stroke()/no_fill() wireframe outline on draw_geometry
+    ico1.create()
     pop_matrix()
 
     push_matrix()
@@ -38,7 +38,7 @@ def draw():
     rotate_y(frame_count * PI / 300)
     stroke(0.59, 0.0, 0.71)
     fill(0.67, 0.67, 0.0)
-    ico2.create()  # GAP: stroke() outline on draw_geometry
+    ico2.create()
     pop_matrix()
 
     push_matrix()
@@ -149,7 +149,7 @@ class Icosahedron(Shape3D):
     # one flat-shaded triangle; lit geometry needs a normal, pointing outwards
     def face(self, a, b, c):
         n = (b - a).cross(c - a)
-        n.normalize()
+        n = n.normalized()
         if n.dot(a) < 0:
             n = n * -1
         self.geometry.normal(n.x, n.y, n.z)

@@ -1,6 +1,8 @@
 """Processing math methods and vector/quaternion types."""
 import math as _math
 import random as _random
+from decimal import Decimal as _Decimal
+from . import processing_py as _native
 from .processing_py import math as _native_math
 
 # extend native math so glob imports work
@@ -134,19 +136,63 @@ def dist(*args):
     raise TypeError(f"dist() takes 4 or 6 arguments ({len(args)} given)")
 
 
-def random(low, high=None):
-    """`random(high)` is in [0, high), `random(low, high)` in [low, high)."""
+def random(low=None, high=None):
+    """`random()` is in [0, 1), `random(high)` in [0, high), `random(low, high)` in [low, high); `random(items)` picks one."""
+    if low is None:
+        return _random.random()
     if high is None:
+        if hasattr(low, "__getitem__"):
+            return _random.choice(low)
         low, high = 0.0, low
     return low + _random.random() * (high - low)
 
 
-def random_gaussian():
-    return _random.gauss(0.0, 1.0)
+def random_gaussian(mean=0.0, sd=1.0):
+    return _random.gauss(mean, sd)
 
 
 def random_seed(seed):
     _random.seed(seed)
+
+
+def _nf(num, left, right, group=False, plus=""):
+    if isinstance(num, (list, tuple)):
+        return [_nf(n, left, right, group, plus) for n in num]
+    if num != num or num in (float("inf"), float("-inf")):
+        return str(num)
+    sign = "-" if num < 0 else plus
+    num = abs(num)
+    if right is not None:
+        text = f"{num:.{int(right)}f}"
+    elif float(num).is_integer():
+        text = str(int(num))
+    else:
+        text = format(_Decimal(repr(float(num))), "f")
+    whole, _, fraction = text.partition(".")
+    whole = whole.zfill(int(left or 0))
+    if group:
+        whole = f"{int(whole):,}"
+    return sign + whole + ("." + fraction if fraction else "")
+
+
+def nf(num, left=None, right=None):
+    """Number to text: at least `left` digits before the point (zero padded), exactly `right` after."""
+    return _nf(num, left, right)
+
+
+def nfc(num, right=None):
+    """Like `nf()`, with commas between thousands."""
+    return _nf(num, None, right, group=True)
+
+
+def nfp(num, left=None, right=None):
+    """Like `nf()`, with a `+` in front of positive numbers."""
+    return _nf(num, left, right, plus="+")
+
+
+def nfs(num, left=None, right=None):
+    """Like `nf()`, with a space in front of positive numbers."""
+    return _nf(num, left, right, plus=" ")
 
 
 def bezier_point(a, b, c, d, t):
@@ -158,15 +204,32 @@ def bezier_tangent(a, b, c, d, t):
     return 3 * t * t * (-a + 3 * b - 3 * c + d) + 6 * t * (a - 2 * b + c) + 3 * (-a + b)
 
 
-# Catmull-Rom, matching `curve()` (Processing's curveTightness(0))
-def curve_point(a, b, c, d, t):
-    return 0.5 * (
-        2 * b
-        + (-a + c) * t
-        + (2 * a - 5 * b + 4 * c - d) * t * t
-        + (-a + 3 * b - 3 * c + d) * t * t * t
+_curve_tightness = 0.0
+
+
+def curve_tightness(tightness):
+    """How tightly `curve()` and `curve_vertex()` fit their points: 0 is the default curve, 1 straight lines."""
+    global _curve_tightness
+    _curve_tightness = tightness
+    _native.curve_tightness(tightness)
+
+
+# the cubic that `curve()` draws between b and c, as coefficients of t^3, t^2, t and 1
+def _curve_terms(a, b, c, d):
+    s = _curve_tightness
+    return (
+        ((s - 1) * a + (s + 3) * b - (s + 3) * c + (1 - s) * d) / 2,
+        (1 - s) * a - (s + 5) * b / 2 + (s + 2) * c + (s - 1) * d / 2,
+        (1 - s) * (c - a) / 2,
+        b,
     )
 
 
+def curve_point(a, b, c, d, t):
+    t3, t2, t1, t0 = _curve_terms(a, b, c, d)
+    return t3 * t * t * t + t2 * t * t + t1 * t + t0
+
+
 def curve_tangent(a, b, c, d, t):
-    return 0.5 * ((-a + c) + 2 * (2 * a - 5 * b + 4 * c - d) * t + 3 * (-a + 3 * b - 3 * c + d) * t * t)
+    t3, t2, t1, _ = _curve_terms(a, b, c, d)
+    return 3 * t3 * t * t + 2 * t2 * t + t1

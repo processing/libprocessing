@@ -1,6 +1,7 @@
 pub const CORNER: &str = "corner";
 pub const CORNERS: &str = "corners";
 pub const RADIUS: &str = "radius";
+pub const DIAMETER: &str = CENTER; // ellipse_mode alias for CENTER
 pub const CENTER: &str = "center"; // also the middle mouse button
 
 pub const ROUND: &str = "round"; // caps and joins
@@ -31,10 +32,20 @@ pub const TOP: &str = "top"; // vertical text align
 pub const BOTTOM: &str = "bottom";
 pub const BASELINE: &str = "baseline";
 
-pub const NORMAL: &str = "normal"; // text style
+pub const NORMAL: &str = "normal"; // text style, texture mode
+pub const IMAGE: &str = "image"; // texture mode
 pub const ITALIC: &str = "italic";
 pub const BOLD: &str = "bold";
 pub const BOLD_ITALIC: &str = "bold_italic";
+
+pub const ENABLE_STROKE_PERSPECTIVE: &str = "enable_stroke_perspective"; // hint
+pub const DISABLE_STROKE_PERSPECTIVE: &str = "disable_stroke_perspective";
+pub const ENABLE_DEPTH_TEST: &str = "enable_depth_test";
+pub const DISABLE_DEPTH_TEST: &str = "disable_depth_test";
+pub const ENABLE_DEPTH_MASK: &str = "enable_depth_mask";
+pub const DISABLE_DEPTH_MASK: &str = "disable_depth_mask";
+pub const ENABLE_DEPTH_SORT: &str = "enable_depth_sort";
+pub const DISABLE_DEPTH_SORT: &str = "disable_depth_sort";
 
 pub const WORD: &str = "word"; // text wrap mode
 pub const CHAR: &str = "char";
@@ -43,6 +54,16 @@ pub const NEAREST: &str = "nearest";
 pub const CLAMP: &str = "clamp";
 pub const REPEAT: &str = "repeat";
 pub const MIRROR: &str = "mirror";
+
+pub const RED: &str = "red"; // threshold channel, with MAX and MEAN
+pub const GREEN: &str = "green";
+pub const BLUE: &str = "blue";
+pub const ALPHA: &str = "alpha";
+pub const LUMINANCE: &str = "luminance";
+
+pub const KEEP: &str = "keep"; // threshold alpha
+pub const SAME: &str = "same";
+pub const ONE: &str = "one";
 
 pub const SRGB: &str = "srgb";
 pub const LINEAR: &str = "linear"; // also the Sampler filter
@@ -144,9 +165,16 @@ pub const PI: f32 = std::f32::consts::PI;
 pub const TWO_PI: f32 = std::f32::consts::TAU;
 pub const HALF_PI: f32 = std::f32::consts::FRAC_PI_2;
 pub const QUARTER_PI: f32 = std::f32::consts::FRAC_PI_4;
+pub const THIRD_PI: f32 = std::f32::consts::FRAC_PI_3;
 pub const TAU: f32 = std::f32::consts::TAU;
 pub const DEG_TO_RAD: f32 = std::f32::consts::PI / 180.0;
 pub const RAD_TO_DEG: f32 = 180.0 / std::f32::consts::PI;
+
+pub const EPSILON: f32 = 0.0001;
+pub const MAX_FLOAT: f32 = f32::MAX;
+pub const MIN_FLOAT: f32 = -f32::MAX;
+pub const MAX_INT: i32 = i32::MAX;
+pub const MIN_INT: i32 = i32::MIN;
 
 // Key codes are GLFW values, mapped to Bevy `KeyCode`s by `processing_input::keys`.
 
@@ -202,7 +230,9 @@ pub const BRACKET_RIGHT: u32 = 93;
 pub const BACKQUOTE: u32 = 96;
 
 pub const ESCAPE: u32 = 256;
+pub const ESC: u32 = ESCAPE;
 pub const ENTER: u32 = 257;
+pub const RETURN: u32 = ENTER;
 pub const TAB: u32 = 258;
 pub const BACKSPACE: u32 = 259;
 pub const INSERT: u32 = 260;
