@@ -1151,7 +1151,7 @@ pub fn js_image_create_hdr(width: u32, height: u32, floats: Float32Array) -> Res
 
 #[napi(js_name = "imageLoad")]
 pub fn js_image_load(path: String) -> Result<BigInt> {
-    check(image_load(&path)).map(id)
+    check(image_load(&path, None)).map(id)
 }
 
 #[napi(js_name = "imageResize")]

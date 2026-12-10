@@ -18,6 +18,8 @@ pub enum ProcessingError {
     InvalidWindowHandle,
     #[error("Image not found")]
     ImageNotFound,
+    #[error("Image load error: {0}")]
+    ImageLoadError(String),
     #[error("Unsupported texture format")]
     UnsupportedTextureFormat,
     #[error("Invalid argument: {0}")]

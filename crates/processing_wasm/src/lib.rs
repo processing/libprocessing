@@ -1083,12 +1083,12 @@ pub fn js_image_create(width: u32, height: u32, data: &[u8]) -> Result<u64, JsVa
 
 #[wasm_bindgen(js_name = "imageLoad")]
 pub async fn js_image_load(path: &str) -> Result<u64, JsValue> {
-    check(image_load(path).await.map(|e| e.to_bits()))
+    check(image_load(path, None).await.map(|e| e.to_bits()))
 }
 
 #[wasm_bindgen(js_name = "imageRequest")]
 pub fn js_image_request(path: &str) -> Result<u64, JsValue> {
-    check(image_request(path).map(|e| e.to_bits()))
+    check(image_request(path, None).map(|e| e.to_bits()))
 }
 
 /// 0 when the image has loaded, 1 while it loads, 2 if the load failed
