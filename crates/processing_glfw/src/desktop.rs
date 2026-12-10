@@ -1,5 +1,3 @@
-//! What a sketch asks of the desktop around it: file dialogs and the web browser.
-
 use std::path::{Path, PathBuf};
 
 use processing_core::error::{ProcessingError, Result};

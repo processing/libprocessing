@@ -1,5 +1,6 @@
 #![allow(clippy::module_inception)]
 
+pub mod asset;
 pub mod camera;
 pub mod ci;
 pub mod color;
@@ -51,8 +52,6 @@ pub use particles::{
     particles_reset_indices, particles_scatter_create, particles_scatter_volume_create,
     particles_set_connectivity, prefix_sum_u32,
 };
-
-use std::path::PathBuf;
 
 use bevy::{
     asset::AssetEventSystems,
@@ -613,6 +612,11 @@ pub fn filter_destroy(entity: Entity) -> error::Result<()> {
 }
 
 fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
+    builtin_filter_or_new(source, passes).map(|(filter, _)| filter)
+}
+
+/// A built-in filter, and whether this call created it.
+fn builtin_filter_or_new(source: &'static str, passes: u32) -> error::Result<(Entity, bool)> {
     app_mut(|app| {
         if let Some(&filter) = app
             .world()
@@ -620,7 +624,7 @@ fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
             .builtins
             .get(source)
         {
-            return Ok(filter);
+            return Ok((filter, false));
         }
         let shader = app
             .world_mut()
@@ -636,7 +640,7 @@ fn builtin_filter(source: &'static str, passes: u32) -> error::Result<Entity> {
             .resource_mut::<render::filter::FilterRegistry>()
             .builtins
             .insert(source, filter);
-        Ok(filter)
+        Ok((filter, true))
     })
 }
 
@@ -651,7 +655,6 @@ macro_rules! builtin_filter {
 
 builtin_filter!(filter_invert, INVERT);
 builtin_filter!(filter_gray, GRAY);
-builtin_filter!(filter_threshold, THRESHOLD);
 builtin_filter!(filter_posterize, POSTERIZE);
 builtin_filter!(filter_opaque, OPAQUE);
 builtin_filter!(filter_erode, ERODE);
@@ -659,6 +662,15 @@ builtin_filter!(filter_dilate, DILATE);
 builtin_filter!(filter_composite, COMPOSITE);
 builtin_filter!(filter_feedback, FEEDBACK);
 builtin_filter!(filter_copy_region, COPY_REGION);
+
+/// The built-in `THRESHOLD` filter; its level starts at 0.5.
+pub fn filter_threshold() -> error::Result<Entity> {
+    let (filter, created) = builtin_filter_or_new(render::filter::builtin::THRESHOLD, 1)?;
+    if created {
+        filter_set(filter, "level", shader_value::ShaderValue::Float(0.5))?;
+    }
+    Ok(filter)
+}
 
 pub fn filter_set_passes(entity: Entity, passes: u32) -> error::Result<()> {
     app_mut(|app| {
@@ -670,6 +682,36 @@ pub fn filter_set_passes(entity: Entity, passes: u32) -> error::Result<()> {
 
 pub fn filter_blur() -> error::Result<Entity> {
     builtin_filter(render::filter::builtin::BLUR, 2)
+}
+
+/// The GPU and driver the sketch renders with.
+#[derive(Clone, Debug)]
+pub struct RendererInfo {
+    pub name: String,
+    pub backend: String,
+    pub device_type: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub vendor: u32,
+    pub device: u32,
+}
+
+pub fn renderer_info() -> error::Result<RendererInfo> {
+    app_mut(|app| {
+        let info = app
+            .world()
+            .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+            .ok_or(error::ProcessingError::AppAccess)?;
+        Ok(RendererInfo {
+            name: info.name.clone(),
+            backend: info.backend.to_string(),
+            device_type: format!("{:?}", info.device_type),
+            driver: info.driver.clone(),
+            driver_info: info.driver_info.clone(),
+            vendor: info.vendor,
+            device: info.device,
+        })
+    })
 }
 
 /// Destroy the graphics surface and free its resources.
@@ -937,6 +979,73 @@ pub fn graphics_perspective(
     })
 }
 
+/// Whether the draws that follow are hidden by what is in front of them.
+pub fn graphics_depth_test(graphics_entity: Entity, value: bool) -> error::Result<()> {
+    graphics_set_depth(graphics_entity, |depth| &mut depth.test, value)
+}
+
+/// Whether the draws that follow hide what is drawn behind them afterwards.
+pub fn graphics_depth_write(graphics_entity: Entity, value: bool) -> error::Result<()> {
+    graphics_set_depth(graphics_entity, |depth| &mut depth.write, value)
+}
+
+fn graphics_set_depth(
+    graphics_entity: Entity,
+    field: fn(&mut render::material::Depth) -> &mut bool,
+    value: bool,
+) -> error::Result<()> {
+    app_mut(|app| {
+        let mut state = app
+            .world_mut()
+            .get_mut::<render::RenderState>(graphics_entity)
+            .ok_or(error::ProcessingError::GraphicsNotFound)?;
+        if *field(&mut state.depth) == value {
+            return Ok(());
+        }
+        // the draws so far keep the depth state they were made with
+        graphics::flush_pending(app, graphics_entity)?;
+        if let Some(mut state) = app
+            .world_mut()
+            .get_mut::<render::RenderState>(graphics_entity)
+        {
+            *field(&mut state.depth) = value;
+        }
+        Ok(())
+    })
+}
+
+/// A perspective view through the window `left..right`, `bottom..top` at distance `near`.
+#[allow(clippy::too_many_arguments)]
+pub fn graphics_frustum(
+    graphics_entity: Entity,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> error::Result<()> {
+    app_mut(|app| {
+        flush(app, graphics_entity)?;
+        app.world_mut()
+            .run_system_cached_with(
+                graphics::frustum,
+                (
+                    graphics_entity,
+                    graphics::ViewBounds {
+                        left,
+                        right,
+                        bottom,
+                        top,
+                        near,
+                        far,
+                    },
+                ),
+            )
+            .unwrap()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn graphics_ortho(
     graphics_entity: Entity,
@@ -954,7 +1063,7 @@ pub fn graphics_ortho(
                 graphics::ortho,
                 (
                     graphics_entity,
-                    graphics::OrthoArgs {
+                    graphics::ViewBounds {
                         left,
                         right,
                         bottom,
@@ -1167,22 +1276,20 @@ pub fn image_create(
 
 /// Load an image from disk.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn image_load(path: &str) -> error::Result<Entity> {
-    let path = PathBuf::from(path);
+pub fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> {
+    let input = (path.to_string(), extension.map(str::to_string));
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(image::load, path)
+            .run_system_cached_with(image::load, input)
             .unwrap()
     })
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn image_load(path: &str) -> error::Result<Entity> {
+pub async fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> {
     use bevy::prelude::{Handle, Image};
 
-    let path = PathBuf::from(path);
-
-    let handle: Handle<Image> = app_mut(|app| Ok(image::load_start(app.world_mut(), path)))?;
+    let handle: Handle<Image> = app_mut(|app| image::load_start(app.world_mut(), path, extension))?;
 
     // poll until loaded, yielding to event loop
     loop {
@@ -1215,9 +1322,68 @@ pub async fn image_load(path: &str) -> error::Result<Entity> {
     })
 }
 
+/// Start loading an image and return it at once; its size is 0 until the file is read.
+pub fn image_request(path: &str, extension: Option<&str>) -> error::Result<Entity> {
+    let input = (path.to_string(), extension.map(str::to_string));
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(image::request, input)
+            .unwrap()
+    })
+}
+
+/// Whether a requested image has loaded, is loading or failed.
+pub fn image_load_status(entity: Entity) -> error::Result<image::LoadStatus> {
+    app_mut(|app| image::load_status(app.world(), entity))
+}
+
 /// Resize an existing image to new size.
 pub fn image_resize(entity: Entity, new_size: Extent3d) -> error::Result<()> {
-    app_mut(|app| image::resize(app, entity, new_size))
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        image::resize(app, entity, new_size)
+    })
+}
+
+/// A new image with the same pixels.
+pub fn image_copy(entity: Entity) -> error::Result<Entity> {
+    let (width, height) = image_size(entity)?;
+    image_get_region(entity, 0, 0, width, height)
+}
+
+/// Apply a filter to an image's own pixels.
+pub fn image_apply_filter(entity: Entity, filter_entity: Entity) -> error::Result<()> {
+    use render::filter::builtin;
+    app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
+        render::filter::apply_to_image(app, entity, filter_entity)?;
+
+        let registry = app.world().resource::<render::filter::FilterRegistry>();
+        let is = |source: &'static str| registry.builtins.get(source) == Some(&filter_entity);
+        let opaque = is(builtin::OPAQUE);
+        // these leave alpha alone; any other shader may have written it
+        let keeps_alpha = [
+            builtin::INVERT,
+            builtin::GRAY,
+            builtin::THRESHOLD,
+            builtin::POSTERIZE,
+            builtin::ERODE,
+            builtin::DILATE,
+            builtin::BLUR,
+        ]
+        .into_iter()
+        .any(is);
+        let mut p_image = app
+            .world_mut()
+            .get_mut::<image::Image>(entity)
+            .ok_or(error::ProcessingError::ImageNotFound)?;
+        if opaque {
+            p_image.translucent = false;
+        } else if !keeps_alpha {
+            p_image.translucent = true;
+        }
+        Ok(())
+    })
 }
 
 /// Get the pixel dimensions `(width, height)` of an image.
@@ -1234,6 +1400,10 @@ pub fn image_size(entity: Entity) -> error::Result<(u32, u32)> {
 /// render target (which is flushed first so its latest content is copied).
 pub fn image_copy_from(dst: Entity, src: Entity, src_is_graphics: bool) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), dst)?;
+        if !src_is_graphics {
+            image::check_loaded(app.world(), src)?;
+        }
         let source = if src_is_graphics {
             crate::graphics::flush(app, src)?;
             image::BlitSource::Graphics(src)
@@ -1274,6 +1444,9 @@ pub fn image_copy_from(dst: Entity, src: Entity, src_is_graphics: bool) -> error
 /// One pixel of an image; `None` outside it, where Processing's `get` is transparent black
 pub fn image_get_pixel(entity: Entity, x: i64, y: i64) -> error::Result<Option<LinearRgba>> {
     app_mut(|app| {
+        if image::load_status(app.world(), entity)? != image::LoadStatus::Loaded {
+            return Ok(None);
+        }
         image::sync_cpu(app, entity)?;
         image::cpu_pixel(app.world(), entity, x, y)
     })
@@ -1293,6 +1466,7 @@ pub fn image_get_region(
         ));
     }
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         image::sync_cpu(app, entity)?;
         let (data, format) = image::cpu_region(app.world(), entity, x, y, width, height)?;
         let size = Extent3d {
@@ -1310,6 +1484,9 @@ pub fn image_get_region(
 /// The image's pixels; served from the CPU copy unless the GPU wrote the texture
 pub fn image_readback(entity: Entity) -> error::Result<Vec<LinearRgba>> {
     app_mut(|app| {
+        if image::load_status(app.world(), entity)? != image::LoadStatus::Loaded {
+            return Ok(Vec::new());
+        }
         image::sync_cpu(app, entity)?;
         image::cpu_pixels(app.world(), entity)
     })
@@ -1318,6 +1495,7 @@ pub fn image_readback(entity: Entity) -> error::Result<Vec<LinearRgba>> {
 /// Replace every pixel of an image.
 pub fn image_update(entity: Entity, pixels: &[LinearRgba]) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         let world = app.world_mut();
         let size = world
             .get::<image::Image>(entity)
@@ -1336,6 +1514,7 @@ pub fn image_update(entity: Entity, pixels: &[LinearRgba]) -> error::Result<()> 
 /// format.
 pub fn image_update_raw(entity: Entity, data: &[u8]) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         let world = app.world_mut();
         image::cpu_write(world, entity, data.to_vec())?;
         let mut p_image = world
@@ -1358,6 +1537,7 @@ pub fn image_update_region(
     pixels: &[LinearRgba],
 ) -> error::Result<()> {
     app_mut(|app| {
+        image::check_loaded(app.world(), entity)?;
         image::sync_cpu(app, entity)?;
         let world = app.world_mut();
         image::cpu_write_region(world, entity, x, y, width, height, pixels)?;
@@ -1391,54 +1571,68 @@ pub fn image_destroy(entity: Entity) -> error::Result<()> {
     })
 }
 
+/// A strength of 1 lights a white matte surface facing the light to white.
 pub fn light_create_directional(
     graphics_entity: Entity,
     color: Color,
-    illuminance: f32,
+    strength: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Directional { color, illuminance },
+        render::command::LightKind::directional(color, strength),
     )
 }
 
 pub fn light_create_point(
     graphics_entity: Entity,
     color: Color,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    falloff: light::Falloff,
     radius: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Point {
-            color,
-            intensity,
-            range,
-            radius,
-        },
+        render::command::LightKind::point(color, strength, falloff, radius),
     )
 }
 
 pub fn light_create_spot(
     graphics_entity: Entity,
     color: Color,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    falloff: light::Falloff,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> error::Result<Entity> {
     light_create(
         graphics_entity,
-        render::command::LightKind::Spot {
-            color,
-            intensity,
-            range,
-            radius,
-            inner_angle,
-            outer_angle,
-        },
+        render::command::LightKind::spot(color, strength, falloff, radius, angle, softness),
+    )
+}
+
+/// Adds light from every direction to the frame; a strength of 1 shows surfaces in their own color.
+pub fn graphics_ambient_light(
+    graphics_entity: Entity,
+    color: Color,
+    strength: f32,
+) -> error::Result<()> {
+    graphics_record_command(
+        graphics_entity,
+        DrawCommand::AmbientLight { color, strength },
+    )
+}
+
+/// Adds the default lighting to the frame: a gray ambient light and a light along the -z axis.
+pub fn graphics_lights(graphics_entity: Entity) -> error::Result<()> {
+    // an edge-on face shows mid gray and a facing one white, like Processing's `lights()`
+    let ambient = Color::srgb_u8(128, 128, 128);
+    let direct = 1.0 - ambient.to_linear().red;
+    graphics_ambient_light(graphics_entity, ambient, 1.0)?;
+    graphics_immediate_light(
+        graphics_entity,
+        render::command::LightKind::directional(Color::WHITE, direct),
+        Transform::default().looking_to(Vec3::NEG_Z, Vec3::Y),
     )
 }
 
@@ -2154,6 +2348,14 @@ pub fn material_set_depth_write(entity: Entity, value: bool) -> error::Result<()
     })
 }
 
+pub fn material_set_depth_test(entity: Entity, value: bool) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(material::set_depth_test, (entity, value))
+            .unwrap()
+    })
+}
+
 /// How a material combines with what is behind it; `None` follows the current blend mode.
 pub fn material_set_blend_mode(
     entity: Entity,
@@ -2767,20 +2969,12 @@ pub fn font_load(path: &str, size: Option<f32>) -> error::Result<Entity> {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use bevy::asset::{AssetPath, io::AssetSourceId};
-        use processing_core::config::{Config, ConfigKey};
+        use processing_core::config::Config;
 
         app_mut(|app| {
             // read through the asset server, so paths resolve like images do
-            let asset_path = AssetPath::parse(path);
-            let source = match app
-                .world()
-                .resource::<Config>()
-                .get(ConfigKey::AssetRootPath)
-            {
-                Some(_) => AssetSourceId::from("assets_directory"),
-                None => asset_path.source().clone_owned(),
-            };
+            let asset_path = asset::asset_path(app.world().resource::<Config>(), path);
+            let source = asset_path.source().clone_owned();
             let server = app.world().resource::<AssetServer>().clone();
             let failed = |e: &dyn std::fmt::Display| {
                 error::ProcessingError::FontLoadError(format!("{path}: {e}"))

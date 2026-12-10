@@ -69,8 +69,8 @@ class ChildApplet:
 
         print("Creating window " + str(id))
         self.g = create_window(vw, vh, "Window " + str(id))
-        self.g.window_move(vx, vy)  # GAP: no window_move() for secondary windows
-        self.g.window_resizable(True)  # GAP: no window_resizable() for secondary windows
+        self.g.window_move(vx, vy)
+        self.g.window_resizable(True)
 
     def draw(self):
         g = self.g
@@ -85,7 +85,7 @@ class ChildApplet:
         g.pop_matrix()
 
         txt = "Window %d   %6.2fps" % (self.id, frame_rate())
-        g.window_title(txt)  # GAP: no window_title() for secondary windows
+        g.window_title(txt)
 
 
 run()

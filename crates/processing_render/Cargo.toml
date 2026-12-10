@@ -15,6 +15,7 @@ x11 = ["bevy/x11"]
 [dependencies]
 bevy = { workspace = true }
 bevy_naga_reflect = { workspace = true }
+image = { version = "0.25", default-features = false }
 # direct wgpu dep to reach `wgpu::util::TextureBlitter` (unifies to bevy's wgpu)
 wgpu = "30"
 naga = { workspace = true }

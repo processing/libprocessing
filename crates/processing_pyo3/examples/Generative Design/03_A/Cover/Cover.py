@@ -634,7 +634,7 @@ def setup():
             w = img.width
             h = img.height // strip_count
             y = int(s * img.height / float(strip_count))
-            strip = img.get(0, y, w, h)  # GAP: Image.get(x, y, w, h) returning a sub-image is missing
+            strip = img.get(0, y, w, h)
 
             pi = remap(i * strip_count + s, 0, image_count * strip_count, 0, 1)
             pi = pow(pi, strip_distribution_potenz)

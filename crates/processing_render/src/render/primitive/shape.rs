@@ -91,12 +91,15 @@ pub struct ShapeBuilder {
     pub kind: ShapeKind,
     pub contours: Vec<Contour>,
     pub in_contour: bool,
+    /// how tightly curve vertices fit their points
+    pub curve_tightness: f32,
 }
 
 impl ShapeBuilder {
-    pub fn new(kind: ShapeKind) -> Self {
+    pub fn new(kind: ShapeKind, curve_tightness: f32) -> Self {
         Self {
             kind,
+            curve_tightness,
             contours: vec![Contour {
                 vertices: Vec::new(),
                 styles: Vec::new(),
@@ -178,10 +181,11 @@ impl Plane {
         }
 
         // Newell's method: the normal of the plane that best fits the drawn outline
-        let outline: Vec<Vec3> = flatten_contour(&builder.contours[0], 1.0)
-            .into_iter()
-            .map(|(point, _)| point)
-            .collect();
+        let outline: Vec<Vec3> =
+            flatten_contour(&builder.contours[0], builder.curve_tightness, 1.0)
+                .into_iter()
+                .map(|(point, _)| point)
+                .collect();
         let mut normal = Vec3::ZERO;
         for (i, a) in outline.iter().enumerate() {
             let b = outline[(i + 1) % outline.len()];
@@ -272,14 +276,16 @@ pub fn build_shape_fill(
         flattened = ShapeBuilder {
             kind: builder.kind,
             in_contour: false,
+            curve_tightness: builder.curve_tightness,
             contours: builder
                 .contours
                 .iter()
                 .map(|contour| {
-                    let (vertices, styles) = flatten_contour(contour, matrix_scale)
-                        .into_iter()
-                        .map(|(point, style)| (VertexType::Normal(point), style))
-                        .unzip();
+                    let (vertices, styles) =
+                        flatten_contour(contour, builder.curve_tightness, matrix_scale)
+                            .into_iter()
+                            .map(|(point, style)| (VertexType::Normal(point), style))
+                            .unzip();
                     Contour { vertices, styles }
                 })
                 .collect(),
@@ -418,7 +424,7 @@ pub fn build_shape_lines(
     }
 
     for (contour_idx, contour) in builder.contours.iter().enumerate() {
-        let ends: Vec<LineEnd> = flatten_contour(contour, matrix_scale)
+        let ends: Vec<LineEnd> = flatten_contour(contour, builder.curve_tightness, matrix_scale)
             .iter()
             .map(|(position, style)| end(*position, style))
             .collect();
@@ -432,9 +438,13 @@ pub fn build_shape_lines(
 }
 
 /// A contour with its curves flattened and styles interpolated.
-fn flatten_contour(contour: &Contour, matrix_scale: f32) -> Vec<(Vec3, VertexStyle)> {
+fn flatten_contour(
+    contour: &Contour,
+    tightness: f32,
+    matrix_scale: f32,
+) -> Vec<(Vec3, VertexStyle)> {
     let mut flat: Vec<(Vec3, VertexStyle)> = Vec::new();
-    for (vertex, style) in expand_curve_vertices(&contour.vertices, &contour.styles) {
+    for (vertex, style) in expand_curve_vertices(&contour.vertices, &contour.styles, tightness) {
         let to = vertex.points().last().unwrap_or(Vec3::ZERO);
         match (vertex, flat.last().copied()) {
             (VertexType::CubicBezier { c1, c2, .. }, Some((from, from_style))) => {
@@ -485,7 +495,8 @@ fn build_polygon_path(
         }
 
         // collect curve vertices and convert to bezier segments
-        let expanded = expand_curve_vertices(&contour.vertices, &contour.styles);
+        let expanded =
+            expand_curve_vertices(&contour.vertices, &contour.styles, builder.curve_tightness);
 
         let mut started = false;
 
@@ -537,6 +548,7 @@ fn build_polygon_path(
 fn expand_curve_vertices(
     vertices: &[VertexType],
     styles: &[VertexStyle],
+    tightness: f32,
 ) -> Vec<(VertexType, VertexStyle)> {
     let mut result = Vec::new();
     let mut curve_points: Vec<(Vec3, VertexStyle)> = Vec::new();
@@ -548,7 +560,7 @@ fn expand_curve_vertices(
             }
             _ => {
                 if !curve_points.is_empty() {
-                    flush_curve_points(&curve_points, &mut result);
+                    flush_curve_points(&curve_points, tightness, &mut result);
                     curve_points.clear();
                 }
                 result.push((vt.clone(), *style));
@@ -557,14 +569,18 @@ fn expand_curve_vertices(
     }
 
     if !curve_points.is_empty() {
-        flush_curve_points(&curve_points, &mut result);
+        flush_curve_points(&curve_points, tightness, &mut result);
     }
 
     result
 }
 
 // convert a sequence of Catmull-Rom curve points into bezier segments.
-fn flush_curve_points(points: &[(Vec3, VertexStyle)], result: &mut Vec<(VertexType, VertexStyle)>) {
+fn flush_curve_points(
+    points: &[(Vec3, VertexStyle)],
+    tightness: f32,
+    result: &mut Vec<(VertexType, VertexStyle)>,
+) {
     if points.len() < 4 {
         // not enough for a curve segment, emit as normal vertices
         for &(point, style) in &points[1..points.len().saturating_sub(1).max(1)] {
@@ -576,6 +592,7 @@ fn flush_curve_points(points: &[(Vec3, VertexStyle)], result: &mut Vec<(VertexTy
     // first drawn point is points[1]
     result.push((VertexType::Normal(points[1].0), points[1].1));
 
+    let handle = super::curves::curve_handle(tightness);
     for i in 0..points.len() - 3 {
         let p0 = points[i].0;
         let p1 = points[i + 1].0;
@@ -586,8 +603,8 @@ fn flush_curve_points(points: &[(Vec3, VertexStyle)], result: &mut Vec<(VertexTy
         // see https://en.wikipedia.org/wiki/Catmull%E2%80%93Rom_spline#Converting_to_B%C3%A9zier_curve
         result.push((
             VertexType::CubicBezier {
-                c1: p1 + (p2 - p0) / 6.0,
-                c2: p2 - (p3 - p1) / 6.0,
+                c1: p1 + (p2 - p0) * handle,
+                c2: p2 - (p3 - p1) * handle,
                 to: p2,
             },
             style,

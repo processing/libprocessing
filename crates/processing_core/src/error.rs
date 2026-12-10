@@ -18,6 +18,8 @@ pub enum ProcessingError {
     InvalidWindowHandle,
     #[error("Image not found")]
     ImageNotFound,
+    #[error("Image load error: {0}")]
+    ImageLoadError(String),
     #[error("Unsupported texture format")]
     UnsupportedTextureFormat,
     #[error("Invalid argument: {0}")]
@@ -56,6 +58,16 @@ pub enum ProcessingError {
     MidiInputNotConnected,
     #[error("MIDI connection failed: {0}")]
     MidiConnectionFailed(String),
+    #[error("Could not listen for OSC on port {0}: {1}")]
+    OscListenFailed(u16, String),
+    #[error("Not listening for OSC; call osc_listen() first")]
+    OscNotListening,
+    #[error("OSC receive failed: {0}")]
+    OscReceiveFailed(String),
+    #[error("Invalid OSC address {0:?}; addresses look like \"/mouse/x\"")]
+    OscInvalidAddress(String),
+    #[error("OSC send failed: {0}")]
+    OscSendFailed(String),
     #[error("CUDA error: {0}")]
     CudaError(String),
     #[error("Compute shader not found")]
@@ -80,4 +92,22 @@ pub enum ProcessingError {
     FontNotFound,
     #[error("Font load error: {0}")]
     FontLoadError(String),
+    #[error("No audio device matching {0:?}; available devices: {1}")]
+    AudioDeviceNotFound(String, String),
+    #[error("Audio device {0} not found")]
+    AudioDeviceIndexNotFound(usize),
+    #[error("Audio isn't enabled; set ConfigKey::AudioEnabled to \"true\" before init()")]
+    AudioNotEnabled,
+    #[error("Audio node not found")]
+    AudioNodeNotFound,
+    #[error("Audio port {port} out of range on {side}; the node has {count}")]
+    AudioPortOutOfRange {
+        side: &'static str,
+        port: u32,
+        count: u32,
+    },
+    #[error("Audio node has no parameter {0:?}")]
+    AudioParamNotFound(String),
+    #[error("Audio sample load error: {0}")]
+    AudioSampleLoad(String),
 }

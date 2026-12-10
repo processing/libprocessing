@@ -60,16 +60,15 @@ fn sketch() -> error::Result<()> {
     transform_look_at(graphics, Vec3::new(0.0, 0.0, 0.0))?;
     graphics_orbit_camera(graphics)?;
 
-    let red = light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.0, 0.0), 1000.0)?;
+    let red = light_create_directional(graphics, bevy::color::Color::srgb(1.0, 0.0, 0.0), 0.3)?;
     transform_set_position(red, Vec3::new(1.0, 0.0, 0.0))?;
     transform_look_at(red, Vec3::ZERO)?;
 
-    let green =
-        light_create_directional(graphics, bevy::color::Color::srgb(0.0, 1.0, 0.0), 1000.0)?;
+    let green = light_create_directional(graphics, bevy::color::Color::srgb(0.0, 1.0, 0.0), 0.3)?;
     transform_set_position(green, Vec3::new(0.0, -1.0, 0.0))?;
     transform_look_at(green, Vec3::ZERO)?;
 
-    let blue = light_create_directional(graphics, bevy::color::Color::srgb(0.0, 0.0, 1.0), 1000.0)?;
+    let blue = light_create_directional(graphics, bevy::color::Color::srgb(0.0, 0.0, 1.0), 0.3)?;
     transform_set_position(blue, Vec3::new(0.0, 0.0, 1.0))?;
     transform_look_at(blue, Vec3::ZERO)?;
 
@@ -120,6 +119,7 @@ fn sketch() -> error::Result<()> {
 
     while glfw_ctx.poll_events() {
         graphics_begin_draw(graphics)?;
+        graphics_ambient_light(graphics, bevy::color::Color::WHITE, 0.04)?;
         graphics_light(graphics, red)?;
         graphics_light(graphics, green)?;
         graphics_light(graphics, blue)?;

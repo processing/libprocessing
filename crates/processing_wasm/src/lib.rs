@@ -1083,7 +1083,23 @@ pub fn js_image_create(width: u32, height: u32, data: &[u8]) -> Result<u64, JsVa
 
 #[wasm_bindgen(js_name = "imageLoad")]
 pub async fn js_image_load(path: &str) -> Result<u64, JsValue> {
-    check(image_load(path).await.map(|e| e.to_bits()))
+    check(image_load(path, None).await.map(|e| e.to_bits()))
+}
+
+#[wasm_bindgen(js_name = "imageRequest")]
+pub fn js_image_request(path: &str) -> Result<u64, JsValue> {
+    check(image_request(path, None).map(|e| e.to_bits()))
+}
+
+/// 0 when the image has loaded, 1 while it loads, 2 if the load failed
+#[wasm_bindgen(js_name = "imageLoadStatus")]
+pub fn js_image_load_status(image_id: u64) -> Result<u8, JsValue> {
+    check(image_load_status(Entity::from_bits(image_id)).map(|status| status as u8))
+}
+
+#[wasm_bindgen(js_name = "imageCopy")]
+pub fn js_image_copy(image_id: u64) -> Result<u64, JsValue> {
+    check(image_copy(Entity::from_bits(image_id)).map(|e| e.to_bits()))
 }
 
 #[wasm_bindgen(js_name = "imageResize")]
@@ -1140,6 +1156,49 @@ pub fn js_perspective(
         near,
         far,
         bevy::math::Vec4::new(0.0, 0.0, -1.0, -near),
+    ))
+}
+
+#[wasm_bindgen(js_name = "frustum")]
+pub fn js_frustum(
+    graphics_id: u64,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_frustum(
+        graphics_entity,
+        left,
+        right,
+        bottom,
+        top,
+        near,
+        far,
+    ))
+}
+
+#[wasm_bindgen(js_name = "depthTest")]
+pub fn js_depth_test(graphics_id: u64, value: bool) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_depth_test(graphics_entity, value))
+}
+
+#[wasm_bindgen(js_name = "depthWrite")]
+pub fn js_depth_write(graphics_id: u64, value: bool) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_depth_write(graphics_entity, value))
+}
+
+#[wasm_bindgen(js_name = "curveTightness")]
+pub fn js_curve_tightness(graphics_id: u64, tightness: f32) -> Result<(), JsValue> {
+    let graphics_entity = Entity::from_bits(graphics_id);
+    check(graphics_record_command(
+        graphics_entity,
+        DrawCommand::CurveTightness(tightness),
     ))
 }
 
@@ -1600,7 +1659,7 @@ pub fn js_light_create_directional(
     c3: f32,
     a: f32,
     space: u8,
-    illuminance: f32,
+    strength: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     let color = Color {
@@ -1612,7 +1671,7 @@ pub fn js_light_create_directional(
     };
     check((|| {
         let mode = graphics_get_color_mode(graphics_entity)?;
-        light_create_directional(graphics_entity, color.resolve(&mode), illuminance)
+        light_create_directional(graphics_entity, color.resolve(&mode), strength)
     })())
     .map(|e| e.to_bits())
 }
@@ -1625,8 +1684,10 @@ pub fn js_light_create_point(
     c3: f32,
     a: f32,
     space: u8,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    reach: Option<f32>,
+    falloff: f32,
+    range: Option<f32>,
     radius: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
@@ -1642,8 +1703,12 @@ pub fn js_light_create_point(
         light_create_point(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light::Falloff {
+                reach,
+                exponent: falloff,
+                range,
+            },
             radius,
         )
     })())
@@ -1658,11 +1723,13 @@ pub fn js_light_create_spot(
     c3: f32,
     a: f32,
     space: u8,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    reach: Option<f32>,
+    falloff: f32,
+    range: Option<f32>,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     let color = Color {
@@ -1677,11 +1744,15 @@ pub fn js_light_create_spot(
         light_create_spot(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light::Falloff {
+                reach,
+                exponent: falloff,
+                range,
+            },
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
     })())
     .map(|e| e.to_bits())

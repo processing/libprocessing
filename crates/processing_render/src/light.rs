@@ -1,7 +1,13 @@
 //! A light in Processing
 //!
 
-use bevy::{camera::visibility::RenderLayers, math::Affine3A, prelude::*};
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use bevy::{
+    camera::{Exposure, visibility::RenderLayers},
+    math::Affine3A,
+    prelude::*,
+};
 
 use crate::{
     error::ProcessingError,
@@ -27,6 +33,108 @@ pub struct LightOf(pub Entity);
 #[derive(Component, Default)]
 #[relationship_target(relationship = LightOf, linked_spawn)]
 pub struct Lights(Vec<Entity>);
+
+/// Illuminance at which a white matte surface facing the light renders white.
+fn full_illuminance() -> f32 {
+    PI / Exposure::default().exposure()
+}
+
+/// Ambient brightness at which a white matte surface renders white.
+fn full_ambient() -> f32 {
+    // Bevy's ambient term keeps this fraction of a matte surface's color
+    const AMBIENT_DIFFUSE: f32 = 0.4523;
+    1.0 / (AMBIENT_DIFFUSE * Exposure::default().exposure())
+}
+
+/// Far enough that the range cut-off never shows.
+const UNBOUNDED_RANGE: f32 = 1.0e6;
+
+/// How a point or spot light dims with distance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Falloff {
+    /// Distance at which the light has its stated strength; `None` is the same strength everywhere.
+    pub reach: Option<f32>,
+    /// With a `reach`, brightness goes as `1 / distance^exponent`; 2 is physical.
+    pub exponent: f32,
+    /// Distance past which the light does nothing; `None` is no cut-off.
+    pub range: Option<f32>,
+}
+
+impl Default for Falloff {
+    fn default() -> Self {
+        Self {
+            reach: None,
+            exponent: 2.0,
+            range: None,
+        }
+    }
+}
+
+impl Falloff {
+    /// The Bevy intensity, range and falloff exponent for a light of `strength`.
+    fn resolve(&self, strength: f32) -> (f32, f32, f32) {
+        let (exponent, at_reach) = match self.reach {
+            Some(reach) => (self.exponent, reach.max(0.0).powf(self.exponent)),
+            None => (0.0, 1.0),
+        };
+        // Bevy spreads `intensity` over the sphere
+        let intensity = 4.0 * PI * full_illuminance() * strength * at_reach;
+        (intensity, self.range.unwrap_or(UNBOUNDED_RANGE), exponent)
+    }
+}
+
+impl LightKind {
+    /// A strength of 1 lights a white matte surface facing the light to white.
+    pub fn directional(color: Color, strength: f32) -> Self {
+        Self::Directional {
+            color,
+            illuminance: full_illuminance() * strength,
+        }
+    }
+
+    pub fn point(color: Color, strength: f32, falloff: Falloff, radius: f32) -> Self {
+        let (intensity, range, falloff_exponent) = falloff.resolve(strength);
+        Self::Point {
+            color,
+            intensity,
+            range,
+            radius,
+            falloff_exponent,
+        }
+    }
+
+    /// `angle` is from the axis to the edge of the cone; `softness` fades that much of it.
+    pub fn spot(
+        color: Color,
+        strength: f32,
+        falloff: Falloff,
+        radius: f32,
+        angle: f32,
+        softness: f32,
+    ) -> Self {
+        let (intensity, range, falloff_exponent) = falloff.resolve(strength);
+        // Bevy's cone stops short of a half sphere
+        let outer_angle = angle.clamp(0.0, FRAC_PI_2 - 1.0e-3);
+        Self::Spot {
+            color,
+            intensity,
+            range,
+            radius,
+            falloff_exponent,
+            inner_angle: outer_angle * (1.0 - softness.clamp(0.0, 1.0)),
+            outer_angle,
+        }
+    }
+}
+
+/// The Bevy ambient light for a color and strength.
+pub fn ambient(color: LinearRgba, strength: f32) -> AmbientLight {
+    AmbientLight {
+        color: Color::LinearRgba(color),
+        brightness: full_ambient() * strength,
+        ..default()
+    }
+}
 
 /// Places a light's `Transform` with `matrix`.
 pub fn place(matrix: Affine3A, transform: &Transform) -> Transform {
@@ -58,12 +166,14 @@ pub(crate) fn spawn_bevy_light(
             intensity,
             range,
             radius,
+            falloff_exponent,
         } => {
             entity.insert(PointLight {
                 color,
                 intensity,
                 range,
                 radius,
+                falloff_exponent,
                 ..default()
             });
         }
@@ -72,6 +182,7 @@ pub(crate) fn spawn_bevy_light(
             intensity,
             range,
             radius,
+            falloff_exponent,
             inner_angle,
             outer_angle,
         } => {
@@ -80,6 +191,7 @@ pub(crate) fn spawn_bevy_light(
                 intensity,
                 range,
                 radius,
+                falloff_exponent,
                 inner_angle,
                 outer_angle,
                 ..default()
@@ -145,6 +257,7 @@ mod tests {
         intensity: 1000.0,
         range: 10.0,
         radius: 0.0,
+        falloff_exponent: 2.0,
     };
 
     fn create_light(world: &mut World, graphics: Entity, kind: LightKind) -> Entity {
@@ -169,6 +282,118 @@ mod tests {
             .get::<DrawTransients>(graphics)
             .map(|t| t.iter().collect())
             .unwrap_or_default()
+    }
+
+    /// Illuminance a Bevy point light gives a facing surface at `distance`.
+    fn point_illuminance(kind: LightKind, distance: f32) -> f32 {
+        let LightKind::Point {
+            intensity,
+            falloff_exponent,
+            ..
+        } = kind
+        else {
+            panic!("not a point light");
+        };
+        intensity / (4.0 * PI * distance.powf(falloff_exponent))
+    }
+
+    #[test]
+    fn full_strength_lights_white_to_white() {
+        // a matte surface reflects illuminance / pi, which exposure then scales
+        let exposure = Exposure::default().exposure();
+        let LightKind::Directional { illuminance, .. } = LightKind::directional(Color::WHITE, 1.0)
+        else {
+            panic!("not a directional light");
+        };
+        assert!((illuminance / PI * exposure - 1.0).abs() < 1.0e-5);
+
+        let half = LightKind::directional(Color::WHITE, 0.5);
+        let LightKind::Directional { illuminance, .. } = half else {
+            panic!("not a directional light");
+        };
+        assert!((illuminance / full_illuminance() - 0.5).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn a_light_without_reach_does_not_dim() {
+        let light = LightKind::point(Color::WHITE, 0.5, Falloff::default(), 0.0);
+        for distance in [1.0, 100.0, 5000.0] {
+            let strength = point_illuminance(light, distance) / full_illuminance();
+            assert!((strength - 0.5).abs() < 1.0e-4);
+        }
+        let LightKind::Point { range, .. } = light else {
+            panic!("not a point light");
+        };
+        assert_eq!(range, UNBOUNDED_RANGE);
+    }
+
+    #[test]
+    fn reach_is_where_a_light_has_its_strength() {
+        let falloff = Falloff {
+            reach: Some(300.0),
+            ..default()
+        };
+        let light = LightKind::point(Color::WHITE, 1.0, falloff, 0.0);
+        let at = |distance| point_illuminance(light, distance) / full_illuminance();
+        assert!((at(300.0) - 1.0).abs() < 1.0e-4);
+        assert!((at(600.0) - 0.25).abs() < 1.0e-4);
+
+        let linear = Falloff {
+            reach: Some(300.0),
+            exponent: 1.0,
+            range: Some(900.0),
+        };
+        let light = LightKind::point(Color::WHITE, 1.0, linear, 0.0);
+        let at = |distance| point_illuminance(light, distance) / full_illuminance();
+        assert!((at(300.0) - 1.0).abs() < 1.0e-4);
+        assert!((at(600.0) - 0.5).abs() < 1.0e-4);
+        let LightKind::Point { range, .. } = light else {
+            panic!("not a point light");
+        };
+        assert_eq!(range, 900.0);
+    }
+
+    #[test]
+    fn spot_softness_fades_the_edge_of_the_cone() {
+        let spot = |angle, softness| {
+            let kind = LightKind::spot(Color::WHITE, 1.0, Falloff::default(), 0.0, angle, softness);
+            let LightKind::Spot {
+                inner_angle,
+                outer_angle,
+                ..
+            } = kind
+            else {
+                panic!("not a spot light");
+            };
+            (inner_angle, outer_angle)
+        };
+        assert_eq!(spot(0.5, 0.0), (0.5, 0.5));
+        assert_eq!(spot(0.5, 1.0), (0.0, 0.5));
+        let (inner, outer) = spot(0.4, 0.25);
+        assert!((inner - 0.3).abs() < 1.0e-6 && outer == 0.4);
+        // Bevy's cone stops short of a half sphere
+        assert!(spot(PI, 0.0).1 < FRAC_PI_2);
+    }
+
+    #[test]
+    fn full_ambient_lights_white_to_white() {
+        let light = ambient(LinearRgba::WHITE, 1.0);
+        let lit = light.brightness * 0.4523 * Exposure::default().exposure();
+        assert!((lit - 1.0).abs() < 1.0e-5);
+        assert_eq!(ambient(LinearRgba::WHITE, 0.0).brightness, 0.0);
+    }
+
+    #[test]
+    fn a_light_makes_the_draws_after_it_lit() {
+        use crate::render::material::MaterialKey;
+
+        let mut state = RenderState::new();
+        assert!(matches!(state.material_key(), MaterialKey::Color { .. }));
+        state.lit = true;
+        assert!(matches!(state.material_key(), MaterialKey::Pbr { .. }));
+        // the style itself is untouched, so the next frame starts unlit
+        state.begin_frame();
+        assert!(matches!(state.material_key(), MaterialKey::Color { .. }));
     }
 
     #[test]

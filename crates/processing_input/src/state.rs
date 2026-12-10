@@ -125,7 +125,7 @@ mod tests {
         world.init_resource::<Messages<CursorEntered>>();
         world.init_resource::<Messages<CursorLeft>>();
         let window = world.spawn(CursorHover::default()).id();
-        let mut track = |world: &mut World| {
+        let track = |world: &mut World| {
             world.run_system_cached(track_cursor_hover).unwrap();
             *world.get::<CursorHover>(window).unwrap()
         };
@@ -134,11 +134,9 @@ mod tests {
         let hover = track(&mut world);
         assert!(hover.inside && hover.entered && !hover.exited);
 
-        // nothing new: still inside, no longer just entered
         let hover = track(&mut world);
         assert!(hover.inside && !hover.entered && !hover.exited);
 
-        // a second enter without a leave is not a new entrance
         world.write_message(CursorEntered { window });
         assert!(!track(&mut world).entered);
 

@@ -94,7 +94,7 @@ def crop_tiles():
                 crop_y = int(random(mouse_y - tile_height / 2, mouse_y + tile_height / 2))
             crop_x = constrain(crop_x, 0, width - tile_width)
             crop_y = constrain(crop_y, 0, height - tile_height)
-            image_tiles[i] = img.get(crop_x, crop_y, tile_width, tile_height)  # GAP: Image.get(x, y, w, h) (cut out a sub-image) is missing; get() only reads one pixel
+            image_tiles[i] = img.get(crop_x, crop_y, tile_width, tile_height)
             i += 1
 
 

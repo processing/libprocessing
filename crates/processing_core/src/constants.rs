@@ -40,6 +40,12 @@ pub const BOLD_ITALIC: &str = "bold_italic";
 
 pub const ENABLE_STROKE_PERSPECTIVE: &str = "enable_stroke_perspective"; // hint
 pub const DISABLE_STROKE_PERSPECTIVE: &str = "disable_stroke_perspective";
+pub const ENABLE_DEPTH_TEST: &str = "enable_depth_test";
+pub const DISABLE_DEPTH_TEST: &str = "disable_depth_test";
+pub const ENABLE_DEPTH_MASK: &str = "enable_depth_mask";
+pub const DISABLE_DEPTH_MASK: &str = "disable_depth_mask";
+pub const ENABLE_DEPTH_SORT: &str = "enable_depth_sort";
+pub const DISABLE_DEPTH_SORT: &str = "disable_depth_sort";
 
 pub const WORD: &str = "word"; // text wrap mode
 pub const CHAR: &str = "char";
@@ -48,6 +54,16 @@ pub const NEAREST: &str = "nearest";
 pub const CLAMP: &str = "clamp";
 pub const REPEAT: &str = "repeat";
 pub const MIRROR: &str = "mirror";
+
+pub const RED: &str = "red"; // threshold channel, with MAX and MEAN
+pub const GREEN: &str = "green";
+pub const BLUE: &str = "blue";
+pub const ALPHA: &str = "alpha";
+pub const LUMINANCE: &str = "luminance";
+
+pub const KEEP: &str = "keep"; // threshold alpha
+pub const SAME: &str = "same";
+pub const ONE: &str = "one";
 
 pub const SRGB: &str = "srgb";
 pub const LINEAR: &str = "linear"; // also the Sampler filter

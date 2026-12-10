@@ -12,7 +12,9 @@ use bevy::{
             BindGroupEntry, BindGroupLayoutDescriptor, CachedPipelineState, CachedRenderPipelineId,
             ColorTargetState, ColorWrites, CommandEncoderDescriptor, FragmentState, LoadOp,
             Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-            RenderPipelineDescriptor, Sampler, SamplerDescriptor, StoreOp, TextureFormat,
+            RenderPipelineDescriptor, Sampler, SamplerDescriptor, StoreOp, Texture,
+            TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+            TextureViewDescriptor,
         },
         renderer::{RenderDevice, RenderQueue},
         storage::GpuShaderBuffer,
@@ -44,6 +46,28 @@ pub mod builtin {
     pub const COMPOSITE: &str = include_str!("filters/composite.wgsl");
     pub const FEEDBACK: &str = include_str!("filters/feedback.wgsl");
     pub const COPY_REGION: &str = include_str!("filters/copy_region.wgsl");
+}
+
+/// Values of the `THRESHOLD` filter's `channel`, `compare` and `alpha` parameters.
+pub mod threshold {
+    pub const CHANNEL_MAX: u32 = 0;
+    pub const CHANNEL_LUMINANCE: u32 = 1;
+    pub const CHANNEL_RED: u32 = 2;
+    pub const CHANNEL_GREEN: u32 = 3;
+    pub const CHANNEL_BLUE: u32 = 4;
+    pub const CHANNEL_ALPHA: u32 = 5;
+    pub const CHANNEL_MEAN: u32 = 6;
+
+    pub const COMPARE_GEQ: u32 = 0;
+    pub const COMPARE_GREATER: u32 = 1;
+    pub const COMPARE_LEQ: u32 = 2;
+    pub const COMPARE_LESS: u32 = 3;
+    pub const COMPARE_EQ: u32 = 4;
+    pub const COMPARE_NEQ: u32 = 5;
+
+    pub const ALPHA_KEEP: u32 = 0;
+    pub const ALPHA_SAME: u32 = 1;
+    pub const ALPHA_ONE: u32 = 2;
 }
 
 #[derive(Component)]
@@ -144,8 +168,23 @@ pub fn set_passes(
     Ok(())
 }
 
-pub fn apply(app: &mut App, graphics: Entity, filter: Entity) -> Result<()> {
-    let (shader, handle, entry, layouts, passes) = {
+/// What a filter needs from its `Filter` component to run
+struct FilterPass {
+    shader: DynamicShader,
+    layouts: Vec<(u32, BindGroupLayoutDescriptor)>,
+    pipeline_id: CachedRenderPipelineId,
+    size: UVec2,
+    passes: u32,
+}
+
+/// The filter's pipeline for a target of `format`, compiled and ready
+fn prepare(
+    app: &mut App,
+    filter: Entity,
+    format: TextureFormat,
+    size: UVec2,
+) -> Result<FilterPass> {
+    let (shader, handle, entry, layouts, passes, cached) = {
         let f = app
             .world()
             .get::<Filter>(filter)
@@ -156,26 +195,11 @@ pub fn apply(app: &mut App, graphics: Entity, filter: Entity) -> Result<()> {
             f.entry_point.clone(),
             f.layouts.clone(),
             f.passes,
+            f.pipelines.get(&format).copied(),
         )
     };
 
-    // flush() also extracts the shader asset to the render world.
-    crate::graphics::flush(app, graphics)?;
-    crate::graphics::invalidate_pixels(app, graphics);
-
-    // The pipeline must target the view target's actual texture format, which
-    // bevy may transform from the requested format (HDR, sRGB compositing).
-    let (format, size) = app
-        .sub_app_mut(RenderApp)
-        .world_mut()
-        .run_system_cached_with(target_info, graphics)
-        .unwrap()?;
-
-    let pipeline_id = match app
-        .world()
-        .get::<Filter>(filter)
-        .and_then(|f| f.pipelines.get(&format).copied())
-    {
+    let pipeline_id = match cached {
         Some(id) => id,
         None => {
             let id = app
@@ -206,12 +230,48 @@ pub fn apply(app: &mut App, graphics: Entity, filter: Entity) -> Result<()> {
         return Err(ProcessingError::PipelineNotReady(MAX_WAIT));
     }
 
+    Ok(FilterPass {
+        shader,
+        layouts,
+        pipeline_id,
+        size,
+        passes,
+    })
+}
+
+pub fn apply(app: &mut App, graphics: Entity, filter: Entity) -> Result<()> {
+    // flush() also extracts the shader asset to the render world.
+    crate::graphics::flush(app, graphics)?;
+    crate::graphics::invalidate_pixels(app, graphics);
+
+    // The pipeline must target the view target's actual texture format, which
+    // bevy may transform from the requested format (HDR, sRGB compositing).
+    let (format, size) = app
+        .sub_app_mut(RenderApp)
+        .world_mut()
+        .run_system_cached_with(target_info, graphics)
+        .unwrap()?;
+
+    let pass = prepare(app, filter, format, size)?;
     app.sub_app_mut(RenderApp)
         .world_mut()
-        .run_system_cached_with(
-            run_pass,
-            (graphics, shader, layouts, pipeline_id, size, passes),
-        )
+        .run_system_cached_with(run_pass, (graphics, pass))
+        .unwrap()
+}
+
+/// Runs a filter over an image's own pixels
+pub fn apply_to_image(app: &mut App, image: Entity, filter: Entity) -> Result<()> {
+    // extracts the shader and any image the filter samples to the render world
+    app.update();
+    crate::image::flush_uploads(app)?;
+    let texture = crate::image::texture_for_write(app, image)?;
+    let format = texture.format();
+    let size = UVec2::new(texture.width(), texture.height());
+
+    let pass = prepare(app, filter, format, size)?;
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .run_system_cached_with(run_image_pass, (texture, pass))
         .unwrap()
 }
 
@@ -308,14 +368,7 @@ fn pump_pipeline(
 
 #[allow(clippy::too_many_arguments)]
 fn run_pass(
-    In((entity, mut shader, layouts, pipeline_id, size, passes)): In<(
-        Entity,
-        DynamicShader,
-        Vec<(u32, BindGroupLayoutDescriptor)>,
-        CachedRenderPipelineId,
-        UVec2,
-        u32,
-    )>,
+    In((entity, mut pass)): In<(Entity, FilterPass)>,
     pipeline_cache: Res<PipelineCache>,
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
@@ -324,10 +377,6 @@ fn run_pass(
     filter_sampler: Res<FilterSampler>,
     targets: Query<(&MainEntity, &ViewTarget)>,
 ) -> Result<()> {
-    let pipeline = pipeline_cache
-        .get_render_pipeline(pipeline_id)
-        .ok_or(ProcessingError::PipelineNotReady(0))?;
-
     let mut view_target = None;
     for (main_entity, vt) in targets.iter() {
         if **main_entity == entity {
@@ -337,19 +386,101 @@ fn run_pass(
     }
     let view_target = view_target.ok_or(ProcessingError::GraphicsNotFound)?;
 
-    // Fill the engine-owned `filter` uniform (only the fields the shader uses).
-    let resolution = Vec2::new(size.x as f32, size.y as f32);
-    let texel = Vec2::new(1.0 / resolution.x, 1.0 / resolution.y);
-    fill_system(&mut shader, F_RESOLUTION, &resolution);
-    fill_system(&mut shader, F_TEXEL_SIZE, &texel);
-    fill_system(&mut shader, F_PASS_COUNT, &passes);
-    let has_pass_index = find_param_containing_field(&shader, F_PASS_INDEX).is_some();
+    let context = PassContext {
+        pipeline_cache: &pipeline_cache,
+        render_device: &render_device,
+        render_queue: &render_queue,
+        gpu_images: &gpu_images,
+        gpu_buffers: &gpu_buffers,
+        sampler: &filter_sampler.0,
+    };
+    let inputs = context.begin(&mut pass)?;
+    for index in 0..pass.passes {
+        let post_process = view_target.post_process_write();
+        context.draw(
+            &mut pass,
+            &inputs,
+            index,
+            post_process.source,
+            post_process.destination,
+        )?;
+    }
+    Ok(())
+}
 
-    // wesl mangles the imported `processing::filter` bindings, so the screen
-    // texture and sampler are bound by their reflected (mangled) names, found by
-    // category in group 0.
-    let (input_texture, input_sampler) = {
-        let reflection = shader.reflection();
+/// Each pass draws into a scratch texture, which is then copied over the image
+fn run_image_pass(
+    In((texture, mut pass)): In<(Texture, FilterPass)>,
+    pipeline_cache: Res<PipelineCache>,
+    render_device: Res<RenderDevice>,
+    render_queue: Res<RenderQueue>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
+    gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    filter_sampler: Res<FilterSampler>,
+) -> Result<()> {
+    let extent = texture.size();
+    let scratch = render_device.create_texture(&TextureDescriptor {
+        label: Some("processing_filter_scratch"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: texture.format(),
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let source = texture.create_view(&TextureViewDescriptor::default());
+    let destination = scratch.create_view(&TextureViewDescriptor::default());
+
+    let context = PassContext {
+        pipeline_cache: &pipeline_cache,
+        render_device: &render_device,
+        render_queue: &render_queue,
+        gpu_images: &gpu_images,
+        gpu_buffers: &gpu_buffers,
+        sampler: &filter_sampler.0,
+    };
+    let inputs = context.begin(&mut pass)?;
+    for index in 0..pass.passes {
+        context.draw(&mut pass, &inputs, index, &source, &destination)?;
+        let mut encoder =
+            render_device.create_command_encoder(&CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_texture(scratch.as_image_copy(), texture.as_image_copy(), extent);
+        render_queue.submit(std::iter::once(encoder.finish()));
+    }
+    Ok(())
+}
+
+struct PassContext<'a> {
+    pipeline_cache: &'a PipelineCache,
+    render_device: &'a RenderDevice,
+    render_queue: &'a RenderQueue,
+    gpu_images: &'a RenderAssets<GpuImage>,
+    gpu_buffers: &'a RenderAssets<GpuShaderBuffer>,
+    sampler: &'a Sampler,
+}
+
+/// The reflected names of the engine's input texture and sampler
+struct PassInputs {
+    texture: Option<String>,
+    sampler: Option<String>,
+    has_pass_index: bool,
+}
+
+impl PassContext<'_> {
+    fn begin(&self, pass: &mut FilterPass) -> Result<PassInputs> {
+        // Fill the engine-owned `filter` uniform (only the fields the shader uses).
+        let resolution = Vec2::new(pass.size.x as f32, pass.size.y as f32);
+        let texel = Vec2::new(1.0 / resolution.x, 1.0 / resolution.y);
+        fill_system(&mut pass.shader, F_RESOLUTION, &resolution);
+        fill_system(&mut pass.shader, F_TEXEL_SIZE, &texel);
+        fill_system(&mut pass.shader, F_PASS_COUNT, &pass.passes);
+        let has_pass_index = find_param_containing_field(&pass.shader, F_PASS_INDEX).is_some();
+
+        // wesl mangles the imported `processing::filter` bindings, so the screen
+        // texture and sampler are bound by their reflected (mangled) names, found by
+        // category in group 0.
+        let reflection = pass.shader.reflection();
         let mut texture = None;
         let mut sampler = None;
         for param in reflection.parameters().filter(|p| p.group() == 0) {
@@ -359,32 +490,47 @@ fn run_pass(
                 _ => {}
             }
         }
-        (texture, sampler)
-    };
+        Ok(PassInputs {
+            texture,
+            sampler,
+            has_pass_index,
+        })
+    }
 
-    for pass in 0..passes {
-        if has_pass_index {
-            let _ = apply_reflect_field(&mut shader, F_PASS_INDEX, &pass);
+    /// One fullscreen draw reading `source` and writing `destination`
+    fn draw(
+        &self,
+        pass: &mut FilterPass,
+        inputs: &PassInputs,
+        index: u32,
+        source: &TextureView,
+        destination: &TextureView,
+    ) -> Result<()> {
+        let pipeline = self
+            .pipeline_cache
+            .get_render_pipeline(pass.pipeline_id)
+            .ok_or(ProcessingError::PipelineNotReady(0))?;
+        let shader = &mut pass.shader;
+        if inputs.has_pass_index {
+            let _ = apply_reflect_field(shader, F_PASS_INDEX, &index);
         }
-
-        let post_process = view_target.post_process_write();
-        if let Some(name) = &input_texture {
-            shader.insert_texture_view(name, post_process.source.clone());
+        if let Some(name) = &inputs.texture {
+            shader.insert_texture_view(name, source.clone());
         }
-        if let Some(name) = &input_sampler {
-            shader.insert_sampler(name, filter_sampler.0.clone());
+        if let Some(name) = &inputs.sampler {
+            shader.insert_sampler(name, self.sampler.clone());
         }
 
         let reflection = shader.reflection();
         let mut bind_groups = Vec::new();
-        for (group, desc) in &layouts {
-            let layout = pipeline_cache.get_bind_group_layout(desc);
+        for (group, desc) in &pass.layouts {
+            let layout = self.pipeline_cache.get_bind_group_layout(desc);
             let bindings = reflection.create_bindings(
                 *group,
-                &shader,
-                &render_device,
-                &gpu_images,
-                &gpu_buffers,
+                shader,
+                self.render_device,
+                self.gpu_images,
+                self.gpu_buffers,
             );
             let entries: Vec<BindGroupEntry> = bindings
                 .iter()
@@ -395,7 +541,7 @@ fn run_pass(
                 .collect();
             bind_groups.push((
                 *group,
-                render_device.create_bind_group(
+                self.render_device.create_bind_group(
                     Some("processing_filter_bind_group"),
                     &layout,
                     &entries,
@@ -403,13 +549,14 @@ fn run_pass(
             ));
         }
 
-        let mut encoder =
-            render_device.create_command_encoder(&CommandEncoderDescriptor::default());
+        let mut encoder = self
+            .render_device
+            .create_command_encoder(&CommandEncoderDescriptor::default());
         {
             let mut render = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("processing_filter_pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view: post_process.destination,
+                    view: destination,
                     depth_slice: None,
                     resolve_target: None,
                     ops: Operations {
@@ -428,10 +575,9 @@ fn run_pass(
             }
             render.draw(0..3, 0..1);
         }
-        render_queue.submit(std::iter::once(encoder.finish()));
+        self.render_queue.submit(std::iter::once(encoder.finish()));
+        Ok(())
     }
-
-    Ok(())
 }
 
 fn fill_system(shader: &mut DynamicShader, name: &str, value: &dyn PartialReflect) {

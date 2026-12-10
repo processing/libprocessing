@@ -24,7 +24,7 @@ fn sketch() -> error::Result<()> {
     let height = 400;
     let surface = glfw_ctx.create_surface(width, height, false)?;
     let graphics = graphics_create(surface, width, height, TextureFormat::Rgba16Float)?;
-    let image = image_load("images/logo.png")?;
+    let image = image_load("images/logo.png", None)?;
 
     while glfw_ctx.poll_events() {
         graphics_begin_draw(graphics)?;

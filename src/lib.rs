@@ -3,9 +3,13 @@ pub mod prelude;
 use std::num::NonZero;
 
 use bevy::app::{App, AppExit};
-use bevy::asset::{AssetApp, io::AssetSourceBuilder};
+use bevy::asset::{
+    AssetApp, AssetMetaCheck, AssetPlugin, UnapprovedPathMode,
+    io::{AssetSourceBuilder, web::WebAssetPlugin},
+};
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
+use processing_render::asset::ASSETS_DIRECTORY;
 
 use processing_core::config::{Config, ConfigKey};
 use processing_core::error;
@@ -17,7 +21,7 @@ fn create_app(config: Config) -> App {
 
     if let Some(asset_path) = config.get(ConfigKey::AssetRootPath) {
         app.register_asset_source(
-            "assets_directory",
+            ASSETS_DIRECTORY,
             AssetSourceBuilder::platform_default(asset_path, None),
         );
     }
@@ -28,6 +32,16 @@ fn create_app(config: Config) -> App {
         .set(RenderPlugin {
             synchronous_pipeline_compilation: true,
             ..default()
+        })
+        // a sketch is the user's own code: it may read any file and any URL it names
+        .set(AssetPlugin {
+            unapproved_path_mode: UnapprovedPathMode::Allow,
+            // sketches have no .meta files; asking a web server for one can return anything
+            meta_check: AssetMetaCheck::Never,
+            ..default()
+        })
+        .set(WebAssetPlugin {
+            silence_startup_warning: true,
         })
         .disable::<bevy::winit::WinitPlugin>()
         .disable::<bevy::log::LogPlugin>()
@@ -44,6 +58,16 @@ fn create_app(config: Config) -> App {
     #[cfg(target_arch = "wasm32")]
     let plugins = DefaultPlugins
         .build()
+        // a sketch is the user's own code: it may read any file and any URL it names
+        .set(AssetPlugin {
+            unapproved_path_mode: UnapprovedPathMode::Allow,
+            // sketches have no .meta files; asking a web server for one can return anything
+            meta_check: AssetMetaCheck::Never,
+            ..default()
+        })
+        .set(WebAssetPlugin {
+            silence_startup_warning: true,
+        })
         .disable::<bevy::winit::WinitPlugin>()
         .disable::<bevy::log::LogPlugin>()
         .set(WindowPlugin {
@@ -54,6 +78,8 @@ fn create_app(config: Config) -> App {
 
     app.add_plugins(plugins);
     app.add_plugins(processing_midi::MidiPlugin);
+    app.add_plugins(processing_audio::AudioPlugin);
+    app.add_plugins(processing_osc::OscPlugin);
     app.add_plugins(processing_input::InputPlugin);
     app.add_plugins(processing_render::ProcessingRenderPlugin);
 

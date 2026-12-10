@@ -2,10 +2,7 @@
 //! materials, cameras, and lights.
 
 use bevy::{
-    asset::{
-        AssetPath, LoadState, handle_internal_asset_events,
-        io::{AssetSourceId, embedded::GetAssetServer},
-    },
+    asset::{LoadState, handle_internal_asset_events, io::embedded::GetAssetServer},
     ecs::system::RunSystemOnce,
     gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMeshName},
     pbr::ExtendedMaterial,
@@ -20,7 +17,7 @@ use crate::light::{LightOf, ProcessingLight};
 use crate::material::ProcessingMaterial;
 use crate::render::command::LightKind;
 use crate::render::material::{ProcessingExtendedMaterial, UntypedMaterial};
-use processing_core::config::{Config, ConfigKey};
+use processing_core::config::Config;
 use processing_core::error::{ProcessingError, Result};
 
 #[derive(Component)]
@@ -67,14 +64,6 @@ fn mirror_instance(world: &mut World, instance_id: InstanceId) {
             }
         }
     });
-}
-
-fn resolve_asset_path(config: &Config, path: &str) -> AssetPath<'static> {
-    let asset_path = AssetPath::parse(path).into_owned();
-    match config.get(ConfigKey::AssetRootPath) {
-        Some(_) => asset_path.with_source(AssetSourceId::from("assets_directory")),
-        None => asset_path,
-    }
 }
 
 fn block_on_load(world: &mut World, load_state: impl Fn(&World) -> LoadState) -> Result<()> {
@@ -125,7 +114,7 @@ pub fn load(
         Some(idx) => &path[..idx],
         None => path.as_str(),
     };
-    let asset_path = resolve_asset_path(&config, base_path);
+    let asset_path = crate::asset::asset_path(&config, base_path);
     let handle: Handle<Gltf> = world.get_asset_server().load(asset_path);
     block_on_load(world, |w| w.get_asset_server().load_state(&handle))?;
 
@@ -403,11 +392,11 @@ pub fn camera(In((gltf_entity, index)): In<(Entity, usize)>, world: &mut World) 
                     graphics::ortho,
                     (
                         graphics_entity,
-                        graphics::OrthoArgs {
+                        graphics::ViewBounds {
                             left: o.area.min.x,
                             right: o.area.max.x,
-                            bottom: -o.area.max.y,
-                            top: -o.area.min.y,
+                            bottom: o.area.min.y,
+                            top: o.area.max.y,
                             near: o.near,
                             far: o.far,
                         },
@@ -470,6 +459,7 @@ fn scene_light_kind(world: &World, entity: Entity) -> Option<LightKind> {
             intensity: light.intensity,
             range: light.range,
             radius: light.radius,
+            falloff_exponent: light.falloff_exponent,
         });
     }
     let light = world.get::<SpotLight>(entity)?;
@@ -478,6 +468,7 @@ fn scene_light_kind(world: &World, entity: Entity) -> Option<LightKind> {
         intensity: light.intensity,
         range: light.range,
         radius: light.radius,
+        falloff_exponent: light.falloff_exponent,
         inner_angle: light.inner_angle,
         outer_angle: light.outer_angle,
     })
