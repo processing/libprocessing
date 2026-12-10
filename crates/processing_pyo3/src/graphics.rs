@@ -1124,6 +1124,27 @@ impl Geometry {
         geometry_set_uv(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
+    /// The width it is scaled from: an SVG's page width, otherwise the width of its vertices.
+    #[getter]
+    pub fn width(&self) -> PyResult<f32> {
+        let size =
+            geometry_size(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(size.x)
+    }
+
+    /// The height it is scaled from: an SVG's page height, otherwise the height of its vertices.
+    #[getter]
+    pub fn height(&self) -> PyResult<f32> {
+        let size =
+            geometry_size(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(size.y)
+    }
+
+    /// Makes every vertex white, so the fill alone colors the geometry.
+    pub fn clear_colors(&self) -> PyResult<()> {
+        geometry_clear_colors(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// Sets every normal from the triangles around its vertex.
     pub fn compute_normals(&self) -> PyResult<()> {
         geometry_compute_normals(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
@@ -3032,8 +3053,31 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn draw_geometry(&self, geometry: &Geometry) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
+    /// Draws a geometry, at a position if one is given, stretched to a width and height if given.
+    #[pyo3(signature = (geometry, x=None, y=None, w=None, h=None))]
+    pub fn draw_geometry(
+        &self,
+        geometry: &Geometry,
+        x: Option<f32>,
+        y: Option<f32>,
+        w: Option<f32>,
+        h: Option<f32>,
+    ) -> PyResult<()> {
+        let size = match (w, h) {
+            (Some(w), Some(h)) => Some(bevy::math::Vec2::new(w, h)),
+            (None, None) => None,
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "give both a width and a height",
+                ));
+            }
+        };
+        if x.is_none() && y.is_none() && size.is_none() {
+            return graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
+        }
+        let position = bevy::math::Vec2::new(x.unwrap_or(0.0), y.unwrap_or(0.0));
+        graphics_draw_geometry_at(self.entity, geometry.entity, position, size)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 

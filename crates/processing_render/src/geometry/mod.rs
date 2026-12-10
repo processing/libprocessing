@@ -134,6 +134,8 @@ pub struct Geometry {
     pub translucent: bool,
     pub edges: Edges,
     pub topology: Topology,
+    /// the size it is scaled from, when not its own bounds: an SVG's page
+    pub size: Option<Vec2>,
     /// strokes recorded with the geometry
     pub lines: Option<RecordedLines>,
 }
@@ -163,6 +165,7 @@ impl Geometry {
             translucent: false,
             edges: Edges::default(),
             topology: Topology::default(),
+            size: None,
             lines: None,
         }
     }
@@ -569,6 +572,57 @@ pub(crate) fn mirror_y(mesh: &mut Mesh) {
     let _ = mesh.invert_winding();
 }
 
+/// The size a geometry is scaled from: its page, or the bounds of its vertices.
+pub fn size(
+    In(entity): In<Entity>,
+    geometries: Query<&Geometry>,
+    meshes: Res<Assets<Mesh>>,
+) -> Result<Vec2> {
+    let geometry = geometries
+        .get(entity)
+        .map_err(|_| ProcessingError::GeometryNotFound)?;
+    if let Some(size) = geometry.size {
+        return Ok(size);
+    }
+    let mesh = meshes
+        .get(&geometry.handle)
+        .ok_or(ProcessingError::GeometryNotFound)?;
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return Ok(Vec2::ZERO);
+    };
+    if positions.is_empty() {
+        return Ok(Vec2::ZERO);
+    }
+    let points = positions.iter().map(|p| Vec2::new(p[0], p[1]));
+    let min = points.clone().fold(Vec2::MAX, Vec2::min);
+    let max = points.fold(Vec2::MIN, Vec2::max);
+    Ok(max - min)
+}
+
+/// Makes every vertex white, so the fill alone colors the geometry.
+pub fn clear_colors(
+    In(entity): In<Entity>,
+    mut geometries: Query<&mut Geometry>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) -> Result<()> {
+    let mut geometry = geometries
+        .get_mut(entity)
+        .map_err(|_| ProcessingError::GeometryNotFound)?;
+    let mesh = meshes
+        .get_mut(&geometry.handle)
+        .map(|m| m.into_inner())
+        .ok_or(ProcessingError::GeometryNotFound)?;
+    if let Some(VertexAttributeValues::Float32x4(colors)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
+    {
+        colors.fill([1.0; 4]);
+    }
+    geometry.translucent = false;
+    Ok(())
+}
+
 /// Sets each vertex normal from the triangles around it; vertices that share no triangle get flat faces.
 pub fn compute_normals(
     In(entity): In<Entity>,
@@ -613,7 +667,7 @@ pub fn compute_normals(
 }
 
 /// Area-weighted normals: each triangle adds its cross product to its three vertices.
-fn vertex_normals(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> Vec<[f32; 3]> {
+pub(crate) fn vertex_normals(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> Vec<[f32; 3]> {
     let mut sums = vec![Vec3::ZERO; positions.len()];
     for triangle in triangles {
         let [a, b, c] = triangle.map(|i| positions.get(i as usize).copied().map(Vec3::from));

@@ -28,6 +28,7 @@ pub(crate) mod particles;
 mod renderer;
 pub(crate) mod shader;
 mod surface;
+mod svg;
 mod time;
 #[cfg(feature = "webcam")]
 mod webcam;
@@ -616,6 +617,8 @@ pub mod processing_py {
     use super::renderer::RendererInfo;
     #[pymodule_export]
     use super::surface::Surface;
+    #[pymodule_export]
+    use super::svg::Svg;
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -1719,6 +1722,24 @@ pub mod processing_py {
         graphics!(module).draw_box(args)
     }
 
+    /// Loads an OBJ or STL file or URL as a geometry.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn load_model(module: &Bound<'_, PyModule>, path: &str) -> PyResult<Geometry> {
+        ensure_graphics(module)?;
+        let entity = processing_render::model_load(path)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(Geometry { entity })
+    }
+
+    /// Loads an SVG file or URL; its `geometry()` is the drawing, by element id if one is given.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn load_svg(module: &Bound<'_, PyModule>, path: &str) -> PyResult<super::svg::Svg> {
+        ensure_graphics(module)?;
+        super::svg::Svg::load(path)
+    }
+
     /// Stores the drawing that follows in a geometry, a new one unless one is given.
     #[pyfunction]
     #[pyo3(pass_module, signature = (geometry=None))]
@@ -1737,10 +1758,18 @@ pub mod processing_py {
         graphics!(module).end_geometry()
     }
 
+    /// Draws a geometry, at a position if one is given, stretched to a width and height if given.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (geometry))]
-    fn draw_geometry(module: &Bound<'_, PyModule>, geometry: &Bound<'_, Geometry>) -> PyResult<()> {
-        graphics!(module).draw_geometry(&*geometry.extract::<PyRef<Geometry>>()?)
+    #[pyo3(pass_module, signature = (geometry, x=None, y=None, w=None, h=None))]
+    fn draw_geometry(
+        module: &Bound<'_, PyModule>,
+        geometry: &Bound<'_, Geometry>,
+        x: Option<f32>,
+        y: Option<f32>,
+        w: Option<f32>,
+        h: Option<f32>,
+    ) -> PyResult<()> {
+        graphics!(module).draw_geometry(&*geometry.extract::<PyRef<Geometry>>()?, x, y, w, h)
     }
 
     #[pyfunction]

@@ -46,6 +46,10 @@ pub enum ProcessingError {
     UnknownShaderProperty(String),
     #[error("GLTF load error: {0}")]
     GltfLoadError(String),
+    #[error("SVG load error: {0}")]
+    SvgLoadError(String),
+    #[error("Model load error: {0}")]
+    ModelLoadError(String),
     #[error("Webcam not connected")]
     WebcamNotConnected,
     #[error("Shader compilation error: {0}")]
