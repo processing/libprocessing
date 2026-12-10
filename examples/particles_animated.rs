@@ -44,8 +44,7 @@ fn sketch() -> error::Result<()> {
     transform_set_position(graphics, Vec3::new(0.0, -8.0, 25.0))?;
     transform_look_at(graphics, Vec3::new(0.0, 0.0, 0.0))?;
 
-    let light =
-        light_create_directional(graphics, bevy::color::Color::srgb(0.9, 0.85, 0.8), 300.0)?;
+    let light = light_create_directional(graphics, bevy::color::Color::srgb(0.9, 0.85, 0.8), 0.1)?;
 
     let sphere = geometry_sphere(0.25, 12, 8)?;
 
@@ -76,6 +75,7 @@ fn sketch() -> error::Result<()> {
 
     while glfw_ctx.poll_events() {
         graphics_begin_draw(graphics)?;
+        graphics_ambient_light(graphics, bevy::color::Color::WHITE, 0.04)?;
         graphics_light(graphics, light)?;
         graphics_record_command(
             graphics,

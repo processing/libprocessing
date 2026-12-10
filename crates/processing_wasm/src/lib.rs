@@ -1600,7 +1600,7 @@ pub fn js_light_create_directional(
     c3: f32,
     a: f32,
     space: u8,
-    illuminance: f32,
+    strength: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     let color = Color {
@@ -1612,7 +1612,7 @@ pub fn js_light_create_directional(
     };
     check((|| {
         let mode = graphics_get_color_mode(graphics_entity)?;
-        light_create_directional(graphics_entity, color.resolve(&mode), illuminance)
+        light_create_directional(graphics_entity, color.resolve(&mode), strength)
     })())
     .map(|e| e.to_bits())
 }
@@ -1625,8 +1625,10 @@ pub fn js_light_create_point(
     c3: f32,
     a: f32,
     space: u8,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    reach: Option<f32>,
+    falloff: f32,
+    range: Option<f32>,
     radius: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
@@ -1642,8 +1644,12 @@ pub fn js_light_create_point(
         light_create_point(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light::Falloff {
+                reach,
+                exponent: falloff,
+                range,
+            },
             radius,
         )
     })())
@@ -1658,11 +1664,13 @@ pub fn js_light_create_spot(
     c3: f32,
     a: f32,
     space: u8,
-    intensity: f32,
-    range: f32,
+    strength: f32,
+    reach: Option<f32>,
+    falloff: f32,
+    range: Option<f32>,
     radius: f32,
-    inner_angle: f32,
-    outer_angle: f32,
+    angle: f32,
+    softness: f32,
 ) -> Result<u64, JsValue> {
     let graphics_entity = Entity::from_bits(graphics_id);
     let color = Color {
@@ -1677,11 +1685,15 @@ pub fn js_light_create_spot(
         light_create_spot(
             graphics_entity,
             color.resolve(&mode),
-            intensity,
-            range,
+            strength,
+            light::Falloff {
+                reach,
+                exponent: falloff,
+                range,
+            },
             radius,
-            inner_angle,
-            outer_angle,
+            angle,
+            softness,
         )
     })())
     .map(|e| e.to_bits())
