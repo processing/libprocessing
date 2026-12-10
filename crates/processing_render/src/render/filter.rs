@@ -48,6 +48,28 @@ pub mod builtin {
     pub const COPY_REGION: &str = include_str!("filters/copy_region.wgsl");
 }
 
+/// Values of the `THRESHOLD` filter's `channel`, `compare` and `alpha` parameters.
+pub mod threshold {
+    pub const CHANNEL_MAX: u32 = 0;
+    pub const CHANNEL_LUMINANCE: u32 = 1;
+    pub const CHANNEL_RED: u32 = 2;
+    pub const CHANNEL_GREEN: u32 = 3;
+    pub const CHANNEL_BLUE: u32 = 4;
+    pub const CHANNEL_ALPHA: u32 = 5;
+    pub const CHANNEL_MEAN: u32 = 6;
+
+    pub const COMPARE_GEQ: u32 = 0;
+    pub const COMPARE_GREATER: u32 = 1;
+    pub const COMPARE_LEQ: u32 = 2;
+    pub const COMPARE_LESS: u32 = 3;
+    pub const COMPARE_EQ: u32 = 4;
+    pub const COMPARE_NEQ: u32 = 5;
+
+    pub const ALPHA_KEEP: u32 = 0;
+    pub const ALPHA_SAME: u32 = 1;
+    pub const ALPHA_ONE: u32 = 2;
+}
+
 #[derive(Component)]
 pub struct Filter {
     pub shader: DynamicShader,
