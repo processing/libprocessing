@@ -1597,7 +1597,7 @@ mod projection_tests {
         };
         let mut world = World::new();
         let camera = world.spawn(Projection::default()).id();
-        let mut screen_y = |world: &mut World, y: f32| {
+        let screen_y = |world: &mut World, y: f32| {
             let clip = world
                 .get::<Projection>(camera)
                 .unwrap()
