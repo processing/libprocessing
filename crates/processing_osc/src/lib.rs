@@ -1,15 +1,8 @@
-//! OSC (Open Sound Control) over UDP
-//!
-//! `std::net::UdpSocket` sends and receives raw bytes;
-//! rosc translates between a message and its raw bytes.
-//! The sockets are stored in one Bevy resource [`OscState`].
-//! Each `osc_*` function briefly accesses that resource while the sketch runs.
-
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 
 use bevy::prelude::*;
-use rosc::{OscPacket, decoder, encoder};
+use rosc::{OscPacket, address::verify_address_pattern, decoder, encoder};
 
 use processing_core::app_mut;
 use processing_core::error::{ProcessingError, Result};
@@ -31,11 +24,24 @@ pub struct ReceivedOscMessage {
     pub from: SocketAddr,
 }
 
-#[derive(Resource, Default)]
+const MAX_DATAGRAM: usize = 65536;
+
+#[derive(Resource)]
 struct OscState {
     receiver: Option<UdpSocket>,
-    /// Created on first send
+    /// Created on first send when not listening
     sender: Option<UdpSocket>,
+    buf: Vec<u8>,
+}
+
+impl Default for OscState {
+    fn default() -> Self {
+        Self {
+            receiver: None,
+            sender: None,
+            buf: vec![0; MAX_DATAGRAM],
+        }
+    }
 }
 
 /// Add the messages in `packet` to `out`, flattening nested bundles.
@@ -74,15 +80,16 @@ impl OscState {
             .receiver
             .as_ref()
             .ok_or(ProcessingError::OscNotListening)?;
-        let mut buf = [0u8; decoder::MTU];
         let mut received = Vec::new();
         loop {
-            let (len, from) = match socket.recv_from(&mut buf) {
+            let (len, from) = match socket.recv_from(&mut self.buf) {
                 Ok(r) => r,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                // Windows reports an ICMP port-unreachable from an earlier send this way.
+                Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
                 Err(e) => return Err(ProcessingError::OscReceiveFailed(e.to_string())),
             };
-            match decoder::decode_udp(&buf[..len]) {
+            match decoder::decode_udp(&self.buf[..len]) {
                 Ok((_, packet)) => unfold(packet, from, &mut received),
                 // One bad packet shouldn't hide the ones queued behind it.
                 Err(e) => warn!("Ignoring malformed OSC packet from {from}: {e:?}"),
@@ -91,18 +98,26 @@ impl OscState {
         Ok(received)
     }
 
-    /// Return receiver address
+    /// Sends from the listening port when there is one, so peers that reply to the
+    /// source address reach us. Returns the receiver address.
     fn send(&mut self, host: &str, port: u16, message: OscMessage) -> Result<SocketAddr> {
         let failed = |e: String| ProcessingError::OscSendFailed(e);
+        verify_address_pattern(&message.addr)
+            .map_err(|_| ProcessingError::OscInvalidAddress(message.addr.clone()))?;
         let bytes =
             encoder::encode(&OscPacket::Message(message)).map_err(|e| failed(format!("{e:?}")))?;
-        if self.sender.is_none() {
-            let socket =
-                UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| failed(e.to_string()))?;
-            self.sender = Some(socket);
-        }
         let to = resolve_ipv4(host, port).map_err(failed)?;
-        let socket = self.sender.as_ref().expect("sender was just created");
+        let socket = match &self.receiver {
+            Some(receiver) => receiver,
+            None => {
+                if self.sender.is_none() {
+                    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+                        .map_err(|e| failed(e.to_string()))?;
+                    self.sender = Some(socket);
+                }
+                self.sender.as_ref().expect("sender was just created")
+            }
+        };
         socket
             .send_to(&bytes, to)
             .map_err(|e| failed(e.to_string()))?;
@@ -298,6 +313,40 @@ mod tests {
         unfold(bundle, from, &mut out);
         let addrs: Vec<_> = out.iter().map(|r| r.message.addr.as_str()).collect();
         assert_eq!(addrs, ["/a", "/b"]);
+    }
+
+    #[test]
+    fn sends_from_the_listening_port() {
+        let mut a = OscState::default();
+        let mut b = OscState::default();
+        let a_port = a.listen(0).unwrap();
+        let b_port = b.listen(0).unwrap();
+        a.send("127.0.0.1", b_port, msg("/ping", vec![])).unwrap();
+        let got = read_until(&mut b, 1);
+        assert_eq!(got[0].from.port(), a_port);
+    }
+
+    #[test]
+    fn receives_datagrams_larger_than_the_mtu() {
+        let mut state = OscState::default();
+        let port = state.listen(0).unwrap();
+        let args = vec![OscType::Blob(vec![7; 8000])];
+        state
+            .send("127.0.0.1", port, msg("/big", args.clone()))
+            .unwrap();
+        let got = read_until(&mut state, 1);
+        assert_eq!(got[0].message.args, args);
+    }
+
+    #[test]
+    fn invalid_addresses_are_rejected() {
+        let mut state = OscState::default();
+        for addr in ["", "mouse", "/mouse/", "/a b"] {
+            assert!(matches!(
+                state.send("127.0.0.1", 9, msg(addr, vec![])),
+                Err(ProcessingError::OscInvalidAddress(_))
+            ));
+        }
     }
 
     #[test]

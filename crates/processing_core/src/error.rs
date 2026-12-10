@@ -62,6 +62,8 @@ pub enum ProcessingError {
     OscNotListening,
     #[error("OSC receive failed: {0}")]
     OscReceiveFailed(String),
+    #[error("Invalid OSC address {0:?}; addresses look like \"/mouse/x\"")]
+    OscInvalidAddress(String),
     #[error("OSC send failed: {0}")]
     OscSendFailed(String),
     #[error("CUDA error: {0}")]
