@@ -397,7 +397,7 @@ def draw():
 class ImageSample:
     def __init__(self, img, index, y, h):
         self.index = index
-        self.img = img.get(0, int(img.height * y), img.width, int(img.height * h))  # GAP: Image.get(x, y, w, h) returning a sub-image is missing
+        self.img = img.get(0, int(img.height * y), img.width, int(img.height * h))
         self.img.load_pixels()
         color_count = 100
         quality = 1

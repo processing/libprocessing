@@ -1912,6 +1912,15 @@ pub mod processing_py {
         graphics.load_image(image_file)
     }
 
+    /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (image_file))]
+    fn request_image(module: &Bound<'_, PyModule>, image_file: &str) -> PyResult<Image> {
+        let graphics =
+            get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
+        graphics.request_image(image_file)
+    }
+
     /// Draws an image to the screen.
     ///
     /// Optional `d_width`/`d_height` resize on screen; defaults to the image's
