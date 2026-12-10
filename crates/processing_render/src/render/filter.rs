@@ -178,7 +178,12 @@ struct FilterPass {
 }
 
 /// The filter's pipeline for a target of `format`, compiled and ready
-fn prepare(app: &mut App, filter: Entity, format: TextureFormat, size: UVec2) -> Result<FilterPass> {
+fn prepare(
+    app: &mut App,
+    filter: Entity,
+    format: TextureFormat,
+    size: UVec2,
+) -> Result<FilterPass> {
     let (shader, handle, entry, layouts, passes, cached) = {
         let f = app
             .world()
@@ -440,11 +445,7 @@ fn run_image_pass(
         context.draw(&mut pass, &inputs, index, &source, &destination)?;
         let mut encoder =
             render_device.create_command_encoder(&CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_texture(
-            scratch.as_image_copy(),
-            texture.as_image_copy(),
-            extent,
-        );
+        encoder.copy_texture_to_texture(scratch.as_image_copy(), texture.as_image_copy(), extent);
         render_queue.submit(std::iter::once(encoder.finish()));
     }
     Ok(())

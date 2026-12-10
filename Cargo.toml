@@ -70,6 +70,7 @@ processing_cuda = { path = "crates/processing_cuda" }
 processing_pyo3 = { path = "crates/processing_pyo3" }
 processing_render = { path = "crates/processing_render" }
 processing_midi = { path = "crates/processing_midi" }
+processing_osc = { path = "crates/processing_osc" }
 processing_audio = { path = "crates/processing_audio" }
 processing_input = { path = "crates/processing_input" }
 processing_glfw = { path = "crates/processing_glfw" }
@@ -82,6 +83,7 @@ bevy = { workspace = true }
 processing_core = { workspace = true }
 processing_render = { workspace = true }
 processing_midi = { workspace = true }
+processing_osc = { workspace = true }
 processing_audio = { workspace = true }
 processing_input = { workspace = true }
 processing_webcam = { workspace = true, optional = true }
@@ -181,6 +183,10 @@ path = "examples/audio_cube.rs"
 [[example]]
 name = "audio_modular"
 path = "examples/audio_modular.rs"
+
+[[example]]
+name = "osc"
+path = "examples/osc.rs"
 
 [[example]]
 name = "gltf_load"
