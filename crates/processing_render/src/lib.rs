@@ -2843,6 +2843,34 @@ pub fn frame_rate() -> error::Result<f32> {
     app_mut(|app| Ok(app.world_mut().run_system_cached(time::frame_rate).unwrap()))
 }
 
+/// Steps sketch time by `step` per frame instead of following the wall clock; false if it already is stepped.
+pub fn clock_lock(step: std::time::Duration) -> error::Result<bool> {
+    app_mut(|app| {
+        Ok(app
+            .world_mut()
+            .run_system_cached_with(time::lock_clock, step)
+            .unwrap())
+    })
+}
+
+/// Advances a stepped clock by one frame.
+pub fn clock_step() -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut().run_system_cached(time::step_clock).unwrap();
+        Ok(())
+    })
+}
+
+/// Returns sketch time to the wall clock.
+pub fn clock_unlock() -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached(time::unlock_clock)
+            .unwrap();
+        Ok(())
+    })
+}
+
 pub fn delta_time() -> error::Result<f32> {
     app_mut(|app| Ok(app.world_mut().run_system_cached(time::delta_secs).unwrap()))
 }

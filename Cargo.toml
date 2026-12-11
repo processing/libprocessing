@@ -13,6 +13,7 @@ default = ["wayland", "x11"]
 wayland = ["processing_render/wayland"]
 x11 = ["processing_render/x11"]
 webcam = ["dep:processing_webcam"]
+video = ["dep:processing_video"]
 cuda = ["dep:processing_cuda", "processing_cuda/cuda"]
 
 [workspace]
@@ -79,6 +80,7 @@ processing_audio = { path = "crates/processing_audio" }
 processing_input = { path = "crates/processing_input" }
 processing_glfw = { path = "crates/processing_glfw" }
 processing_webcam = { path = "crates/processing_webcam" }
+processing_video = { path = "crates/processing_video" }
 rand = "0.10"
 rand_distr = "0.6"
 
@@ -91,6 +93,7 @@ processing_osc = { workspace = true }
 processing_audio = { workspace = true }
 processing_input = { workspace = true }
 processing_webcam = { workspace = true, optional = true }
+processing_video = { workspace = true, optional = true }
 processing_cuda = { workspace = true, optional = true }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -208,6 +211,11 @@ path = "examples/gltf_load.rs"
 name = "webcam"
 path = "examples/webcam.rs"
 required-features = ["webcam"]
+
+[[example]]
+name = "video"
+path = "examples/video.rs"
+required-features = ["video"]
 
 [[example]]
 name = "stroke_2d"
