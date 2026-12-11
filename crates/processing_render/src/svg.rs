@@ -1,4 +1,5 @@
 use bevy::asset::AssetPath;
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use lyon::math::point;
 use lyon::path::Path;
@@ -9,6 +10,7 @@ use usvg::tiny_skia_path::{PathSegment, Transform as SvgTransform};
 
 use processing_core::error::{ProcessingError, Result};
 
+use crate::render::BATCH_INDEX_STEP;
 use crate::render::mesh_builder::MeshBuilder;
 use crate::render::primitive::empty_mesh;
 
@@ -186,9 +188,15 @@ impl Svg {
         names
     }
 
-    /// The whole document as one mesh, or the element with id `name` and what it contains.
-    pub fn mesh(&self, name: Option<&str>) -> Result<Mesh> {
-        let mut mesh = empty_mesh();
+    /// The whole document, or the element with id `name` and what it contains.
+    pub fn meshes(&self, name: Option<&str>) -> Result<SvgMeshes> {
+        let mut meshes = SvgMeshes {
+            fill: empty_mesh(),
+            stroke: empty_mesh(),
+            unpainted_fill: empty_mesh(),
+            unpainted_stroke: empty_mesh(),
+            layers: 0,
+        };
         let mut found = name.is_none();
         for path in &self.paths {
             if let Some(name) = name
@@ -197,28 +205,66 @@ impl Svg {
                 continue;
             }
             found = true;
-            if path.stroke_first {
-                path.tessellate_stroke(&mut mesh);
-                path.tessellate_fill(&mut mesh);
-            } else {
-                path.tessellate_fill(&mut mesh);
-                path.tessellate_stroke(&mut mesh);
-            }
+            // the strokes draw one layer after the fills
+            let (fill_layer, stroke_layer) = match (path.stroke_first, meshes.layers) {
+                (false, first) => (first, first),
+                (true, first) => (first + 2, first),
+            };
+            meshes.layers += if path.stroke_first { 3 } else { 2 };
+
+            let target = match path.fill {
+                Some(_) => &mut meshes.fill,
+                None => &mut meshes.unpainted_fill,
+            };
+            let first = target.count_vertices();
+            path.tessellate_fill(target);
+            raise(target, first, fill_layer);
+
+            let target = match path.stroke {
+                Some(_) => &mut meshes.stroke,
+                None => &mut meshes.unpainted_stroke,
+            };
+            let first = target.count_vertices();
+            path.tessellate_stroke(target);
+            raise(target, first, stroke_layer);
         }
         match (found, name) {
             (false, Some(name)) => Err(ProcessingError::InvalidArgument(format!(
                 "the SVG has no element with id {name:?}"
             ))),
-            _ => Ok(mesh),
+            _ => Ok(meshes),
         }
+    }
+}
+
+/// An SVG's fills and strokes as triangles, layered in z to keep their drawing order.
+pub struct SvgMeshes {
+    pub fill: Mesh,
+    pub stroke: Mesh,
+    /// white fills for the paths the file does not fill
+    pub unpainted_fill: Mesh,
+    /// white strokes for the paths the file does not stroke
+    pub unpainted_stroke: Mesh,
+    /// the draw layers the meshes span
+    pub layers: u32,
+}
+
+/// Moves the vertices from `first` on to a draw layer.
+fn raise(mesh: &mut Mesh, first: usize, layer: u32) {
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return;
+    };
+    let z = layer as f32 * BATCH_INDEX_STEP;
+    for position in positions.iter_mut().skip(first) {
+        position[2] = z;
     }
 }
 
 impl SvgPath {
     fn tessellate_fill(&self, mesh: &mut Mesh) {
-        let Some((color, rule)) = self.fill else {
-            return;
-        };
+        let (color, rule) = self.fill.unwrap_or((Color::WHITE, FillRule::NonZero));
         let options = FillOptions::default().with_fill_rule(rule);
         let mut builder = MeshBuilder::new(mesh, color);
         FillTessellator::new()
@@ -227,15 +273,18 @@ impl SvgPath {
     }
 
     fn tessellate_stroke(&self, mesh: &mut Mesh) {
-        let Some(stroke) = &self.stroke else {
-            return;
+        let (color, options) = match &self.stroke {
+            Some(stroke) => (
+                stroke.color,
+                StrokeOptions::default()
+                    .with_line_width(stroke.width)
+                    .with_line_cap(stroke.cap)
+                    .with_line_join(stroke.join)
+                    .with_miter_limit(stroke.miter_limit.max(1.0)),
+            ),
+            None => (Color::WHITE, StrokeOptions::default()),
         };
-        let options = StrokeOptions::default()
-            .with_line_width(stroke.width)
-            .with_line_cap(stroke.cap)
-            .with_line_join(stroke.join)
-            .with_miter_limit(stroke.miter_limit.max(1.0));
-        let mut builder = MeshBuilder::new(mesh, stroke.color);
+        let mut builder = MeshBuilder::new(mesh, color);
         StrokeTessellator::new()
             .tessellate_path(&self.outline, &options, &mut builder)
             .unwrap_or_else(|error| debug!("svg path not stroked: {error:?}"));
@@ -295,25 +344,45 @@ mod tests {
     #[test]
     fn an_element_is_picked_by_its_id_or_its_group() {
         let svg = parse(DOCUMENT.as_bytes()).unwrap();
-        let (min, max) = bounds(&svg.mesh(Some("torso")).unwrap());
+        let (min, max) = bounds(&svg.meshes(Some("torso")).unwrap().fill);
         assert_eq!((min.x, min.y, max.x, max.y), (10.0, 10.0, 30.0, 30.0));
-        let (min, max) = bounds(&svg.mesh(Some("body")).unwrap());
-        assert!(min.x == 10.0 && max.x > 60.0);
-        assert!(svg.mesh(Some("nope")).is_err());
-        assert!(svg.mesh(None).unwrap().count_vertices() > 0);
+        let body = svg.meshes(Some("body")).unwrap();
+        assert_eq!(bounds(&body.fill).0.x, 10.0);
+        assert!(bounds(&body.stroke).1.x > 60.0);
+        assert!(svg.meshes(Some("nope")).is_err());
+        assert!(svg.meshes(None).unwrap().fill.count_vertices() > 0);
     }
 
     #[test]
     fn a_transform_moves_the_path() {
         let svg = parse(DOCUMENT.as_bytes()).unwrap();
-        let (min, max) = bounds(&svg.mesh(Some("mark")).unwrap());
+        let (min, max) = bounds(&svg.meshes(Some("mark")).unwrap().fill);
         assert_eq!((min.x, max.x), (65.0, 95.0));
+    }
+
+    #[test]
+    fn each_path_takes_a_fill_layer_and_a_stroke_layer() {
+        let document = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+            <rect width="4" height="4" fill="#ff0000" stroke="#000000"/>
+            <rect width="4" height="4" fill="#00ff00"/>
+            <rect width="4" height="4" fill="#0000ff" stroke="#000000"/>
+        </svg>"##;
+        let meshes = parse(document.as_bytes()).unwrap().meshes(None).unwrap();
+        assert_eq!(meshes.layers, 6);
+        let step = BATCH_INDEX_STEP;
+        let (low, high) = bounds(&meshes.fill);
+        assert_eq!((low.z, high.z), (0.0, 4.0 * step));
+        let (low, high) = bounds(&meshes.stroke);
+        assert_eq!((low.z, high.z), (0.0, 4.0 * step));
+        let (low, high) = bounds(&meshes.unpainted_stroke);
+        assert_eq!((low.z, high.z), (2.0 * step, 2.0 * step));
+        assert_eq!(meshes.unpainted_fill.count_vertices(), 0);
     }
 
     #[test]
     fn group_opacity_reaches_the_colors() {
         let svg = parse(DOCUMENT.as_bytes()).unwrap();
-        let mesh = svg.mesh(Some("torso")).unwrap();
+        let mesh = svg.meshes(Some("torso")).unwrap().fill;
         let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
             mesh.attribute(Mesh::ATTRIBUTE_COLOR)
         else {

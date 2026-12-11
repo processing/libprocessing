@@ -33,11 +33,13 @@ def draw():
 
     # Set our own coloring
     fill(0.0, 0.2, 0.4)
+    no_stroke()
     # Draw a single state
     draw_geometry(michigan, -600, -180)  # Wolverines!
 
     # Set our own coloring
     fill(0.6, 0.0, 0.0)
+    no_stroke()
     # Draw a single state
     draw_geometry(ohio, -600, -180)  # Buckeyes!
 

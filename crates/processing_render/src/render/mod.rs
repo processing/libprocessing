@@ -1199,6 +1199,7 @@ pub fn flush_draw_commands(
                         MeshPaint::Lines
                     };
 
+                    let first_layer = batch.draw_index;
                     draw_mesh3d(
                         &mut res,
                         &mut batch,
@@ -1215,6 +1216,26 @@ pub fn flush_draw_commands(
                         },
                         &p_material_handles,
                     );
+                    if let Some(strokes) = &geometry.strokes {
+                        batch.draw_index = first_layer + 1;
+                        draw_mesh3d(
+                            &mut res,
+                            &mut batch,
+                            &state,
+                            &mut draws,
+                            Mesh3dDraw {
+                                mesh: strokes.mesh.clone(),
+                                translucent: strokes.translucent,
+                                local: node_transform.map(|nt| nt.0),
+                                paint: MeshPaint::Strokes {
+                                    colored: strokes.colored,
+                                },
+                                hairline: false,
+                            },
+                            &p_material_handles,
+                        );
+                    }
+                    batch.draw_index = batch.draw_index.max(first_layer + geometry.layers);
                     if let Some(lines) = &geometry.lines {
                         draw_recorded_lines(
                             &mut res,
@@ -2427,6 +2448,8 @@ enum MeshPaint {
     Surface { edges: Option<WireframeTopology> },
     /// lines and points take the stroke color
     Lines,
+    /// stroke triangles in their own colors, or in the stroke color
+    Strokes { colored: bool },
 }
 
 /// A white opaque fill as a mesh tag.
@@ -2520,6 +2543,10 @@ fn draw_mesh3d(
             (color, edges.zip(state.style.stroke()))
         }
         MeshPaint::Lines => (state.style.stroke().map(|(color, _)| color), None),
+        MeshPaint::Strokes { colored: true } => (Some(Color::WHITE), None),
+        MeshPaint::Strokes { colored: false } => {
+            (state.style.stroke().map(|(color, _)| color), None)
+        }
     };
     if color.is_none() && stroke.is_none() {
         return;
@@ -2695,8 +2722,13 @@ fn record_mesh3d(
         _ => Vec::new(),
     };
 
-    if let MeshPaint::Surface { .. } = draw.paint
-        && let Some(fill) = state.style.fill.color()
+    let tint = match draw.paint {
+        MeshPaint::Surface { .. } => state.style.fill.color(),
+        MeshPaint::Strokes { colored: true } => Some(Color::WHITE),
+        MeshPaint::Strokes { colored: false } => state.style.stroke().map(|(color, _)| color),
+        MeshPaint::Lines => None,
+    };
+    if let Some(fill) = tint
         && !triangles.is_empty()
     {
         let fill = fill.to_linear().to_f32_array();
@@ -2738,7 +2770,7 @@ fn record_mesh3d(
         (MeshPaint::Surface { edges: Some(edges) }, _) => {
             surface_edges(&triangles, *edges == WireframeTopology::Quads)
         }
-        (MeshPaint::Surface { edges: None }, _) => Vec::new(),
+        (MeshPaint::Surface { edges: None } | MeshPaint::Strokes { .. }, _) => Vec::new(),
         (MeshPaint::Lines, PrimitiveTopology::LineList) => indices.as_chunks::<2>().0.to_vec(),
         (MeshPaint::Lines, PrimitiveTopology::LineStrip) => {
             indices.windows(2).map(|w| [w[0], w[1]]).collect()
@@ -2882,6 +2914,9 @@ fn finish_recording(
                 // the recorded strokes are the outline
                 geometry.edges = Edges::None;
                 geometry.lines = lines;
+                geometry.strokes = None;
+                geometry.layers = 1;
+                geometry.unpainted = None;
             }
         });
 }

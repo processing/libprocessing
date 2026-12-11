@@ -2942,26 +2942,39 @@ pub fn svg_names(entity: Entity) -> error::Result<Vec<String>> {
 
 /// A geometry of the whole document, or of the element with id `name`.
 pub fn svg_geometry(entity: Entity, name: Option<&str>) -> error::Result<Entity> {
-    let mesh = app_mut(|app| {
+    let meshes = app_mut(|app| {
         app.world()
             .get::<svg::Svg>(entity)
             .ok_or(error::ProcessingError::InvalidEntity)?
-            .mesh(name)
+            .meshes(name)
     })?;
-    let translucent = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+    let translucent = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
         Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) => {
             colors.iter().any(|color| color[3] < 1.0)
         }
         _ => false,
     };
+    let fill_translucent = translucent(&meshes.fill);
+    let stroke_translucent = translucent(&meshes.stroke);
+    let stroked = meshes.stroke.count_vertices() > 0;
     let page = Vec2::from(svg_size(entity)?);
-    let geometry = geometry_create_from_mesh(mesh)?;
+    let geometry = geometry_create_from_mesh(meshes.fill)?;
     app_mut(|app| {
+        let strokes = stroked.then(|| geometry::StrokeMesh {
+            mesh: app
+                .world_mut()
+                .resource_mut::<Assets<Mesh>>()
+                .add(meshes.stroke),
+            translucent: stroke_translucent,
+            colored: true,
+        });
         if let Some(mut geometry) = app.world_mut().get_mut::<geometry::Geometry>(geometry) {
-            geometry.translucent = translucent;
-            // the strokes are in the mesh
+            geometry.translucent = fill_translucent;
             geometry.edges = geometry::Edges::None;
             geometry.size = Some(page);
+            geometry.strokes = strokes;
+            geometry.layers = meshes.layers.max(1);
+            geometry.unpainted = Some(Box::new((meshes.unpainted_fill, meshes.unpainted_stroke)));
         }
         Ok(geometry)
     })

@@ -75,7 +75,6 @@ def draw():
         translate(x, y)
         rotate(radians(angle))
         if line_module is not None:
-            fill(col)
             draw_geometry(line_module, 0, 0, line_module_size, line_module_size)
         else:
             line(0, 0, line_module_size, line_module_size)

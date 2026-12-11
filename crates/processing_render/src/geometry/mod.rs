@@ -138,11 +138,25 @@ pub struct Geometry {
     pub size: Option<Vec2>,
     /// strokes recorded with the geometry
     pub lines: Option<RecordedLines>,
+    /// strokes stored as triangles
+    pub strokes: Option<StrokeMesh>,
+    /// the draw layers its meshes span
+    pub layers: u32,
+    /// fills and strokes its file left out, added once the colors are cleared
+    pub unpainted: Option<Box<(Mesh, Mesh)>>,
 }
 
 /// On a graphics whose draws are being recorded into this geometry.
 #[derive(Component)]
 pub struct RecordingInto(pub Entity);
+
+/// Strokes as triangles, drawn in their own colors until those are cleared, then in the stroke color.
+#[derive(Clone)]
+pub struct StrokeMesh {
+    pub mesh: Handle<Mesh>,
+    pub translucent: bool,
+    pub colored: bool,
+}
 
 /// Stroke segments stored with a geometry: the opaque and the translucent ones.
 #[derive(Clone, Default)]
@@ -167,6 +181,9 @@ impl Geometry {
             topology: Topology::default(),
             size: None,
             lines: None,
+            strokes: None,
+            layers: 1,
+            unpainted: None,
         }
     }
 
@@ -544,6 +561,9 @@ pub fn destroy(
         .map_err(|_| ProcessingError::GeometryNotFound)?;
 
     meshes.remove(&geometry.handle);
+    if let Some(strokes) = &geometry.strokes {
+        meshes.remove(&strokes.mesh);
+    }
     commands.entity(entity).despawn();
     Ok(())
 }
@@ -620,6 +640,34 @@ pub fn clear_colors(
         colors.fill([1.0; 4]);
     }
     geometry.translucent = false;
+    let unpainted = geometry.unpainted.take();
+    if let Some(unpainted) = &unpainted
+        && let Err(error) = mesh.merge(&unpainted.0)
+    {
+        debug!("unpainted fills not added: {error}");
+    }
+    if let Some(strokes) = &mut geometry.strokes {
+        if let Some(mesh) = meshes.get_mut(&strokes.mesh).map(|m| m.into_inner()) {
+            if let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
+            {
+                colors.fill([1.0; 4]);
+            }
+            if let Some(unpainted) = &unpainted
+                && let Err(error) = mesh.merge(&unpainted.1)
+            {
+                debug!("unpainted strokes not added: {error}");
+            }
+        }
+        strokes.translucent = false;
+        strokes.colored = false;
+    } else if let Some(unpainted) = unpainted {
+        geometry.strokes = Some(StrokeMesh {
+            mesh: meshes.add(unpainted.1),
+            translucent: false,
+            colored: false,
+        });
+    }
     Ok(())
 }
 

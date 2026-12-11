@@ -3,8 +3,8 @@
 #
 # Shapes are loaded with style information that tells them how
 # to draw (e.g. color, stroke weight). The clear_colors()
-# method of Geometry removes the colors so that fill() alone
-# changes the SVGs color. The colors cannot be turned back on,
+# method of Geometry removes the colors so that fill() and
+# stroke() change the SVGs color. The colors cannot be turned back on,
 # so the file is read into two geometries: one keeps its styles.
 from processing_py import *
 
@@ -28,7 +28,8 @@ def draw():
     background(0.4)
 
     # Draw left bot
-    fill(0.0, 0.4, 0.6)  # Set the SVG color to blue
+    fill(0.0, 0.4, 0.6)  # Set the SVG fill to blue
+    stroke(255)  # Set the SVG stroke to white
     draw_geometry(plain_bot, 20, 25, 300, 300)
 
     # Draw right bot
