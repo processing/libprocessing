@@ -1,5 +1,8 @@
+use std::time::Duration;
+
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use bevy::time::Time;
+use bevy::time::{Time, TimeUpdateStrategy};
 
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct ProcessingFrame(pub u32);
@@ -83,4 +86,47 @@ pub fn delta_secs(frame_time: Res<ProcessingFrameTime>) -> f32 {
 
 pub fn elapsed_secs(time: Option<Res<Time>>) -> f32 {
     time.map(|t| t.elapsed_secs()).unwrap_or(0.0)
+}
+
+/// Sketch time stepped by a fixed amount per frame instead of following the wall clock.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct SteppedClock {
+    now: Instant,
+    step: Duration,
+}
+
+/// Starts stepping time by `step` per [`step_clock`]; a clock already stepped keeps its step.
+pub fn lock_clock(
+    In(step): In<Duration>,
+    mut commands: Commands,
+    clock: Option<Res<SteppedClock>>,
+    strategy: Option<Res<TimeUpdateStrategy>>,
+) -> bool {
+    let manual = matches!(
+        strategy.as_deref(),
+        Some(TimeUpdateStrategy::ManualInstant(_) | TimeUpdateStrategy::ManualDuration(_))
+    );
+    if clock.is_some() || manual {
+        return false;
+    }
+    let now = Instant::now();
+    commands.insert_resource(SteppedClock { now, step });
+    commands.insert_resource(TimeUpdateStrategy::ManualInstant(now));
+    true
+}
+
+pub fn step_clock(mut commands: Commands, clock: Option<ResMut<SteppedClock>>) {
+    let Some(mut clock) = clock else {
+        return;
+    };
+    let step = clock.step;
+    clock.now += step;
+    commands.insert_resource(TimeUpdateStrategy::ManualInstant(clock.now));
+}
+
+pub fn unlock_clock(mut commands: Commands, clock: Option<Res<SteppedClock>>) {
+    if clock.is_some() {
+        commands.remove_resource::<SteppedClock>();
+        commands.insert_resource(TimeUpdateStrategy::Automatic);
+    }
 }

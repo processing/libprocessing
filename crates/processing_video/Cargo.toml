@@ -1,0 +1,19 @@
+[package]
+name = "processing_video"
+version = "0.4.0"
+edition = "2024"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+nannou_video = { git = "https://github.com/tychedelia/nannou", branch = "bevy-020" }
+processing_core = { workspace = true }
+processing_render = { workspace = true }
+thiserror = "2"
+video-rs = "0.11"
+
+[dev-dependencies]
+tempfile = "3"

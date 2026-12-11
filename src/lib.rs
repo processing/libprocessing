@@ -89,6 +89,9 @@ fn create_app(config: Config) -> App {
     #[cfg(feature = "webcam")]
     app.add_plugins(processing_webcam::WebcamPlugin);
 
+    #[cfg(feature = "video")]
+    app.add_plugins(processing_video::NannouVideoPlugin);
+
     app
 }
 

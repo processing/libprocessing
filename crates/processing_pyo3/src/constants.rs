@@ -36,6 +36,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ERODE", crate::filter::ERODE_U8)?;
     m.add("DILATE", crate::filter::DILATE_U8)?;
 
+    #[cfg(feature = "video")]
+    {
+        m.add("H264", crate::video::H264)?;
+        m.add("HEVC", crate::video::HEVC)?;
+    }
+
     add!(m, LEFT, RIGHT);
     // text align (LEFT/RIGHT/CENTER above), style, and wrap constants
     add!(m, TOP, BOTTOM, BASELINE);

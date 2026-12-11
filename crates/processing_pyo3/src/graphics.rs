@@ -757,8 +757,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ImageRef {
                 graphics: None,
             });
         }
+        #[cfg(feature = "video")]
+        if let Ok(video) = ob.extract::<PyRef<crate::video::Video>>() {
+            return Ok(ImageRef {
+                entity: video.image_entity()?,
+                graphics: None,
+            });
+        }
         Err(pyo3::exceptions::PyTypeError::new_err(
-            "expected an Image, Graphics or Webcam",
+            "expected an Image, Graphics, Webcam or Video",
         ))
     }
 }
@@ -3201,7 +3208,38 @@ impl Graphics {
     }
 
     pub fn end_draw(&self) -> PyResult<()> {
-        graphics_end_draw(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+        graphics_end_draw(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        #[cfg(feature = "video")]
+        processing_video::record_capture(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(())
+    }
+
+    /// Records this graphics to a video file, one frame each time it finishes drawing.
+    #[cfg(feature = "video")]
+    #[pyo3(signature = (path, *, fps=None, codec=crate::video::H264, hardware=false, crf=None, bitrate=None, realtime=false))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_record(
+        &self,
+        path: &str,
+        fps: Option<f64>,
+        codec: u8,
+        hardware: bool,
+        crf: Option<u8>,
+        bitrate: Option<u64>,
+        realtime: bool,
+    ) -> PyResult<()> {
+        let settings = crate::video::record_settings(fps, codec, hardware, crf, bitrate, realtime)?;
+        processing_video::record_begin(self.entity, path, settings)
+            .map(|_| ())
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Finishes the recording and returns the number of frames in the file.
+    #[cfg(feature = "video")]
+    pub fn end_record(&self) -> PyResult<u64> {
+        processing_video::record_end(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn mode_3d(&self) -> PyResult<()> {
@@ -3623,6 +3661,15 @@ impl Graphics {
     pub fn update_from(&self, obj: &Bound<'_, pyo3::PyAny>) -> PyResult<()> {
         cuda_import_from_interface(self.entity, obj)
     }
+}
+
+/// The sketch's own graphics, which the global drawing functions draw to.
+#[cfg(feature = "video")]
+pub(crate) fn main_graphics(py: Python<'_>) -> PyResult<Entity> {
+    let module = PyModule::import(py, "processing_py.processing_py")?;
+    get_graphics(&module)?
+        .map(|graphics| graphics.entity)
+        .ok_or_else(|| PyRuntimeError::new_err("call size() first"))
 }
 
 pub fn get_graphics<'py>(module: &Bound<'py, PyModule>) -> PyResult<Option<PyRef<'py, Graphics>>> {
