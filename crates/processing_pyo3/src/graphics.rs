@@ -3541,6 +3541,12 @@ impl Graphics {
         input::mouse_is_pressed()
     }
 
+    /// Whether the mouse is over the window.
+    #[getter]
+    fn mouse_inside(&self) -> PyResult<bool> {
+        input::mouse_inside(self.surface.entity)
+    }
+
     #[getter]
     fn mouse_button(&self) -> PyResult<Option<String>> {
         input::mouse_button()
