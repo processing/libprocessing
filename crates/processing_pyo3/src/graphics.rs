@@ -1247,7 +1247,9 @@ impl Graphics {
             Some(ctx) => ctx,
             None => start_context(asset_path, log_level)?,
         };
-        glfw_ctx.open_window(width, height, transparent);
+        glfw_ctx
+            .open_window(width, height, transparent)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
 
         let surface = glfw_ctx
             .create_surface(width, height, transparent)

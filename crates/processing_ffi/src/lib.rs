@@ -4411,14 +4411,13 @@ pub extern "C" fn processing_input_key(surface_id: u64, key_code: u32, pressed: 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn processing_input_char(surface_id: u64, key_code: u32, codepoint: u32) {
+pub extern "C" fn processing_input_char(codepoint: u32) {
     error::clear_error();
     error::check(|| {
-        let kc = key_code_from_u32(key_code)?;
         let ch = char::from_u32(codepoint).ok_or_else(|| {
             ProcessingError::InvalidArgument(format!("invalid codepoint: {codepoint}"))
         })?;
-        input_set_char(Entity::from_bits(surface_id), kc, ch)
+        input_set_char(ch)
     });
 }
 

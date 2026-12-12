@@ -3065,14 +3065,12 @@ pub fn js_input_key(surface_id: BigInt, key_code: u32, pressed: bool) -> Result<
 }
 
 #[napi(js_name = "inputChar")]
-pub fn js_input_char(surface_id: BigInt, key_code: u32, codepoint: u32) -> Result<()> {
-    let surface = ent(surface_id);
+pub fn js_input_char(codepoint: u32) -> Result<()> {
     check((|| {
-        let kc = key_code_from_u32(key_code)?;
         let ch = char::from_u32(codepoint).ok_or_else(|| {
             ProcessingError::InvalidArgument(format!("invalid codepoint: {codepoint}"))
         })?;
-        input_set_char(surface, kc, ch)
+        input_set_char(ch)
     })())
 }
 

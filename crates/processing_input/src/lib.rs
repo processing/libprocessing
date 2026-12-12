@@ -16,7 +16,7 @@ use processing_core::app_mut;
 use processing_core::error;
 
 pub use keys::{key_code_from_u32, key_code_to_u32};
-pub use state::{CursorHover, CursorPosition, LastKey, LastMouseButton};
+pub use state::{CursorHover, CursorPosition, KeyEvent, LastKey, LastMouseButton};
 
 pub struct InputPlugin;
 
@@ -29,7 +29,8 @@ fn flushing(flushing: Res<InputFlushing>) -> bool {
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LastKey>()
+        app.add_message::<KeyEvent>()
+            .init_resource::<LastKey>()
             .init_resource::<LastMouseButton>()
             .init_resource::<InputFlushing>()
             .configure_sets(First, TimeSystems.run_if(not(flushing)))
@@ -113,7 +114,8 @@ pub fn input_set_scroll(surface: Entity, x: f32, y: f32) -> error::Result<()> {
 
 pub fn input_set_key(surface: Entity, key_code: KeyCode, pressed: bool) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut().write_message(KeyboardInput {
+        let world = app.world_mut();
+        world.write_message(KeyboardInput {
             key_code,
             logical_key: Key::Unidentified(NativeKey::Unidentified),
             state: if pressed {
@@ -125,21 +127,20 @@ pub fn input_set_key(surface: Entity, key_code: KeyCode, pressed: bool) -> error
             repeat: false,
             window: surface,
         });
+        world.write_message(if pressed {
+            KeyEvent::Pressed(key_code)
+        } else {
+            KeyEvent::Released(key_code)
+        });
         Ok(())
     })
 }
 
-pub fn input_set_char(surface: Entity, key_code: KeyCode, character: char) -> error::Result<()> {
+/// Reports the text typed, after the key press that produced it if there was one.
+pub fn input_set_char(character: char) -> error::Result<()> {
     app_mut(|app| {
-        let text = String::from(character);
-        app.world_mut().write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Character(text.clone().into()),
-            state: ButtonState::Pressed,
-            text: Some(text.into()),
-            repeat: false,
-            window: surface,
-        });
+        app.world_mut()
+            .write_message(KeyEvent::Character(character));
         Ok(())
     })
 }
