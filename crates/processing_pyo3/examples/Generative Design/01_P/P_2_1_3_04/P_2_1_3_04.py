@@ -115,9 +115,9 @@ def key_released():
     if key == "3":
         draw_mode = 3
 
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         tile_count_y = max(tile_count_y - 1, 1)
-    if key_code == UP:
+    if key_code == UP_ARROW:
         tile_count_y += 1
     if key_code == LEFT_ARROW:
         tile_count_x = max(tile_count_x - 1, 1)

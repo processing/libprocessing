@@ -237,8 +237,8 @@ pub const TAB: u32 = 258;
 pub const BACKSPACE: u32 = 259;
 pub const INSERT: u32 = 260;
 pub const DELETE: u32 = 261;
-pub const UP: u32 = 265;
-pub const DOWN: u32 = 264;
+pub const UP_ARROW: u32 = 265;
+pub const DOWN_ARROW: u32 = 264;
 pub const LEFT_ARROW: u32 = 263;
 pub const RIGHT_ARROW: u32 = 262;
 pub const PAGE_UP: u32 = 266;
@@ -246,10 +246,17 @@ pub const PAGE_DOWN: u32 = 267;
 pub const HOME: u32 = 268;
 pub const END: u32 = 269;
 
-pub const SHIFT: u32 = 340;
-pub const CONTROL: u32 = 341;
-pub const ALT: u32 = 342;
-pub const SUPER: u32 = 343;
+// either side; `key_code` reports these for both
+pub const SHIFT: u32 = 16;
+pub const CONTROL: u32 = 17;
+pub const ALT: u32 = 18;
+pub const SUPER: u32 = 157;
+
+// one side, for `key_is_down`
+pub const SHIFT_LEFT: u32 = 340;
+pub const CONTROL_LEFT: u32 = 341;
+pub const ALT_LEFT: u32 = 342;
+pub const SUPER_LEFT: u32 = 343;
 
 pub const F1: u32 = 290;
 pub const F2: u32 = 291;

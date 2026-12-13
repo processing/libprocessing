@@ -2007,6 +2007,10 @@ pub const PROCESSING_KEY_NUMPAD_SUBTRACT: u32 = 333;
 pub const PROCESSING_KEY_NUMPAD_ADD: u32 = 334;
 pub const PROCESSING_KEY_NUMPAD_ENTER: u32 = 335;
 pub const PROCESSING_KEY_NUMPAD_EQUAL: u32 = 336;
+pub const PROCESSING_KEY_SHIFT: u32 = 16;
+pub const PROCESSING_KEY_CONTROL: u32 = 17;
+pub const PROCESSING_KEY_ALT: u32 = 18;
+pub const PROCESSING_KEY_SUPER: u32 = 157;
 pub const PROCESSING_KEY_SHIFT_LEFT: u32 = 340;
 pub const PROCESSING_KEY_CONTROL_LEFT: u32 = 341;
 pub const PROCESSING_KEY_ALT_LEFT: u32 = 342;
@@ -2139,18 +2143,12 @@ pub fn js_key_is_pressed() -> Result<bool, JsValue> {
 
 #[wasm_bindgen(js_name = "keyIsDown")]
 pub fn js_key_is_down(key_code: u32) -> Result<bool, JsValue> {
-    check((|| {
-        let kc = key_code_from_u32(key_code)?;
-        input_key_is_down(kc)
-    })())
+    check((|| input_code_is_down(key_code))())
 }
 
 #[wasm_bindgen(js_name = "keyJustPressed")]
 pub fn js_key_just_pressed(key_code: u32) -> Result<bool, JsValue> {
-    check((|| {
-        let kc = key_code_from_u32(key_code)?;
-        input_key_just_pressed(kc)
-    })())
+    check((|| input_code_just_pressed(key_code))())
 }
 
 #[wasm_bindgen(js_name = "key")]

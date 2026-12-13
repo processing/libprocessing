@@ -201,9 +201,9 @@ def key_pressed():
             text_typed += key
 
     # zoom
-    if key_code == UP:
+    if key_code == UP_ARROW:
         zoom += 0.05
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         zoom -= 0.05
 
 

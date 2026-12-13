@@ -236,9 +236,9 @@ def key_pressed():
         shapes = []
         new_shape = None
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         line_length += 2
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         line_length -= 2
     if key_code == LEFT_ARROW:
         gravity -= 0.001

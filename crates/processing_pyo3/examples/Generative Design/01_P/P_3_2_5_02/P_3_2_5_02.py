@@ -825,11 +825,11 @@ def key_pressed():
         if ani_letters.draw_mode > 3:
             ani_letters.draw_mode = 1
     # change the number of steps in the animation
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         ani_letters.ani_steps -= 1
         if ani_letters.ani_steps < 4:
             ani_letters.ani_steps = 4
-    if key_code == UP:
+    if key_code == UP_ARROW:
         ani_letters.ani_steps += 1
 
     # change between ellipses and rect

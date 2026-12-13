@@ -440,11 +440,11 @@ def key_pressed():
         if my_animated_text.draw_mode > 8:
             my_animated_text.draw_mode = 1
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         my_animated_text.point_density -= 1
         if my_animated_text.point_density < 2:
             my_animated_text.point_density = 2
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         my_animated_text.point_density += 1
 
 

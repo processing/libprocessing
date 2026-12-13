@@ -511,9 +511,9 @@ def key_pressed():
         node_radius /= 1.5
     if key_code == RIGHT_ARROW:
         node_radius *= 1.5
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         node_strength /= 1.5
-    if key_code == UP:
+    if key_code == UP_ARROW:
         node_strength *= 1.5
     print("nodeRadius: " + str(node_radius) + ", " + "nodeStrength: " + str(node_strength))
 

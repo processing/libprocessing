@@ -166,9 +166,9 @@ def key_pressed():
     if key_code == LEFT_ARROW:
         pen_count = max(1, pen_count - 1)
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         line_width += 1
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         line_width = max(1, line_width - 1)
 
     if key == "1":

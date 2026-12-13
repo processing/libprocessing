@@ -150,9 +150,9 @@ def mouse_pressed():
 
 def key_pressed():
     global step_size
-    if key_code == UP:
+    if key_code == UP_ARROW:
         step_size += 1
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         step_size -= 1
     step_size = max(step_size, 1)
     print("stepSize: " + str(step_size))

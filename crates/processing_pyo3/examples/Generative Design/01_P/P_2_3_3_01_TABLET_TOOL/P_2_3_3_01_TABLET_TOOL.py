@@ -194,9 +194,9 @@ def key_released():
 def key_pressed():
     global angle_distortion
     # angle_distortion ctrls arrowkeys up/down
-    if key_code == UP:
+    if key_code == UP_ARROW:
         angle_distortion += 0.1
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         angle_distortion -= 0.1
 
 

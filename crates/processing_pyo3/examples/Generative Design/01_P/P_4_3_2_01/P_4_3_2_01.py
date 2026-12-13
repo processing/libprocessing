@@ -124,9 +124,9 @@ def key_released():
 def key_pressed():
     global font_size_max, font_size_min
     # change fontSizeMax with arrowkeys up/down
-    if key_code == UP:
+    if key_code == UP_ARROW:
         font_size_max += 2
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         font_size_max -= 2
     # change fontSizeMin with arrowkeys left/right
     if key_code == RIGHT_ARROW:

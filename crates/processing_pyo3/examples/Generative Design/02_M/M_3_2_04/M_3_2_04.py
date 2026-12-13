@@ -117,10 +117,10 @@ def key_pressed():
     if key_code == RIGHT_ARROW:
         u_min += 0.1
         u_max += 0.1
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         v_min -= 0.1
         v_max -= 0.1
-    if key_code == UP:
+    if key_code == UP_ARROW:
         v_min += 0.1
         v_max += 0.1
 

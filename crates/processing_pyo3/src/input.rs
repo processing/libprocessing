@@ -69,14 +69,13 @@ pub fn key_is_pressed() -> PyResult<bool> {
 }
 
 pub fn key_is_down(key_code: u32) -> PyResult<bool> {
-    let kc = key_code_from_u32(key_code).map_err(|e| PyValueError::new_err(format!("{e}")))?;
-    processing::prelude::input_key_is_down(kc).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    processing::prelude::input_code_is_down(key_code)
+        .map_err(|e| PyValueError::new_err(format!("{e}")))
 }
 
 pub fn key_just_pressed(key_code: u32) -> PyResult<bool> {
-    let kc = key_code_from_u32(key_code).map_err(|e| PyValueError::new_err(format!("{e}")))?;
-    processing::prelude::input_key_just_pressed(kc)
-        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    processing::prelude::input_code_just_pressed(key_code)
+        .map_err(|e| PyValueError::new_err(format!("{e}")))
 }
 
 pub fn key() -> PyResult<Option<String>> {

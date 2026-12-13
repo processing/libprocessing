@@ -136,10 +136,10 @@ def key_released():
     if key_code == RIGHT_ARROW:
         density /= 1.25
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         font_size *= 1.1
         create_letters()
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         font_size /= 1.1
         create_letters()
 

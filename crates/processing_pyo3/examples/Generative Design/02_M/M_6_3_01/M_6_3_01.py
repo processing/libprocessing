@@ -857,9 +857,9 @@ def encode_url(url):
 
 def key_pressed():
     global zoom
-    if key_code == UP:
+    if key_code == UP_ARROW:
         zoom *= 1.05
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         zoom /= 1.05
     zoom = constrain(zoom, 0.05, 1)
 

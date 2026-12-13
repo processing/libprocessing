@@ -143,9 +143,9 @@ def key_pressed():
     if key_code == LEFT_ARROW:
         smoothness -= density
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         shape_height += density
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         shape_height -= density
 
 

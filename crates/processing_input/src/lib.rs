@@ -15,7 +15,7 @@ use bevy::window::{CursorMoved, WindowResized};
 use processing_core::app_mut;
 use processing_core::error;
 
-pub use keys::{key_code_from_u32, key_code_to_u32};
+pub use keys::{key_code_from_u32, key_code_to_u32, keys_from_u32};
 pub use state::{CursorHover, CursorPosition, KeyEvent, LastKey, LastMouseButton};
 
 pub struct InputPlugin;
@@ -360,6 +360,24 @@ pub fn input_key_just_pressed(key_code: KeyCode) -> error::Result<bool> {
             .world()
             .resource::<ButtonInput<KeyCode>>()
             .just_pressed(key_code))
+    })
+}
+
+/// Whether the key with this code is down; an either-side modifier code is down when either key is.
+pub fn input_code_is_down(code: u32) -> error::Result<bool> {
+    let (key, other) = keys::keys_from_u32(code)?;
+    app_mut(|app| {
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        Ok(keys.pressed(key) || other.is_some_and(|other| keys.pressed(other)))
+    })
+}
+
+/// Whether the key with this code went down this frame.
+pub fn input_code_just_pressed(code: u32) -> error::Result<bool> {
+    let (key, other) = keys::keys_from_u32(code)?;
+    app_mut(|app| {
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        Ok(keys.just_pressed(key) || other.is_some_and(|other| keys.just_pressed(other)))
     })
 }
 

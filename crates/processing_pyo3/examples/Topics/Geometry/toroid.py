@@ -140,10 +140,10 @@ def key_pressed():
     global pts, segments, lathe_radius, radius, is_wire_frame, is_helix
     if key is None:
         # pts
-        if key_code == UP:
+        if key_code == UP_ARROW:
             if pts < 40:
                 pts += 1
-        elif key_code == DOWN:
+        elif key_code == DOWN_ARROW:
             if pts > 3:
                 pts -= 1
         # extrusion length

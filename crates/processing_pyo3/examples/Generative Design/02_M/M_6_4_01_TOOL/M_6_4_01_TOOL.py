@@ -1300,9 +1300,9 @@ def key_pressed():
         if key == "2":
             draw_fish_eyed = not draw_fish_eyed
 
-        if key_code == UP:
+        if key_code == UP_ARROW:
             zoom += 0.05
-        if key_code == DOWN:
+        if key_code == DOWN_ARROW:
             zoom -= 0.05
         zoom = max(zoom, 0.1)
 

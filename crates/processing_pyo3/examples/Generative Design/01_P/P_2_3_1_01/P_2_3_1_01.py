@@ -101,9 +101,9 @@ def key_released():
 
 def key_pressed():
     global line_length, angle_speed
-    if key_code == UP:
+    if key_code == UP_ARROW:
         line_length += 5
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         line_length -= 5
     if key_code == LEFT_ARROW:
         angle_speed -= 0.5
