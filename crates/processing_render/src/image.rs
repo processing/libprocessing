@@ -664,6 +664,31 @@ pub fn check_loaded(world: &World, entity: Entity) -> ProcessingResult<()> {
     }
 }
 
+pub fn proportional_size(
+    width: u32,
+    height: u32,
+    requested: Extent3d,
+) -> ProcessingResult<Extent3d> {
+    let scaled = |side: u32, to: u32, from: u32| {
+        ((side as f32 * to as f32 / from.max(1) as f32).round() as u32).max(1)
+    };
+    let (width, height) = match (requested.width, requested.height) {
+        (0, 0) => {
+            return Err(ProcessingError::InvalidArgument(
+                "an image cannot be resized to 0 by 0".to_string(),
+            ));
+        }
+        (0, new_height) => (scaled(width, new_height, height), new_height),
+        (new_width, 0) => (new_width, scaled(height, new_width, width)),
+        size => size,
+    };
+    Ok(Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    })
+}
+
 /// Scales on the GPU with bilinear filtering, halving first so a large shrink averages
 /// every source texel; the asset handle is kept, so materials holding it see the new size
 pub fn resize(app: &mut App, entity: Entity, new_size: Extent3d) -> ProcessingResult<()> {
@@ -1506,4 +1531,38 @@ fn gpu_image(app: &mut App, entity: Entity) -> ProcessingResult<&GpuImage> {
         .get(&handle)
         .ok_or(ProcessingError::ImageNotFound)?;
     Ok(gpu_image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extent(width: u32, height: u32) -> Extent3d {
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        }
+    }
+
+    #[test]
+    fn a_zero_side_keeps_proportions() {
+        assert_eq!(
+            proportional_size(200, 100, extent(50, 0)).unwrap(),
+            extent(50, 25)
+        );
+        assert_eq!(
+            proportional_size(200, 100, extent(0, 50)).unwrap(),
+            extent(100, 50)
+        );
+        assert_eq!(
+            proportional_size(200, 1, extent(10, 0)).unwrap(),
+            extent(10, 1)
+        );
+    }
+
+    #[test]
+    fn zero_by_zero_is_rejected() {
+        assert!(proportional_size(200, 100, extent(0, 0)).is_err());
+    }
 }

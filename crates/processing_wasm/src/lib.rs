@@ -1308,6 +1308,11 @@ pub fn js_transform_reset(entity_id: u64) -> Result<(), JsValue> {
     check(transform_reset(entity))
 }
 
+pub const PROCESSING_ARC_DEFAULT: u8 = 0;
+pub const PROCESSING_ARC_OPEN: u8 = 1;
+pub const PROCESSING_ARC_CHORD: u8 = 2;
+pub const PROCESSING_ARC_PIE: u8 = 3;
+
 pub const PROCESSING_ATTR_FORMAT_FLOAT: u8 = 1;
 pub const PROCESSING_ATTR_FORMAT_FLOAT2: u8 = 2;
 pub const PROCESSING_ATTR_FORMAT_FLOAT3: u8 = 3;

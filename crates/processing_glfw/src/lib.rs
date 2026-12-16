@@ -312,6 +312,18 @@ impl GlfwContext {
         self.create_surface_for(idx, width, height, transparent)
     }
 
+    /// Close every window made by `add_window`.
+    pub fn close_added_windows(&mut self) {
+        for added in self.windows.drain(1.min(self.windows.len())..) {
+            let mut window = added.window;
+            window.hide();
+        }
+    }
+
+    pub fn has_window(&self, surface: Entity) -> bool {
+        self.windows.iter().any(|w| w.surface == Some(surface))
+    }
+
     /// The surface entity of the main window, if created.
     pub fn main_surface(&self) -> Option<Entity> {
         self.windows.first().and_then(|w| w.surface)

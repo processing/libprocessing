@@ -2072,7 +2072,7 @@ fn vertex_style(state: &RenderState, uv: Option<Vec2>) -> VertexStyle {
         style.fill.color().unwrap_or(Color::NONE)
     };
     let uv = uv.map(|uv| match (state.texture_mode, texture_size) {
-        (TextureMode::Image, Some(size)) => uv / size,
+        (TextureMode::Image, Some(size)) if size.cmpgt(Vec2::ZERO).all() => uv / size,
         _ => uv,
     });
     VertexStyle {

@@ -127,6 +127,7 @@ pub fn track_last_mouse_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::app;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 
     #[test]
@@ -153,13 +154,6 @@ mod tests {
         world.write_message(CursorLeft { window });
         let hover = track(&mut world);
         assert!(!hover.inside && hover.exited && !hover.entered);
-    }
-
-    fn app() -> App {
-        let mut app = App::new();
-        app.add_plugins((bevy::input::InputPlugin, crate::InputPlugin));
-        app.add_message::<CursorMoved>();
-        app
     }
 
     fn key(app: &mut App, code: KeyCode, pressed: bool) {
@@ -192,7 +186,7 @@ mod tests {
         let mut app = app();
         key(&mut app, KeyCode::KeyA, true);
         app.world_mut().write_message(KeyEvent::Character('a'));
-        app.update();
+        crate::flush(app.world_mut());
         assert_eq!(pressed(&app), [KeyCode::KeyA]);
         let last = app.world().resource::<LastKey>();
         assert_eq!(last.code, Some(KeyCode::KeyA));
@@ -200,7 +194,7 @@ mod tests {
         assert!(last.just_pressed);
 
         key(&mut app, KeyCode::KeyA, false);
-        app.update();
+        crate::flush(app.world_mut());
         assert!(pressed(&app).is_empty());
         assert!(app.world().resource::<LastKey>().just_released);
     }
@@ -211,7 +205,7 @@ mod tests {
         key(&mut app, KeyCode::KeyA, true);
         app.world_mut().write_message(KeyEvent::Character('a'));
         key(&mut app, KeyCode::ArrowLeft, true);
-        app.update();
+        crate::flush(app.world_mut());
         let last = app.world().resource::<LastKey>();
         assert_eq!(last.code, Some(KeyCode::ArrowLeft));
         assert_eq!(last.character, None);
@@ -221,7 +215,7 @@ mod tests {
     fn text_with_no_key_press_is_still_the_last_character() {
         let mut app = app();
         app.world_mut().write_message(KeyEvent::Character('é'));
-        app.update();
+        crate::flush(app.world_mut());
         let last = app.world().resource::<LastKey>();
         assert_eq!(last.character, Some('é'));
         assert!(!last.just_pressed);

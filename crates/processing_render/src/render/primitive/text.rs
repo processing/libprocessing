@@ -133,6 +133,24 @@ impl OwnedTextParams {
     }
 }
 
+/// Processing's default leading, as a multiple of ascent plus descent.
+const DEFAULT_LEADING: f32 = 1.275;
+
+/// Top of the first line's ascent and bottom of the last line's descent, from the layout's top.
+fn ink_extent(layout: &Layout<Color>) -> (f32, f32) {
+    let top = layout
+        .get(0)
+        .map(|line| line.metrics().baseline - line.metrics().ascent)
+        .unwrap_or(0.0);
+    let bottom = layout
+        .len()
+        .checked_sub(1)
+        .and_then(|last| layout.get(last))
+        .map(|line| line.metrics().baseline + line.metrics().descent)
+        .unwrap_or(0.0);
+    (top, bottom)
+}
+
 /// Tessellate text into a mesh (fill).
 pub fn text(
     mesh: &mut Mesh,
@@ -155,6 +173,7 @@ pub fn text(
             &layout,
             base_x,
             base_y,
+            params.hang(),
             params.max_h,
             params.glyph_colors,
         );
@@ -184,6 +203,7 @@ pub fn text_stroke(
             &layout,
             base_x,
             base_y,
+            params.hang(),
             color,
             stroke_weight,
             params.max_h,
@@ -192,6 +212,17 @@ pub fn text_stroke(
 }
 
 /// Measure the width of text.
+impl TextParams<'_> {
+    /// How much of a line's trailing whitespace counts when aligning it, as `text_width` counts it.
+    fn hang(&self) -> f32 {
+        match (self.max_w, self.align_h) {
+            (Some(_), _) | (None, TextAlignH::Left) => 0.0,
+            (None, TextAlignH::Center) => 0.5,
+            (None, TextAlignH::Right) => 1.0,
+        }
+    }
+}
+
 pub fn text_width(content: &str, params: &TextParams, text_cx: &TextContext) -> f32 {
     if content.is_empty() {
         return 0.0;
@@ -249,13 +280,18 @@ pub fn text_bounds(
 
         // the text origin is the layout's top-left corner
         let (box_x, box_y) = compute_text_origin(&layout, x, y, params);
-        let width = layout.width();
+        let trailing = layout.full_width() - layout.width();
+        let (box_x, width) = match params.max_w {
+            Some(_) => (box_x, layout.width()),
+            None => (box_x - params.hang() * trailing, layout.full_width()),
+        };
+        let (top, bottom) = ink_extent(&layout);
         let height = match params.max_h {
-            Some(h) => layout.height().min(h),
-            None => layout.height(),
+            Some(h) => (bottom - top).min(h),
+            None => bottom - top,
         };
 
-        [box_x, box_y, width, height]
+        [box_x, box_y + top, width, height]
     })
 }
 
@@ -319,7 +355,7 @@ pub fn text_lines(
             result.push(TextLineInfo {
                 text: line_text.to_string(),
                 rect: [
-                    base_x,
+                    base_x + metrics.offset - params.hang() * metrics.trailing_whitespace,
                     line_y,
                     metrics.advance,
                     metrics.ascent + metrics.descent,
@@ -365,7 +401,7 @@ pub fn text_glyph_rects(
                 let run = glyph_run.run();
                 let font_size = run.font_size();
                 for glyph in glyph_run.positioned_glyphs() {
-                    let gx = base_x + glyph.x;
+                    let gx = base_x + glyph.x - params.hang() * metrics.trailing_whitespace;
                     let gy = base_y + glyph.y - metrics.ascent;
                     result.push(TextGlyphInfo {
                         rect: [gx, gy, glyph.advance, font_size],
@@ -392,7 +428,7 @@ pub fn text_to_paths(
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
         let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
-        extract_glyph_path_commands(&layout, base_x, base_y, params.max_h)
+        extract_glyph_path_commands(&layout, base_x, base_y, params.hang(), params.max_h)
     })
 }
 
@@ -437,7 +473,8 @@ pub fn text_to_points(
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
         let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
-        let glyph_paths = extract_glyph_lyon_paths(&layout, base_x, base_y, params.max_h);
+        let glyph_paths =
+            extract_glyph_lyon_paths(&layout, base_x, base_y, params.hang(), params.max_h);
 
         let step = sample_factor.max(0.001);
         let mut points = Vec::new();
@@ -524,7 +561,8 @@ pub fn text_to_model(
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::WHITE, params);
         let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
-        let glyph_paths = extract_glyph_lyon_paths_yup(&layout, base_x, base_y, params.max_h);
+        let glyph_paths =
+            extract_glyph_lyon_paths_yup(&layout, base_x, base_y, params.hang(), params.max_h);
 
         let half_depth = depth / 2.0;
         let mut fill_tess = FillTessellator::new();
@@ -738,18 +776,17 @@ fn compute_text_origin(layout: &Layout<Color>, x: f32, y: f32, params: &TextPara
         (None, TextAlignH::Center) => x - layout.width() / 2.0,
         (None, TextAlignH::Right) => x - layout.width(),
     };
-    let align_v = params.align_v;
-    let total_height = layout.height();
     let first_baseline = layout
         .get(0)
         .map(|line| line.metrics().baseline)
         .unwrap_or(0.0);
+    let (top, bottom) = ink_extent(layout);
 
-    let y_offset = match align_v {
+    let y_offset = match params.align_v {
         TextAlignV::Baseline => y - first_baseline,
-        TextAlignV::Top => y,
-        TextAlignV::Center => y - total_height / 2.0,
-        TextAlignV::Bottom => y - total_height,
+        TextAlignV::Top => y - top,
+        TextAlignV::Center => y - (top + bottom) / 2.0,
+        TextAlignV::Bottom => y - bottom,
     };
 
     (x_offset, y_offset)
@@ -770,7 +807,8 @@ pub fn text_to_contours(
     text_cx.with(|font_cx, layout_cx| {
         let layout = build_layout(font_cx, layout_cx, content, Color::BLACK, params);
         let (base_x, base_y) = compute_text_origin(&layout, x, y, params);
-        let lyon_paths = extract_glyph_lyon_paths(&layout, base_x, base_y, params.max_h);
+        let lyon_paths =
+            extract_glyph_lyon_paths(&layout, base_x, base_y, params.hang(), params.max_h);
 
         let mut contours = Vec::new();
         for path in &lyon_paths {
@@ -830,9 +868,10 @@ fn extract_glyph_path_commands(
     layout: &Layout<Color>,
     base_x: f32,
     base_y: f32,
+    hang: f32,
     max_h: Option<f32>,
 ) -> Vec<Vec<PathCommand>> {
-    let lyon_paths = extract_glyph_lyon_paths(layout, base_x, base_y, max_h);
+    let lyon_paths = extract_glyph_lyon_paths(layout, base_x, base_y, hang, max_h);
     lyon_paths
         .into_iter()
         .map(|path| {
@@ -882,6 +921,7 @@ fn extract_glyph_lyon_paths(
     layout: &Layout<Color>,
     base_x: f32,
     base_y: f32,
+    hang: f32,
     max_h: Option<f32>,
 ) -> Vec<Path> {
     let mut paths = Vec::new();
@@ -929,7 +969,7 @@ fn extract_glyph_lyon_paths(
                     let _ = outline_glyph.draw(settings, &mut pen);
 
                     if let Some(path) = pen.build() {
-                        let tx = base_x + glyph.x;
+                        let tx = base_x + glyph.x - hang * line.metrics().trailing_whitespace;
                         let ty = base_y + glyph.y;
                         paths.push(translate_path_flip_y(&path, tx, ty));
                     }
@@ -957,9 +997,10 @@ fn build_layout(
     )));
     builder.push_default(StyleProperty::Brush(color));
 
-    if let Some(line_height) = params.leading {
-        builder.push_default(StyleProperty::LineHeight(LineHeight::Absolute(line_height)));
-    }
+    builder.push_default(StyleProperty::LineHeight(match params.leading {
+        Some(leading) => LineHeight::Absolute(leading),
+        None => LineHeight::MetricsRelative(DEFAULT_LEADING),
+    }));
 
     if matches!(params.wrap, TextWrapMode::Char) {
         builder.push_default(StyleProperty::WordBreak(WordBreakStrength::BreakAll));
@@ -1035,6 +1076,7 @@ fn tessellate_layout(
     layout: &Layout<Color>,
     base_x: f32,
     base_y: f32,
+    hang: f32,
     max_h: Option<f32>,
     glyph_colors: Option<&[Color]>,
 ) {
@@ -1095,7 +1137,7 @@ fn tessellate_layout(
 
                     if let Some(path) = pen.build() {
                         // font outlines are Y-up; translate_path_flip_y flips to Y-down
-                        let tx = base_x + glyph.x;
+                        let tx = base_x + glyph.x - hang * line.metrics().trailing_whitespace;
                         let ty = base_y + glyph.y;
 
                         let translated = translate_path_flip_y(&path, tx, ty);
@@ -1118,6 +1160,7 @@ fn stroke_layout(
     layout: &Layout<Color>,
     base_x: f32,
     base_y: f32,
+    hang: f32,
     color: Color,
     stroke_weight: f32,
     max_h: Option<f32>,
@@ -1125,7 +1168,7 @@ fn stroke_layout(
     let mut stroke_tess = StrokeTessellator::new();
     let stroke_opts = StrokeOptions::default().with_line_width(stroke_weight);
 
-    let glyph_paths = extract_glyph_lyon_paths(layout, base_x, base_y, max_h);
+    let glyph_paths = extract_glyph_lyon_paths(layout, base_x, base_y, hang, max_h);
     for path in &glyph_paths {
         let mut builder = MeshBuilder::new(mesh, color);
         let _ = stroke_tess.tessellate_path(path, &stroke_opts, &mut builder);
@@ -1180,6 +1223,7 @@ fn extract_glyph_lyon_paths_yup(
     layout: &Layout<Color>,
     base_x: f32,
     base_y: f32,
+    hang: f32,
     max_h: Option<f32>,
 ) -> Vec<Path> {
     let mut paths = Vec::new();
@@ -1227,7 +1271,7 @@ fn extract_glyph_lyon_paths_yup(
                     let _ = outline_glyph.draw(settings, &mut pen);
 
                     if let Some(path) = pen.build() {
-                        let tx = base_x + glyph.x;
+                        let tx = base_x + glyph.x - hang * line.metrics().trailing_whitespace;
                         let ty = base_y + glyph.y;
                         paths.push(translate_path_yup(&path, tx, ty));
                     }

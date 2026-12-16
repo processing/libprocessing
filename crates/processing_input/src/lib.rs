@@ -457,7 +457,7 @@ pub fn input_window_resize(surface: Entity, width: f32, height: f32) -> error::R
 mod tests {
     use super::*;
 
-    fn app() -> App {
+    pub(crate) fn app() -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -484,6 +484,7 @@ mod tests {
             repeat: false,
             window: surface,
         });
+        world.write_message(KeyEvent::Pressed(key_code));
     }
 
     fn move_mouse(world: &mut World, surface: Entity, position: Vec2) {

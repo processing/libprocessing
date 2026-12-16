@@ -32,6 +32,18 @@ impl Surface {
             )),
         }
     }
+
+    pub(crate) fn close_added_windows(&mut self) {
+        if let Some(ctx) = &mut self.glfw_ctx {
+            ctx.close_added_windows();
+        }
+    }
+
+    pub(crate) fn has_window(&self, surface: Entity) -> bool {
+        self.glfw_ctx
+            .as_ref()
+            .is_some_and(|ctx| ctx.has_window(surface))
+    }
 }
 
 #[pymethods]

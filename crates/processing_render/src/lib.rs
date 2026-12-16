@@ -1391,7 +1391,10 @@ pub fn image_load_status(entity: Entity) -> error::Result<image::LoadStatus> {
 }
 
 /// Resize an existing image to new size.
+/// A zero width or height keeps the image's proportions.
 pub fn image_resize(entity: Entity, new_size: Extent3d) -> error::Result<()> {
+    let (width, height) = image_size(entity)?;
+    let new_size = image::proportional_size(width, height, new_size)?;
     app_mut(|app| {
         access::structural(app, entity)?;
         image::check_loaded(app.world(), entity)?;
