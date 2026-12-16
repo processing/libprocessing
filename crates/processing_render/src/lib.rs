@@ -2253,6 +2253,7 @@ pub fn graphics_draw_geometry_at(
 /// Makes every vertex white, so the fill alone colors the geometry.
 pub fn geometry_clear_colors(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
+        access::structural(app, entity)?;
         app.world_mut()
             .run_system_cached_with(geometry::clear_colors, entity)
             .unwrap()
@@ -2262,6 +2263,7 @@ pub fn geometry_clear_colors(entity: Entity) -> error::Result<()> {
 /// Sets a triangle geometry's normals from its faces.
 pub fn geometry_compute_normals(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
+        access::edit_mesh(app, entity)?;
         app.world_mut()
             .run_system_cached_with(geometry::compute_normals, entity)
             .unwrap()
