@@ -57,6 +57,30 @@ impl TransformStack {
     }
 }
 
+impl TransformStack {
+    /// Applies `cmd` if it is a matrix command; false otherwise.
+    pub(crate) fn apply_command(&mut self, cmd: &super::command::DrawCommand) -> bool {
+        use super::command::DrawCommand;
+        match *cmd {
+            DrawCommand::PushMatrix => self.push(),
+            DrawCommand::PopMatrix => self.pop(),
+            DrawCommand::ResetMatrix => self.reset(),
+            DrawCommand::ApplyMatrix(m) => self.apply(m),
+            DrawCommand::Translate(v) => self.apply(Affine3A::from_translation(v)),
+            DrawCommand::Rotate { angle, axis } => {
+                if let Some(axis) = axis.try_normalize() {
+                    self.apply(Affine3A::from_axis_angle(axis, angle));
+                }
+            }
+            DrawCommand::Scale(v) => self.apply(Affine3A::from_scale(v)),
+            DrawCommand::ShearX { angle } => self.apply(shear_x(angle)),
+            DrawCommand::ShearY { angle } => self.apply(shear_y(angle)),
+            _ => return false,
+        }
+        true
+    }
+}
+
 pub fn shear_x(angle: f32) -> Affine3A {
     Affine3A::from_mat3(Mat3::from_cols(
         Vec3::new(1.0, 0.0, 0.0),

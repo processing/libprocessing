@@ -1,9 +1,8 @@
 pub mod custom;
 pub mod pbr;
 
-use crate::compute;
 use crate::render::command::Blend;
-use crate::render::material::{SOLID, UntypedMaterial, blended_alpha_mode};
+use crate::render::material::{MaterialHandle, SOLID, blended_alpha_mode};
 use crate::shader_value::ShaderValue;
 use bevy::material::descriptor::RenderPipelineDescriptor;
 use bevy::material::specialize::SpecializedMeshPipelineError;
@@ -14,7 +13,6 @@ use bevy::pbr::{
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, BlendState, CompareFunction, Face};
 use bevy::shader::ShaderRef;
-use bevy_naga_reflect::reflect::ParameterCategory;
 use processing_core::error::{self, ProcessingError};
 
 /// The mesh vertex stage that reads the per-instance fill.
@@ -45,13 +43,38 @@ impl Plugin for ProcessingMaterialPlugin {
                 base_color: Color::WHITE,
                 ..default()
             });
-        let entity = world.spawn(UntypedMaterial(handle.untyped())).id();
+        let entity = world.spawn(MaterialHandle(handle.untyped())).id();
         world.insert_resource(DefaultMaterial(entity));
     }
 }
 
 #[derive(Resource)]
 pub struct DefaultMaterial(pub Entity);
+
+/// Copies a material asset before editing.
+pub(crate) fn snapshot(world: &mut World, entity: Entity) -> error::Result<()> {
+    let untyped = world
+        .get::<MaterialHandle>(entity)
+        .ok_or(ProcessingError::MaterialNotFound)?
+        .0
+        .clone();
+    let copy = copy_asset::<PbrMaterial>(world, &untyped)
+        .or_else(|| copy_asset::<crate::particles::material::ParticlesMaterial>(world, &untyped))
+        .or_else(|| copy_asset::<custom::CustomMaterial>(world, &untyped))
+        .or_else(|| copy_asset::<StandardMaterial>(world, &untyped))
+        .ok_or(ProcessingError::MaterialNotFound)?;
+    world.entity_mut(entity).insert(MaterialHandle(copy));
+    Ok(())
+}
+
+fn copy_asset<A: Asset + Clone>(
+    world: &mut World,
+    untyped: &UntypedHandle,
+) -> Option<UntypedHandle> {
+    let handle = untyped.clone().try_typed::<A>().ok()?;
+    let copy = world.resource::<Assets<A>>().get(&handle)?.clone();
+    Some(world.resource_mut::<Assets<A>>().add(copy).untyped())
+}
 
 pub fn create_pbr(
     mut commands: Commands,
@@ -68,17 +91,17 @@ pub fn create_pbr(
             ..default()
         },
     });
-    commands.spawn(UntypedMaterial(handle.untyped())).id()
+    commands.spawn(MaterialHandle(handle.untyped())).id()
 }
 
 pub fn set_property(
     In((entity, name, value)): In<(Entity, String, ShaderValue)>,
-    material_handles: Query<&UntypedMaterial>,
+    mut material_handles: Query<(&MaterialHandle, &mut crate::access::ShaderBindings)>,
     images: Query<&crate::image::Image>,
     mut extended_materials: ResMut<Assets<ExtendedMaterial<StandardMaterial, ProcessingMaterial>>>,
     mut particles_materials: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom_materials: ResMut<Assets<custom::CustomMaterial>>,
-    mut p_buffers: Query<&mut compute::Buffer>,
+    bindable: crate::shader_property::Bindable,
 ) -> error::Result<()> {
     let texture_handle = match &value {
         ShaderValue::Texture(img_entity) => Some(
@@ -91,8 +114,8 @@ pub fn set_property(
         _ => None,
     };
 
-    let untyped = material_handles
-        .get(entity)
+    let (untyped, mut tracked) = material_handles
+        .get_mut(entity)
         .map_err(|_| ProcessingError::MaterialNotFound)?;
 
     if let Ok(handle) = untyped
@@ -121,32 +144,15 @@ pub fn set_property(
         let mut mat = custom_materials
             .get_mut(&handle)
             .ok_or(ProcessingError::MaterialNotFound)?;
-
-        if let ShaderValue::Buffer(buf_entity) = &value {
-            let mut buffer = p_buffers
-                .get_mut(*buf_entity)
-                .map_err(|_| ProcessingError::BufferNotFound)?;
-
-            let category = mat
-                .shader
-                .reflection()
-                .parameter(&name)
-                .map(|p| p.category())
-                .ok_or_else(|| ProcessingError::UnknownShaderProperty(name.clone()))?;
-
-            let ParameterCategory::Storage { read_only } = category else {
-                return Err(ProcessingError::InvalidArgument(format!(
-                    "property `{name}` expects {category:?}, got Buffer"
-                )));
-            };
-            mat.shader.insert(&name, buffer.handle.clone());
-            if !read_only {
-                buffer.bound_rw = true;
-            }
-            return Ok(());
-        }
-
-        return custom::set_property(&mut mat, &name, &value);
+        let assignment = crate::shader_property::Assignment::resolve(
+            &mut mat.bypass_change_detection().shader,
+            crate::shader_property::Target::Material,
+            &name,
+            &value,
+            &bindable,
+        )?;
+        assignment.commit_to_shader(&mut mat.shader, &mut tracked);
+        return Ok(());
     }
 
     Err(ProcessingError::MaterialNotFound)
@@ -162,7 +168,7 @@ enum MaterialMut<'a> {
 
 fn edit_material(
     entity: Entity,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
     pbr: &mut Assets<PbrMaterial>,
     particles: &mut Assets<crate::particles::material::ParticlesMaterial>,
     custom: &mut Assets<custom::CustomMaterial>,
@@ -225,7 +231,7 @@ pub(crate) fn apply_pbr_variant(material: &mut PbrMaterial, key: custom::Variant
 /// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
 pub fn set_mask(
     In((entity, cutoff)): In<(Entity, Option<f32>)>,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -252,7 +258,7 @@ pub fn set_mask(
 
 pub fn set_double_sided(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -276,7 +282,7 @@ pub fn set_double_sided(
 
 pub fn set_unlit(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -306,7 +312,7 @@ pub fn set_unlit(
 
 pub fn set_depth_write(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -335,7 +341,7 @@ pub fn set_depth_write(
 
 pub fn set_depth_test(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -365,7 +371,7 @@ pub fn set_depth_test(
 /// How a material combines with what is behind it; `None` follows the current blend mode.
 pub fn set_blend_mode(
     In((entity, blend)): In<(Entity, Option<Blend>)>,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -403,7 +409,7 @@ pub fn set_blend_mode(
 pub fn destroy(
     In(entity): In<Entity>,
     mut commands: Commands,
-    material_handles: Query<&UntypedMaterial>,
+    material_handles: Query<&MaterialHandle>,
     mut extended_materials: ResMut<Assets<ExtendedMaterial<StandardMaterial, ProcessingMaterial>>>,
     mut custom_materials: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {

@@ -209,14 +209,17 @@ fn get_or_create_pipeline(
 }
 
 fn extract_particles_draws(
-    particles_draws: Extract<Query<(Entity, &ParticlesDraw)>>,
+    particles_draws: Extract<Query<(Entity, &ParticlesDraw, &ViewVisibility)>>,
     particles_q: Extract<Query<&Particles>>,
     buffers: Extract<Query<&compute::Buffer>>,
     builtins: Extract<Res<BuiltinAttributes>>,
     mut extracted: ResMut<ExtractedParticlesDraws>,
 ) {
     extracted.by_main.clear();
-    for (entity, particles_draw) in particles_draws.iter() {
+    for (entity, particles_draw, visibility) in particles_draws.iter() {
+        if !visibility.get() {
+            continue;
+        }
         let Ok(p) = particles_q.get(particles_draw.particles) else {
             continue;
         };

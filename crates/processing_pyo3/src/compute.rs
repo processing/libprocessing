@@ -98,8 +98,26 @@ impl Buffer {
             Ok(read(self.normalize_index(i)? as isize)?.into())
         } else if let Ok(slice) = index.cast::<PySlice>() {
             let indices = slice.indices(self.__len__() as isize)?;
-            let values = slice_positions(&indices)
-                .map(read)
+            let positions: Vec<isize> = slice_positions(&indices).collect();
+            let (Some(&first), Some(&last)) = (positions.iter().min(), positions.iter().max())
+            else {
+                return Ok(PyList::empty(py).into());
+            };
+            let bytes = buffer_read_element(
+                self.entity,
+                first as u64 * elem_size,
+                (last - first + 1) as u64 * elem_size,
+            )
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+            let values = positions
+                .iter()
+                .map(|&pos| {
+                    let start = (pos - first) as usize * elem_size as usize;
+                    let sv = et
+                        .read_from_bytes(&bytes[start..start + elem_size as usize])
+                        .ok_or_else(|| PyRuntimeError::new_err("failed to decode element"))?;
+                    shader_value_to_py(py, &sv)
+                })
                 .collect::<PyResult<Vec<_>>>()?;
             Ok(PyList::new(py, values)?.into())
         } else {
@@ -135,6 +153,17 @@ impl Buffer {
                     "slice length {} does not match value length {}",
                     indices.slicelength, src_elems
                 )));
+            }
+            if indices.step == 1 {
+                if src_bytes.is_empty() {
+                    return Ok(());
+                }
+                return buffer_write_element(
+                    self.entity,
+                    indices.start as u64 * elem_size,
+                    src_bytes,
+                )
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
             }
             for (pos, chunk) in
                 slice_positions(&indices).zip(src_bytes.chunks_exact(elem_size as usize))

@@ -3,10 +3,6 @@ use bevy::prelude::*;
 use super::BuiltinAttributes;
 use processing_core::error::{ProcessingError, Result};
 
-// bevy requires an attribute id for each unique vertex attribute. we don't really want to
-// expose this to users, so we hash the attribute name to generate a unique id. in theory
-// there could be collisions, but in practice this should be fine?
-// https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function#FNV-1a_hash
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 const FNV1A_PRIME: u64 = 0x100000001b3;
 

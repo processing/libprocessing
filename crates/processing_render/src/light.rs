@@ -245,7 +245,7 @@ mod tests {
     use bevy::ecs::{relationship::RelationshipTarget, system::RunSystemOnce};
 
     use super::*;
-    use crate::{graphics::begin_draw, render::DrawTransients};
+    use crate::{graphics::begin_frame, render::DrawTransients};
 
     const DIRECTIONAL: LightKind = LightKind::Directional {
         color: Color::WHITE,
@@ -412,7 +412,7 @@ mod tests {
         let graphics = world.spawn(RenderState::new()).id();
         let spawned = spawn_lights(&mut world, graphics, vec![DIRECTIONAL]);
         world
-            .run_system_once_with(begin_draw, graphics)
+            .run_system_once_with(begin_frame, graphics)
             .unwrap()
             .unwrap();
         assert!(world.get_entity(spawned[0]).is_err());

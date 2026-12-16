@@ -8,6 +8,12 @@ use std::ops::Deref;
 use crate::material::ProcessingMaterial;
 use crate::material::custom::{CustomMaterial, CustomMaterial3d};
 
+/// Sketch material asset.
+#[derive(Component, Deref)]
+#[require(crate::access::ShaderBindings)]
+pub struct MaterialHandle(pub UntypedHandle);
+
+/// Material assigned to a draw.
 #[derive(Component, Deref)]
 pub struct UntypedMaterial(pub UntypedHandle);
 

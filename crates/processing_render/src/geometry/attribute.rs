@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use bevy::{
     asset::AssetMut,
-    mesh::{Indices, MeshVertexAttribute, VertexAttributeValues},
+    mesh::{Indices, MeshVertexAttribute, MeshVertexAttributeId, VertexAttributeValues},
     prelude::*,
     render::render_resource::VertexFormat,
 };
@@ -181,7 +181,6 @@ pub struct Attribute {
 
 impl Attribute {
     pub fn new(name: impl Into<String>, format: AttributeFormat) -> Self {
-        // leaked for a 'static name; attributes are never unloaded and are few.
         let name: &'static str = Box::leak(name.into().into_boxed_str());
         let id = hash_attr_name(name);
         let inner = MeshVertexAttribute::new(name, id, format.to_vertex_format());
@@ -210,10 +209,6 @@ impl Attribute {
             format,
             inner,
         }
-    }
-
-    pub fn id(&self) -> u64 {
-        hash_attr_name(self.name)
     }
 }
 
@@ -317,32 +312,56 @@ pub fn default_attribute_init(name: &str, format: AttributeFormat) -> Vec<f32> {
     }
 }
 
+/// Custom attributes by full name.
 #[derive(Resource, Default)]
 pub struct AttributeRegistry {
-    by_name: std::collections::HashMap<u64, (Entity, AttributeFormat)>,
+    by_name: std::collections::HashMap<&'static str, Entity>,
+}
+
+fn redeclared(name: &str, existing: AttributeFormat, format: AttributeFormat) -> ProcessingError {
+    ProcessingError::InvalidArgument(format!(
+        "attribute '{name}' was already declared as {existing:?}, cannot redeclare it as {format:?}"
+    ))
 }
 
 pub fn create(
     In((name, format)): In<(String, AttributeFormat)>,
     mut commands: Commands,
     builtins: Res<BuiltinAttributes>,
+    attributes: Query<&Attribute>,
     mut registry: ResMut<AttributeRegistry>,
 ) -> Result<Entity> {
-    if let Some(entity) = builtins.by_name(&name) {
-        return Ok(entity);
-    }
-    let id = hash_attr_name(&name);
-    if let Some(&(entity, existing)) = registry.by_name.get(&id) {
+    let declared = builtins
+        .by_name(&name)
+        .or_else(|| registry.by_name.get(name.as_str()).copied());
+    if let Some(entity) = declared {
+        let existing = attributes
+            .get(entity)
+            .map_err(|_| ProcessingError::InvalidEntity)?
+            .format;
         if existing != format {
-            return Err(ProcessingError::InvalidArgument(format!(
-                "attribute '{name}' was already declared as {existing:?}, cannot \
-                 redeclare it as {format:?}"
-            )));
+            return Err(redeclared(&name, existing, format));
         }
         return Ok(entity);
     }
-    let entity = commands.spawn(Attribute::new(name, format)).id();
-    registry.by_name.insert(id, (entity, format));
+    let id = MeshVertexAttributeId::from(MeshVertexAttribute::new(
+        "",
+        hash_attr_name(&name),
+        format.to_vertex_format(),
+    ));
+    if let Some(other) = attributes
+        .iter()
+        .find(|other| MeshVertexAttributeId::from(other.inner) == id)
+    {
+        return Err(ProcessingError::InvalidArgument(format!(
+            "attribute '{name}' collides with attribute '{}'; choose another name",
+            other.name
+        )));
+    }
+    let attribute = Attribute::new(name, format);
+    let name = attribute.name;
+    let entity = commands.spawn(attribute).id();
+    registry.by_name.insert(name, entity);
     Ok(entity)
 }
 
@@ -351,17 +370,17 @@ pub fn find(
     builtins: Res<BuiltinAttributes>,
     registry: Res<AttributeRegistry>,
 ) -> Option<Entity> {
-    builtins.by_name(&name).or_else(|| {
-        registry
-            .by_name
-            .get(&hash_attr_name(&name))
-            .map(|(entity, _)| *entity)
-    })
+    builtins
+        .by_name(&name)
+        .or_else(|| registry.by_name.get(name.as_str()).copied())
 }
 
-pub fn destroy(In(entity): In<Entity>, mut commands: Commands) -> Result<()> {
-    commands.entity(entity).despawn();
-    Ok(())
+/// Validates an attribute handle; attributes are interned for the app's lifetime.
+pub fn destroy(In(entity): In<Entity>, attributes: Query<&Attribute>) -> Result<()> {
+    attributes
+        .get(entity)
+        .map(|_| ())
+        .map_err(|_| ProcessingError::InvalidEntity)
 }
 
 pub fn get_attribute(

@@ -200,3 +200,151 @@ python = "window_controls.py"
 name = "py_first_frame"
 python = "Demos/Tests/first_frame.py"
 frame = 1
+
+# an uncleared canvas keeps its trail across updates it sits out
+[[case]]
+name = "py_idle_canvas"
+python = "Demos/Tests/idle_canvas.py"
+frame = 25
+
+# depth survives a readback that splits the frame
+[[case]]
+name = "py_idle_depth"
+python = "Demos/Tests/idle_depth.py"
+frame = 5
+
+# each pair shows red then blue
+[[case]]
+name = "py_edit_after_draw"
+python = "Demos/Tests/edit_after_draw.py"
+frame = 3
+
+# spheres on top (white, cyan), points below
+[[case]]
+name = "py_particles_shared_draw"
+python = "Demos/Tests/particles_shared_draw.py"
+frame = 1
+
+# points in the top corners, spheres in the bottom ones
+[[case]]
+name = "py_particles_write_after_draw"
+python = "Demos/Tests/particles_write_after_draw.py"
+frame = 3
+
+# spheres in the top corners, points in the bottom ones
+[[case]]
+name = "py_particles_kernel_after_draw"
+python = "Demos/Tests/particles_kernel_after_draw.py"
+frame = 3
+
+# red; a blue diagonal band; blue and green diagonal bands; flat grid, then raised columns
+[[case]]
+name = "py_set_after_draw"
+python = "Demos/Tests/set_after_draw.py"
+frame = 3
+
+# every row red, green, blue
+[[case]]
+name = "py_material_edits_after_draw"
+python = "Demos/Tests/material_edits_after_draw.py"
+frame = 3
+
+# a white square on red, a white square on magenta, and plain magenta
+[[case]]
+name = "py_graphics_set_after_end"
+python = "Demos/Tests/graphics_set_after_end.py"
+frame = 3
+
+# top spheres lit from the right; below, left lit on its right, right from both sides
+[[case]]
+name = "py_lights_across_passes"
+python = "Demos/Tests/lights_across_passes.py"
+frame = 3
+
+# renders without hanging
+[[case]]
+name = "py_graphics_draw_each_other"
+python = "Demos/Tests/graphics_draw_each_other.py"
+frame = 3
+
+# a red square with a white circle
+[[case]]
+name = "py_graphics_destroyed_after_draw"
+python = "Demos/Tests/graphics_destroyed_after_draw.py"
+frame = 3
+
+# left grid red, right grid blue
+[[case]]
+name = "py_material_buffer_after_draw"
+python = "Demos/Tests/material_buffer_after_draw.py"
+frame = 3
+
+# both panels a red-blue split
+[[case]]
+name = "py_background_image_mid_frame"
+python = "Demos/Tests/background_image_mid_frame.py"
+frame = 3
+
+# three points on top, three below
+[[case]]
+name = "py_buffer_writes_around_kernel"
+python = "Demos/Tests/buffer_writes_around_kernel.py"
+frame = 3
+max_diff_percent = 0
+
+# a box on the left, nothing on the right
+[[case]]
+name = "py_mesh_edit_after_draw"
+python = "Demos/Tests/mesh_edit_after_draw.py"
+frame = 3
+
+# a grid of red spheres
+[[case]]
+name = "py_particles_destroyed_while_filling"
+python = "Demos/Tests/particles_destroyed_while_filling.py"
+frame = 3
+
+# red then cyan, blue then green
+[[case]]
+name = "py_image_ops_after_draw"
+python = "Demos/Tests/image_ops_after_draw.py"
+frame = 3
+
+[[case]]
+name = "py_shared_image_writes_interleaved"
+python = "Demos/Tests/shared_image_writes_interleaved.py"
+frame = 3
+
+[[case]]
+name = "py_blend_new_image_after_draw"
+python = "Demos/Tests/blend_new_image_after_draw.py"
+frame = 3
+
+[[case]]
+name = "py_copy_into_loaded_image"
+python = "Demos/Tests/copy_into_loaded_image.py"
+frame = 3
+
+[[case]]
+name = "py_blend_graphics_after_set"
+python = "Demos/Tests/blend_graphics_after_set.py"
+frame = 3
+
+# graphics whose carried style samples each other publish once each
+[[case]]
+name = "py_graphics_sample_each_other"
+python = "Demos/Tests/graphics_sample_each_other.py"
+frame = 3
+
+# a reader recorded before its source presents still sees the source's pixel edits
+[[case]]
+name = "py_graphics_reader_before_present"
+python = "Demos/Tests/graphics_reader_before_present.py"
+frame = 3
+
+# CPU writes stay in order around kernels, draws and an update forced mid-frame
+[[case]]
+name = "py_ordered_writes"
+python = "Demos/Tests/ordered_writes.py"
+frame = 3
+max_diff_percent = 0

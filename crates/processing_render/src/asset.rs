@@ -1,5 +1,3 @@
-//! Where a sketch's files are read from.
-
 use std::path::PathBuf;
 
 use bevy::asset::{AssetPath, io::AssetSourceId};

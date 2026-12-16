@@ -72,7 +72,7 @@ impl Plugin for ParticlesPointRenderPlugin {
     }
 }
 
-#[derive(Component, Clone, ExtractComponent)]
+#[derive(Component, Clone, PartialEq, ExtractComponent)]
 #[require(VisibilityClass)]
 #[component(on_add = visibility::add_visibility_class::<ParticleRasterDraw>)]
 #[extract_app(RenderApp)]

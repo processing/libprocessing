@@ -37,6 +37,7 @@ pub struct Style {
     pub image_mode: ShapeMode,
     /// the size of the current texture, which `TextureMode::Image` coordinates are in
     pub texture_size: Option<Vec2>,
+    pub texture: Option<Entity>,
     pub rect_mode: ShapeMode,
     pub ellipse_mode: ShapeMode,
     pub text_font_family: Option<String>,
@@ -78,6 +79,7 @@ impl Default for Style {
             tint_color: None,
             image_mode: ShapeMode::Corner,
             texture_size: None,
+            texture: None,
             rect_mode: ShapeMode::Corner,
             ellipse_mode: ShapeMode::Center,
             text_font_family: None,
@@ -114,6 +116,11 @@ impl StyleStack {
         if let Some(style) = self.stack.pop() {
             self.current = style;
         }
+    }
+
+    /// The current style and the saved ones.
+    pub fn all(&self) -> impl Iterator<Item = &Style> {
+        std::iter::once(&self.current).chain(&self.stack)
     }
 
     /// The current style persists across frames; only the saved stack is per-frame.

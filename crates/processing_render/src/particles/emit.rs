@@ -74,29 +74,44 @@ fn ensure_columns(particles_entity: Entity, compute_entity: Entity) -> error::Re
     Ok(())
 }
 
-/// Binds each column the shader declares and records them as this system's.
+/// Binds the shader's storage arrays to the matching columns, except those the sketch bound itself.
 fn bind_columns(compute_entity: Entity, buffers: Vec<(String, Entity)>) -> error::Result<()> {
-    let mut bound = HashSet::with_capacity(buffers.len());
-    for (name, buf_entity) in buffers {
-        match compute_set(
+    let columns: Vec<(String, Entity)> = app_mut(|app| {
+        let compute = app
+            .world()
+            .get::<Compute>(compute_entity)
+            .ok_or(error::ProcessingError::ComputeNotFound)?;
+        let reflection = compute.shader.reflection();
+        Ok(buffers
+            .into_iter()
+            .filter(|(name, _)| {
+                reflection.parameter(name).is_some_and(|param| {
+                    matches!(param.category(), ParameterCategory::Storage { .. })
+                })
+            })
+            .filter(|(name, _)| {
+                !compute.mesh_bindings.contains_key(name.as_str())
+                    && (compute.shader.buffer_handle(name).is_none()
+                        || compute.column_bindings.contains(name.as_str()))
+            })
+            .collect())
+    })?;
+    for (name, buf_entity) in columns {
+        compute_set(
             compute_entity,
             name.as_str(),
             ShaderValue::Buffer(buf_entity),
-        ) {
-            Ok(()) => {
-                bound.insert(name);
-            }
-            Err(error::ProcessingError::UnknownShaderProperty(_)) => {}
-            Err(e) => return Err(e),
-        }
+        )?;
+        app_mut(|app| {
+            app.world_mut()
+                .get_mut::<Compute>(compute_entity)
+                .ok_or(error::ProcessingError::ComputeNotFound)?
+                .column_bindings
+                .insert(name);
+            Ok(())
+        })?;
     }
-    app_mut(|app| {
-        app.world_mut()
-            .get_mut::<Compute>(compute_entity)
-            .ok_or(error::ProcessingError::ComputeNotFound)?
-            .column_bindings = bound;
-        Ok(())
-    })
+    Ok(())
 }
 
 pub fn particles_emit_gpu(
@@ -247,22 +262,18 @@ pub fn particles_gather(
     falloff_mode: u32,
     components: u32,
 ) -> error::Result<()> {
-    let (position, _capacity) = app_mut(|app| {
+    let (position, capacity) = app_mut(|app| {
         let world = app.world();
+        let builtins = world.resource::<geometry::BuiltinAttributes>();
         let field = world
             .get::<Particles>(particles_entity)
             .ok_or(error::ProcessingError::ParticlesNotFound)?;
-        for (&attr_entity, &buf_entity) in &field.buffers {
-            let attr = world
-                .get::<geometry::Attribute>(attr_entity)
-                .ok_or(error::ProcessingError::InvalidEntity)?;
-            if attr.name == "position" {
-                return Ok((buf_entity, field.capacity));
-            }
-        }
-        Err(error::ProcessingError::InvalidArgument(
-            "apply(neighbor) requires a `position` attribute".to_string(),
-        ))
+        let position = field.buffer(builtins.position).ok_or_else(|| {
+            error::ProcessingError::InvalidArgument(
+                "apply(neighbor) requires a `position` attribute".to_string(),
+            )
+        })?;
+        Ok((position, field.capacity))
     })?;
 
     if out == source || out == position {
@@ -284,7 +295,6 @@ pub fn particles_gather(
     compute_set(neighbor, "falloff_mode", ShaderValue::UInt(falloff_mode))?;
     compute_set(neighbor, "components", ShaderValue::UInt(components))?;
 
-    let capacity = _capacity;
     compute_dispatch(neighbor, capacity.div_ceil(WORKGROUP_SIZE), 1, 1)
 }
 

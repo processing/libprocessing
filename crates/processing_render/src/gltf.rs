@@ -16,7 +16,7 @@ use crate::graphics;
 use crate::light::{LightOf, ProcessingLight};
 use crate::material::ProcessingMaterial;
 use crate::render::command::LightKind;
-use crate::render::material::{ProcessingExtendedMaterial, UntypedMaterial};
+use crate::render::material::{MaterialHandle, ProcessingExtendedMaterial};
 use processing_core::config::Config;
 use processing_core::error::{ProcessingError, Result};
 
@@ -186,6 +186,12 @@ pub fn geometry(
         let transform = compute_global_transform(world, mesh_entity);
         (handle, transform)
     };
+    let mesh = world
+        .resource::<Assets<Mesh>>()
+        .get(&mesh_handle)
+        .cloned()
+        .ok_or_else(|| ProcessingError::GltfLoadError(format!("Mesh '{name}' not loaded")))?;
+    let mesh_handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
 
     let builtins = world.resource::<BuiltinAttributes>();
     let attrs = vec![
@@ -254,6 +260,7 @@ pub fn texture(In((gltf_entity, name)): In<(Entity, String)>, world: &mut World)
     };
 
     block_on_load(world, |w| w.get_asset_server().load_state(&texture))?;
+    let texture = crate::image::detach(world, &texture)?;
     world
         .run_system_once_with(crate::image::from_handle, texture)
         .unwrap()
@@ -323,8 +330,7 @@ pub fn material(
             base: standard,
             extension: ProcessingMaterial::default(),
         });
-    let entity = world.spawn(UntypedMaterial(handle.untyped())).id();
-    Ok(entity)
+    Ok(world.spawn(MaterialHandle(handle.untyped())).id())
 }
 
 pub fn mesh_names(In(gltf_entity): In<Entity>, world: &mut World) -> Result<Vec<String>> {
