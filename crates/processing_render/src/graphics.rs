@@ -1,35 +1,30 @@
-//! A graphics object is the core rendering context in Processing, responsible for managing the
-//! draw state and recording draw commands to be executed each frame.
-//!
-//! In Bevy terms, a graphics object is represented as an entity with a camera component
-//! configured to render to a specific surface (either a window or an offscreen image).
 use bevy::{
     camera::{
-        CameraMainTextureUsages, CameraOutputMode, CameraProjection, ClearColorConfig, Hdr,
-        ImageRenderTarget, MsaaWriteback, Projection, RenderTarget, visibility::RenderLayers,
+        CameraMainTexture, CameraMainTextureUsages, CameraOutputMode, CameraProjection,
+        ClearColorConfig, Hdr, ImageRenderTarget, MainTexture, MsaaWriteback, Projection,
+        RenderTarget, visibility::RenderLayers,
     },
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
+    ecs::entity::EntityHashMap,
     ecs::query::QueryEntityError,
+    light::cluster::ClusterConfig,
     math::{Mat4, Vec3A, Vec4},
+    post_process::bloom::Bloom,
     prelude::*,
     render::{
-        Render, RenderApp, RenderSystems,
-        camera::ExtractedCamera,
+        RenderApp,
+        extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_resource::{
             CommandEncoderDescriptor, Extent3d, MapMode, Origin3d, PollType, TexelCopyBufferInfo,
-            TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureDescriptor,
-            TextureDimension, TextureFormat, TextureUsages,
+            TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureFormat, TextureUsages,
         },
         renderer::{RenderDevice, RenderQueue},
-        sync_world::MainEntity,
-        texture::{TextureCache, update_texture_cache_system},
-        view::ViewTarget,
+        view::{Msaa, ViewTarget},
     },
     window::WindowRef,
 };
 
 use crate::{
-    Flush,
     image::{Image, create_readback_buffer, pixel_size, pixels_to_bytes},
     render::{
         BATCH_INDEX_STEP, DrawTransients, RenderState,
@@ -47,7 +42,8 @@ pub struct GraphicsPlugin;
 impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderLayersManager>()
-            .add_systems(First, crate::image::clear_background_blits)
+            .add_plugins(ExtractComponentPlugin::<GraphicsView>::default())
+            .add_plugins(ExtractComponentPlugin::<GraphicsPatches>::default())
             .add_systems(
                 PostUpdate,
                 (
@@ -56,63 +52,100 @@ impl Plugin for GraphicsPlugin {
                         .before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
                 ),
             );
+    }
+
+    fn finish(&self, app: &mut App) {
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
-                Render,
-                retain_idle_view_targets
-                    .in_set(RenderSystems::Cleanup)
-                    .before(update_texture_cache_system),
+                bevy::core_pipeline::Core3d,
+                apply_graphics_patches
+                    .before(crate::image::blit_background)
+                    .before(bevy::core_pipeline::Core3dSystems::Prepass)
+                    .before(bevy::post_process::msaa_writeback::msaa_writeback),
             );
         }
     }
 }
 
-/// Keeps the canvas of a camera that did not render this update in the texture cache, which
-/// otherwise drops it after three updates; a sketch may run many updates between flushes.
-fn retain_idle_view_targets(
-    mut texture_cache: ResMut<TextureCache>,
+/// Pending pixel writes applied at the start of a segment's pass.
+#[derive(Component, Clone, Default, ExtractComponent)]
+#[extract_app(RenderApp)]
+pub struct GraphicsPatches {
+    patches: Vec<(URect, Vec<u8>)>,
+    px_size: u32,
+}
+
+fn apply_graphics_patches(
+    view: bevy::render::renderer::ViewQuery<(&ViewTarget, &GraphicsPatches)>,
     render_device: Res<RenderDevice>,
-    idle: Query<&ViewTarget, Without<ExtractedCamera>>,
+    mut render_context: bevy::render::renderer::RenderContext,
 ) {
-    for target in &idle {
-        // these mirror the descriptors of bevy's `prepare_view_targets`
-        let main = target.main_texture();
-        let format = main.format();
-        let view_formats: &'static [TextureFormat] = match format {
-            TextureFormat::Bgra8Unorm => &[TextureFormat::Bgra8UnormSrgb],
-            TextureFormat::Rgba8Unorm => &[TextureFormat::Rgba8UnormSrgb],
-            _ => &[],
-        };
-        for label in ["main_texture_a", "main_texture_b"] {
-            texture_cache.get(
-                &render_device,
-                TextureDescriptor {
-                    label: Some(label),
-                    size: main.size(),
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format,
-                    usage: main.usage(),
-                    view_formats,
-                },
-            );
+    let (target, patches) = view.into_inner();
+    if patches.patches.is_empty() {
+        return;
+    }
+    let texture = target.main_texture().clone();
+    encode_patches(
+        &render_device,
+        render_context.command_encoder(),
+        &texture,
+        &patches.patches,
+        patches.px_size,
+    );
+}
+
+/// Copies pixel patches into `texture` in order, through one staging buffer.
+fn encode_patches(
+    render_device: &RenderDevice,
+    encoder: &mut bevy::render::render_resource::CommandEncoder,
+    texture: &Texture,
+    patches: &[(URect, Vec<u8>)],
+    px_size: u32,
+) {
+    let mut staging = Vec::new();
+    let mut offsets = Vec::with_capacity(patches.len());
+    for (rect, bytes) in patches {
+        let row = (rect.width() * px_size) as usize;
+        let padded = RenderDevice::align_copy_bytes_per_row(row);
+        offsets.push((staging.len() as u64, padded as u32));
+        for y in 0..rect.height() as usize {
+            staging.extend_from_slice(&bytes[y * row..(y + 1) * row]);
+            staging.resize(staging.len() + padded - row, 0);
         }
-        if let Some(sampled) = target.sampled_main_texture() {
-            texture_cache.get(
-                &render_device,
-                TextureDescriptor {
-                    label: Some("main_texture_sampled"),
-                    size: sampled.size(),
-                    mip_level_count: 1,
-                    sample_count: sampled.sample_count(),
-                    dimension: TextureDimension::D2,
-                    format,
-                    usage: TextureUsages::RENDER_ATTACHMENT,
-                    view_formats,
+    }
+    let buffer = render_device.create_buffer_with_data(
+        &bevy::render::render_resource::BufferInitDescriptor {
+            label: Some("processing_canvas_patches"),
+            contents: &staging,
+            usage: bevy::render::render_resource::BufferUsages::COPY_SRC,
+        },
+    );
+    for ((rect, _), (offset, bytes_per_row)) in patches.iter().zip(offsets) {
+        encoder.copy_buffer_to_texture(
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout {
+                    offset,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: None,
                 },
-            );
-        }
+            },
+            TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: Origin3d {
+                    x: rect.min.x,
+                    y: rect.min.y,
+                    z: 0,
+                },
+                aspect: Default::default(),
+            },
+            Extent3d {
+                width: rect.width(),
+                height: rect.height(),
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
@@ -125,17 +158,88 @@ pub struct Graphics {
     pixels: Option<Vec<u8>>,
     /// Part of `pixels` written by `set` and not uploaded yet
     dirty: Option<URect>,
+    /// Pixels written by `set` without a CPU copy and not uploaded yet, tightly packed, in order
+    patches: Vec<(URect, Vec<u8>)>,
+}
+
+/// The surface that draws of this graphics as an image refer to.
+#[derive(Component, Clone, Copy)]
+#[relationship(relationship_target = SurfaceOwner)]
+pub struct GraphicsSurface(pub Entity);
+
+/// The graphics rendering into this surface.
+#[derive(Component)]
+#[relationship_target(relationship = GraphicsSurface)]
+pub struct SurfaceOwner(Entity);
+
+impl SurfaceOwner {
+    pub fn graphics(&self) -> Entity {
+        self.0
+    }
+}
+
+/// The graphics a segment camera renders for, and the segment's index.
+#[derive(Component, Clone, Copy, ExtractComponent)]
+#[extract_app(RenderApp)]
+pub struct GraphicsView {
+    pub graphics: Entity,
+    pub index: usize,
+}
+
+/// Segments share one main texture, and the first renders whenever the graphics does.
+pub fn find_view_target<'a>(
+    views: impl Iterator<Item = (&'a GraphicsView, &'a ViewTarget)>,
+    entity: Entity,
+) -> Option<&'a ViewTarget> {
+    views
+        .filter(|(view, _)| view.graphics == entity)
+        .min_by_key(|(view, _)| view.index)
+        .map(|(_, target)| target)
 }
 
 pub fn view_target(app: &mut App, entity: Entity) -> Result<&ViewTarget> {
     let rw = app.sub_app_mut(RenderApp).world_mut();
-    let mut query = rw.query::<(&MainEntity, &ViewTarget)>();
-    for (main_entity, vt) in query.iter(rw) {
-        if **main_entity == entity {
-            return Ok(vt);
-        }
+    let mut query = rw.query::<(&GraphicsView, &ViewTarget)>();
+    find_view_target(query.iter(rw), entity).ok_or(ProcessingError::GraphicsNotFound)
+}
+
+/// A camera rendering one closed pass of a graphics' commands.
+#[derive(Component)]
+#[relationship(relationship_target = Segments)]
+pub struct SegmentOf(pub Entity);
+
+/// A graphics' segment cameras, reused from update to update.
+#[derive(Component, Default)]
+#[relationship_target(relationship = SegmentOf, linked_spawn)]
+pub struct Segments(Vec<Entity>);
+
+/// A camera that runs one filter over its graphics' canvas, ordered among the graphics' segments.
+#[derive(Component)]
+#[relationship(relationship_target = FilterSegments)]
+pub struct FilterSegmentOf(pub Entity);
+
+#[derive(Component, Default)]
+#[relationship_target(relationship = FilterSegmentOf, linked_spawn)]
+pub struct FilterSegments(Vec<Entity>);
+
+/// The draw and filter passes a graphics has queued for the next update.
+#[derive(Component, Default, Clone, Copy)]
+pub(crate) struct PassCounts {
+    segments: usize,
+    filters: usize,
+}
+
+impl PassCounts {
+    fn total(self) -> usize {
+        self.segments + self.filters
     }
-    Err(ProcessingError::GraphicsNotFound)
+}
+
+/// The graphics a pass closes and the segment it draws into.
+#[derive(Clone, Copy)]
+pub struct PassInput {
+    pub graphics: Entity,
+    pub segment: Entity,
 }
 
 macro_rules! graphics_mut {
@@ -407,10 +511,9 @@ pub fn create(
         render_layer,
         CommandBuffer::new(),
         RenderState::default(),
-        crate::image::BackgroundBlit::default(),
         (
             crate::color::ColorMode::default(),
-            crate::render::pool::DrawPool::default(),
+            GraphicsSurface(surface_entity),
         ),
         SurfaceSize(width, height),
         Graphics {
@@ -419,6 +522,7 @@ pub fn create(
             size,
             pixels: None,
             dirty: None,
+            patches: Vec::new(),
         },
     ));
     // no ambient light until a sketch asks for one
@@ -430,6 +534,12 @@ pub fn create(
     }
 
     let entity = entity_commands.id();
+    let main_texture = commands
+        .spawn((MainTexture::default(), ChildOf(entity)))
+        .id();
+    commands
+        .entity(entity)
+        .insert(CameraMainTexture(main_texture));
 
     Ok(entity)
 }
@@ -492,7 +602,7 @@ pub fn sync_to_surface(
 fn cluster_view_range(
     mut cameras: Query<
         (&Projection, &mut bevy::light::cluster::ClusterConfig),
-        (Changed<Projection>, With<Graphics>),
+        (Changed<Projection>, Or<(With<Graphics>, With<SegmentOf>)>),
     >,
 ) {
     use bevy::light::cluster::{ClusterConfig, ClusterFarZMode};
@@ -814,18 +924,34 @@ pub fn destroy(
     In(entity): In<Entity>,
     mut commands: Commands,
     mut layer_manager: ResMut<RenderLayersManager>,
-    graphics_query: Query<&RenderLayers>,
+    graphics_query: Query<(&RenderLayers, Option<&Segments>)>,
+    segment_layers: Query<&RenderLayers, With<SegmentOf>>,
 ) -> Result<()> {
-    let Ok(render_layers) = graphics_query.get(entity) else {
+    let Ok((render_layers, segments)) = graphics_query.get(entity) else {
         return Err(ProcessingError::GraphicsNotFound);
     };
 
     layer_manager.free(render_layers.clone());
+    for layers in segment_layers
+        .iter_many(segments.into_iter().flat_map(|s| s.0.iter()))
+        .flatten()
+    {
+        layer_manager.free(layers.clone());
+    }
     commands.entity(entity).despawn();
     Ok(())
 }
 
-pub fn begin_draw(
+pub fn begin_draw(app: &mut App, entity: Entity) -> Result<()> {
+    if is_queued(app, entity) {
+        crate::render::retire_draw_transients(app.world_mut(), entity);
+    }
+    app.world_mut()
+        .run_system_cached_with(begin_frame, entity)
+        .unwrap()
+}
+
+pub(crate) fn begin_frame(
     In(entity): In<Entity>,
     mut commands: Commands,
     mut state_query: Query<&mut RenderState>,
@@ -838,31 +964,61 @@ pub fn begin_draw(
     Ok(())
 }
 
-pub fn get_matrix(In(entity): In<Entity>, states: Query<&RenderState>) -> Result<Mat4> {
-    let state = states
-        .get(entity)
-        .map_err(|_| ProcessingError::GraphicsNotFound)?;
-    Ok(Mat4::from(state.transform.current()))
+/// The model matrix after the commands recorded so far, without closing them.
+pub fn current_matrix(world: &mut World, entity: Entity) -> Result<bevy::math::Affine3A> {
+    let (start, mut transform) = match world
+        .get_mut::<CommandBuffer>(entity)
+        .and_then(|mut buffer| buffer.recorded_transform.take())
+    {
+        Some(recorded) => (recorded.command_count, recorded.state),
+        None => (
+            0,
+            world
+                .get::<RenderState>(entity)
+                .ok_or(ProcessingError::GraphicsNotFound)?
+                .transform
+                .clone(),
+        ),
+    };
+    let Some(mut buffer) = world.get_mut::<CommandBuffer>(entity) else {
+        return Ok(transform.current());
+    };
+    for cmd in buffer.commands.iter().skip(start) {
+        transform.apply_command(cmd);
+    }
+    let end = buffer.commands.len();
+    let current = transform.current();
+    if end > 0 {
+        buffer.recorded_transform = Some(crate::render::command::Recorded {
+            command_count: end,
+            state: transform,
+        });
+    }
+    Ok(current)
 }
 
-pub fn model_point(
-    In((entity, point)): In<(Entity, Vec3)>,
-    states: Query<&RenderState>,
-) -> Result<Vec3> {
-    let state = states
-        .get(entity)
-        .map_err(|_| ProcessingError::GraphicsNotFound)?;
-    Ok(state.transform.transform_point(point))
+pub fn get_matrix(world: &mut World, entity: Entity) -> Result<Mat4> {
+    Ok(Mat4::from(current_matrix(world, entity)?))
 }
 
-pub fn screen_point(
-    In((entity, point)): In<(Entity, Vec3)>,
-    query: Query<(&RenderState, &Projection, &Transform, &SurfaceSize)>,
-) -> Result<Vec3> {
-    let (state, projection, camera_transform, size) = query
-        .get(entity)
-        .map_err(|_| ProcessingError::GraphicsNotFound)?;
-    let world = state.transform.transform_point(point);
+pub fn model_point(world: &mut World, entity: Entity, point: Vec3) -> Result<Vec3> {
+    Ok(current_matrix(world, entity)?.transform_point3(point))
+}
+
+pub fn screen_point(world: &mut World, entity: Entity, point: Vec3) -> Result<Vec3> {
+    let world_point = model_point(world, entity, point)?;
+    let (projection, camera_transform, size) = world
+        .get_entity(entity)
+        .ok()
+        .and_then(|e| {
+            Some((
+                e.get::<Projection>()?,
+                e.get::<Transform>()?,
+                e.get::<SurfaceSize>()?,
+            ))
+        })
+        .ok_or(ProcessingError::GraphicsNotFound)?;
+    let world = world_point;
     let clip_from_view = projection.get_clip_from_view();
     let view_from_world = camera_transform.to_matrix().inverse();
     let clip = clip_from_view * view_from_world * world.extend(1.0);
@@ -878,36 +1034,388 @@ pub fn screen_point(
     ))
 }
 
-pub fn flush(app: &mut App, entity: Entity) -> Result<()> {
-    // `set` pixels go up first so the draws queued after them land on top
+/// A camera that renders in the next update.
+#[derive(Component)]
+pub(crate) struct Queued;
+
+/// The order queued graphics render in, counting up with every close.
+#[derive(Resource, Default)]
+pub(crate) struct QueueOrder(isize);
+
+impl QueueOrder {
+    pub fn current(&self) -> isize {
+        self.0
+    }
+
+    pub fn advance(&mut self) -> isize {
+        self.0 += 1;
+        self.0
+    }
+}
+
+/// Renders the queued graphics.
+pub fn pump(app: &mut App) {
+    app.update();
+}
+
+/// Renders the queued graphics, if there are any.
+pub fn settle(app: &mut App) {
+    if app.world_mut().run_system_cached(anything_queued).unwrap() {
+        pump(app);
+    }
+}
+
+fn anything_queued(queued: Query<(), With<Queued>>) -> bool {
+    !queued.is_empty()
+}
+
+fn is_queued(app: &App, entity: Entity) -> bool {
+    app.world().entity(entity).contains::<PassCounts>()
+}
+
+/// Gives `camera` the next place in the frame order and queues it, returning its order.
+pub(crate) fn enqueue_camera(world: &mut World, camera: Entity) -> isize {
+    crate::compute_camera::seal(world);
+    let order = world.resource_mut::<QueueOrder>().advance();
+    if let Some(mut camera) = world.get_mut::<Camera>(camera) {
+        camera.order = order;
+    }
+    world.entity_mut(camera).insert(Queued);
+    order
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    ClosingUsers,
+    Processing,
+}
+
+/// Graphics currently closing or publishing.
+#[derive(Resource, Default)]
+struct Closing(EntityHashMap<Phase>);
+
+fn phase(app: &App, graphics: Entity) -> Option<Phase> {
+    app.world()
+        .get_resource::<Closing>()
+        .and_then(|closing| closing.0.get(&graphics).copied())
+}
+
+fn set_phase(app: &mut App, graphics: Entity, phase: Option<Phase>) {
+    let mut closing = app
+        .world_mut()
+        .get_resource_or_insert_with(Closing::default);
+    match phase {
+        Some(phase) => closing.0.insert(graphics, phase),
+        None => closing.0.remove(&graphics),
+    };
+}
+
+/// Whether `graphics` is being closed or published.
+pub(crate) fn is_closing(world: &World, graphics: Entity) -> bool {
+    world
+        .get_resource::<Closing>()
+        .is_some_and(|closing| closing.0.contains_key(&graphics))
+}
+
+/// Turns the commands drawn so far into this graphics' pass, rendered by the next update.
+pub fn close(app: &mut App, entity: Entity) -> Result<()> {
+    app.world()
+        .get_entity(entity)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?;
+    if phase(app, entity).is_some() {
+        return Ok(());
+    }
+    set_phase(app, entity, Some(Phase::ClosingUsers));
+    let result = close_passes(app, entity);
+    set_phase(app, entity, None);
+    result
+}
+
+fn close_passes(app: &mut App, entity: Entity) -> Result<()> {
+    crate::access::close_graphics_users(app, entity)?;
+    set_phase(app, entity, Some(Phase::Processing));
     upload_dirty(app, entity)?;
+    let presents = app.world().entity(entity).contains::<Present>();
+    if !has_commands(app, entity) && !presents && !has_patches(app.world(), entity) {
+        return Ok(());
+    }
     if has_commands(app, entity)
         && let Some(mut graphics) = app.world_mut().get_mut::<Graphics>(entity)
     {
         graphics.pixels = None;
     }
-    graphics_mut!(app, entity).insert(Flush);
-    // a mid-frame `background()` leaves the rest of the commands for another pass
     loop {
-        app.update();
-        let pending = graphics_mut!(app, entity)
-            .get::<CommandBuffer>()
-            .is_some_and(|buffer| !buffer.commands.is_empty());
-        if !pending {
-            break;
+        close_segment(app, entity)?;
+        if !has_commands(app, entity) {
+            return Ok(());
         }
     }
-    graphics_mut!(app, entity).remove::<Flush>();
-    crate::destroy::run_pending(app.world_mut());
+}
+
+/// Passes a graphics can queue before an update renders them.
+const MAX_QUEUED_SEGMENTS: usize = 64;
+
+fn pass_counts(world: &World, entity: Entity) -> Result<PassCounts> {
+    Ok(world
+        .get_entity(entity)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?
+        .get::<PassCounts>()
+        .copied()
+        .unwrap_or_default())
+}
+
+/// Renders what `graphics` has queued if it can't queue another pass.
+fn make_room(app: &mut App, graphics: Entity) -> Result<()> {
+    if pass_counts(app.world(), graphics)?.total() >= MAX_QUEUED_SEGMENTS {
+        pump(app);
+    }
     Ok(())
 }
 
-/// Brings the target up to date with what was drawn so far; no update when nothing is queued
+fn close_segment(app: &mut App, entity: Entity) -> Result<()> {
+    let reads = recorded_reads(app.world(), entity);
+    publish_read(app, Some(entity), &reads)?;
+    make_room(app, entity)?;
+    let world = app.world_mut();
+    let presents = world
+        .get_entity(entity)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?
+        .contains::<Present>();
+    if presents {
+        world.entity_mut(entity).remove::<NeedsPublish>();
+    }
+    let mut carried = Vec::new();
+    crate::access::carried(world, entity, |read| carried.push(read));
+    let segment = prepare_segment(world, entity)?;
+    flush_segment(world, entity, segment);
+    crate::access::queue_pass(world, entity, carried, presents);
+    crate::access::dependencies_changed(world);
+    Ok(())
+}
+
+/// What the recorded commands of `entity` and its carried style read.
+fn recorded_reads(world: &World, entity: Entity) -> crate::access::AccessSet {
+    let mut reads = crate::access::AccessSet::default();
+    if let Some(buffer) = world.get::<crate::render::command::CommandBuffer>(entity) {
+        for &referenced in buffer.references.keys() {
+            reads.uses(world, referenced);
+        }
+    }
+    crate::access::carried(world, entity, |read| reads.uses(world, read));
+    reads
+}
+
+/// Takes the next segment camera of `entity`, synced and queued in frame order.
+fn prepare_segment(world: &mut World, entity: Entity) -> Result<Entity> {
+    let mut counts = pass_counts(world, entity)?;
+    let segment = segment(world, entity, counts.segments);
+    sync_segment(world, entity, segment);
+    let patches = take_patches(world, entity)?;
+    world.entity_mut(segment).insert(patches);
+    crate::render::share_draw_transients(world, entity, segment);
+    enqueue_camera(world, segment);
+    counts.segments += 1;
+    world.entity_mut(entity).insert(counts);
+    Ok(segment)
+}
+
+fn flush_segment(world: &mut World, entity: Entity, segment: Entity) {
+    world
+        .run_system_cached_with(crate::render::clear_flush_transients, segment)
+        .unwrap();
+    world
+        .run_system_cached_with(
+            crate::render::flush_draw_commands,
+            PassInput {
+                graphics: entity,
+                segment,
+            },
+        )
+        .unwrap();
+}
+
+/// The graphics' output is behind its texture.
+#[derive(Component)]
+pub(crate) struct NeedsPublish;
+
+/// Queues an empty pass of `graphics` that brings its output up to its texture.
+fn publish(app: &mut App, graphics: Entity) -> Result<()> {
+    if app.world().get::<NeedsPublish>(graphics).is_none() || has_commands(app, graphics) {
+        return Ok(());
+    }
+    let outer = phase(app, graphics);
+    if outer == Some(Phase::Processing) {
+        return Ok(());
+    }
+    set_phase(app, graphics, Some(Phase::Processing));
+    let result = publish_pass(app, graphics);
+    set_phase(app, graphics, outer);
+    if let Ok(mut entity) = app.world_mut().get_entity_mut(graphics) {
+        entity.remove::<Present>();
+        if result.is_err() {
+            entity.insert(NeedsPublish);
+        }
+    }
+    result
+}
+
+fn publish_pass(app: &mut App, graphics: Entity) -> Result<()> {
+    upload_dirty(app, graphics)?;
+    let mut entity = app
+        .world_mut()
+        .get_entity_mut(graphics)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?;
+    entity.remove::<NeedsPublish>();
+    entity.insert(Present);
+    close_segment(app, graphics)
+}
+
+/// Publishes the graphics other than `reader` whose output `reads` includes.
+pub(crate) fn publish_read(
+    app: &mut App,
+    reader: Option<Entity>,
+    reads: &crate::access::AccessSet,
+) -> Result<()> {
+    let world = app.world();
+    let mut behind: Vec<Entity> = reads
+        .entities()
+        .filter_map(|read| {
+            if world.get::<GraphicsSurface>(read).is_some() {
+                Some(read)
+            } else {
+                world.get::<SurfaceOwner>(read).map(SurfaceOwner::graphics)
+            }
+        })
+        .filter(|&graphics| {
+            Some(graphics) != reader && world.get::<NeedsPublish>(graphics).is_some()
+        })
+        .collect();
+    behind.sort();
+    behind.dedup();
+    for graphics in behind {
+        publish(app, graphics)?;
+    }
+    Ok(())
+}
+
+/// Queues `filter`, which reads and writes `access`, to run over `graphics` after its passes so far.
+pub(crate) fn queue_filter(
+    app: &mut App,
+    graphics: Entity,
+    filter: crate::render::filter::QueuedFilter,
+    access: &crate::access::AccessSet,
+) -> Result<()> {
+    make_room(app, graphics)?;
+    let world = app.world_mut();
+    world
+        .resource_mut::<crate::access::QueuedAccess>()
+        .record(access);
+    let mut counts = pass_counts(world, graphics)?;
+    let camera = match world
+        .get::<FilterSegments>(graphics)
+        .and_then(|cameras| cameras.0.get(counts.filters))
+    {
+        Some(&camera) => camera,
+        None => {
+            let main_texture = world.get::<CameraMainTexture>(graphics).map(|t| t.0);
+            let mut camera = world.spawn((
+                FilterSegmentOf(graphics),
+                Camera {
+                    clear_color: ClearColorConfig::None,
+                    output_mode: CameraOutputMode::Skip,
+                    ..default()
+                },
+                bevy::render::camera::CameraRenderGraph::new(crate::render::filter::FilterGraph),
+                RenderLayers::none(),
+                Msaa::Off,
+            ));
+            if let Some(main_texture) = main_texture {
+                camera.insert(CameraMainTexture(main_texture));
+            }
+            camera.id()
+        }
+    };
+    sync_target(world, graphics, camera);
+    enqueue_camera(world, camera);
+    world.entity_mut(camera).insert(filter);
+    counts.filters += 1;
+    world.entity_mut(graphics).insert((counts, NeedsPublish));
+    Ok(())
+}
+
+fn copy<C: Component + Clone>(world: &mut World, from: Entity, to: Entity) {
+    match world.get::<C>(from).cloned() {
+        Some(component) => {
+            world.entity_mut(to).insert(component);
+        }
+        None => {
+            world.entity_mut(to).remove::<C>();
+        }
+    }
+}
+
+/// Gives a camera rendering into `graphics` its target and texture settings.
+fn sync_target(world: &mut World, graphics: Entity, camera: Entity) {
+    copy::<RenderTarget>(world, graphics, camera);
+    copy::<Hdr>(world, graphics, camera);
+    copy::<CameraMainTextureUsages>(world, graphics, camera);
+}
+
+/// The graphics' `index`th segment camera, made on first use.
+fn segment(world: &mut World, graphics: Entity, index: usize) -> Entity {
+    if let Some(&segment) = world
+        .get::<Segments>(graphics)
+        .and_then(|segments| segments.0.get(index))
+    {
+        return segment;
+    }
+    let layers = world.resource_mut::<RenderLayersManager>().allocate();
+    let main_texture = world.get::<CameraMainTexture>(graphics).map(|t| t.0);
+    let mut segment = world.spawn((
+        SegmentOf(graphics),
+        GraphicsView { graphics, index },
+        layers,
+        crate::render::pool::DrawPool::default(),
+        crate::render::pool::BatchPool::default(),
+        crate::image::BackgroundBlit::default(),
+        GraphicsPatches::default(),
+    ));
+    if let Some(main_texture) = main_texture {
+        segment.insert(CameraMainTexture(main_texture));
+    }
+    segment.id()
+}
+
+/// Gives a segment the view and camera settings the graphics has now.
+fn sync_segment(world: &mut World, graphics: Entity, segment: Entity) {
+    sync_target(world, graphics, segment);
+    copy::<Camera3d>(world, graphics, segment);
+    copy::<Camera>(world, graphics, segment);
+    copy::<Projection>(world, graphics, segment);
+    copy::<Transform>(world, graphics, segment);
+    copy::<Tonemapping>(world, graphics, segment);
+    copy::<DebandDither>(world, graphics, segment);
+    copy::<Msaa>(world, graphics, segment);
+    copy::<ClusterConfig>(world, graphics, segment);
+    copy::<Bloom>(world, graphics, segment);
+}
+
+/// Brings the target up to date with what was drawn so far.
+pub fn flush(app: &mut App, entity: Entity) -> Result<()> {
+    close(app, entity)?;
+    if is_queued(app, entity) {
+        pump(app);
+    }
+    Ok(())
+}
+
+/// Closes the commands drawn so far, if there are any; no update.
 pub fn flush_pending(app: &mut App, entity: Entity) -> Result<()> {
     if has_commands(app, entity) {
-        flush(app, entity)
+        close(app, entity)
     } else {
-        upload_dirty(app, entity)
+        upload_dirty(app, entity)?;
+        publish(app, entity)
     }
 }
 
@@ -922,15 +1430,26 @@ fn upload_dirty(app: &mut App, entity: Entity) -> Result<()> {
     let Some(graphics) = app.world().get::<Graphics>(entity) else {
         return Ok(());
     };
-    let Some(rect) = graphics.dirty else {
+    if graphics.dirty.is_none() && graphics.patches.is_empty() {
         return Ok(());
-    };
+    }
     let (size, format) = (graphics.size, graphics.texture_format);
+    if crate::access::write(app, entity, false)? != crate::access::Plan::Now {
+        return Ok(());
+    }
     let texture = view_target(app, entity)?.main_texture().clone();
+    let (dirty, patches) = {
+        let mut graphics = app
+            .world_mut()
+            .get_mut::<Graphics>(entity)
+            .ok_or(ProcessingError::GraphicsNotFound)?;
+        (graphics.dirty.take(), std::mem::take(&mut graphics.patches))
+    };
     let world = app.world();
-    if let Some(data) = world
-        .get::<Graphics>(entity)
-        .and_then(|g| g.pixels.as_deref())
+    if let Some(rect) = dirty
+        && let Some(data) = world
+            .get::<Graphics>(entity)
+            .and_then(|g| g.pixels.as_deref())
     {
         crate::image::write_rect(
             world.resource::<RenderQueue>(),
@@ -941,10 +1460,62 @@ fn upload_dirty(app: &mut App, entity: Entity) -> Result<()> {
             rect,
         )?;
     }
-    if let Some(mut graphics) = app.world_mut().get_mut::<Graphics>(entity) {
-        graphics.dirty = None;
+    if !patches.is_empty() {
+        let px_size = pixel_size(format)?;
+        app.world_mut()
+            .run_system_cached_with(upload_patches, (texture, patches, px_size as u32))
+            .unwrap();
     }
+    mark_unpublished(app.world_mut(), entity);
     Ok(())
+}
+
+/// Whether `graphics` has pixels written while its passes were queued.
+fn has_patches(world: &World, graphics: Entity) -> bool {
+    world
+        .get::<Graphics>(graphics)
+        .is_some_and(|g| !g.patches.is_empty() || g.dirty.is_some())
+}
+
+/// Takes the pixels written to `graphics` and not uploaded, for its next pass to apply.
+fn take_patches(world: &mut World, graphics: Entity) -> Result<GraphicsPatches> {
+    let mut g = world
+        .get_mut::<Graphics>(graphics)
+        .ok_or(ProcessingError::GraphicsNotFound)?;
+    let px_size = pixel_size(g.texture_format)? as u32;
+    let mut patches = std::mem::take(&mut g.patches);
+    if let Some(rect) = g.dirty.take()
+        && let Some(data) = g.pixels.as_deref()
+    {
+        let stride = g.size.width as usize * px_size as usize;
+        let run = rect.width() as usize * px_size as usize;
+        let mut bytes = Vec::with_capacity(run * rect.height() as usize);
+        for y in rect.min.y..rect.max.y {
+            let start = y as usize * stride + rect.min.x as usize * px_size as usize;
+            bytes.extend_from_slice(&data[start..start + run]);
+        }
+        patches.push((rect, bytes));
+    }
+    Ok(GraphicsPatches { patches, px_size })
+}
+
+/// The output of `graphics` no longer shows its canvas.
+fn mark_unpublished(world: &mut World, graphics: Entity) {
+    if world.get::<NeedsPublish>(graphics).is_none() {
+        world.entity_mut(graphics).insert(NeedsPublish);
+    }
+}
+
+fn upload_patches(
+    In((texture, patches, px_size)): In<(Texture, Vec<(URect, Vec<u8>)>, u32)>,
+    render_device: Res<RenderDevice>,
+    render_queue: Res<RenderQueue>,
+) {
+    let mut encoder = render_device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("processing_canvas_patches"),
+    });
+    encode_patches(&render_device, &mut encoder, &texture, &patches, px_size);
+    render_queue.submit(std::iter::once(encoder.finish()));
 }
 
 /// The canvas texture for a GPU reader, with pending `set` pixels uploaded
@@ -953,11 +1524,12 @@ pub fn main_texture(app: &mut App, entity: Entity) -> Result<Texture> {
     Ok(view_target(app, entity)?.main_texture().clone())
 }
 
-/// Drops the CPU copy after something other than a flush wrote the canvas texture
+/// Drops the CPU copy and marks the output stale after something other than a pass wrote the canvas
 pub fn invalidate_pixels(app: &mut App, entity: Entity) {
     if let Some(mut graphics) = app.world_mut().get_mut::<Graphics>(entity) {
         graphics.pixels = None;
         graphics.dirty = None;
+        mark_unpublished(app.world_mut(), entity);
     }
 }
 
@@ -1161,9 +1733,10 @@ pub fn write_region(
     if x1 <= x0 || y1 <= y0 {
         return Ok(());
     }
-    // draws queued before this write must land under it
     if has_commands(app, entity) {
-        flush(app, entity)?;
+        close(app, entity)?;
+    } else {
+        crate::access::close_readers(app, entity)?;
     }
     let (cw, ch) = ((x1 - x0) as u32, (y1 - y0) as u32);
     let clipped: Vec<LinearRgba> = (y0..y1)
@@ -1191,24 +1764,16 @@ pub fn write_region(
             data[dst..dst + run].copy_from_slice(&bytes[row * run..(row + 1) * run]);
         }
         graphics.dirty = Some(graphics.dirty.map_or(rect, |d| d.union(rect)));
+        mark_unpublished(app.world_mut(), entity);
         return Ok(());
     }
-    let texture = view_target(app, entity)?.main_texture().clone();
     app.world_mut()
-        .run_system_cached_with(
-            update_region_write,
-            (
-                entity,
-                texture,
-                x0 as u32,
-                y0 as u32,
-                cw,
-                ch,
-                bytes,
-                px_size as u32,
-            ),
-        )
-        .unwrap()
+        .get_mut::<Graphics>(entity)
+        .ok_or(ProcessingError::GraphicsNotFound)?
+        .patches
+        .push((rect, bytes));
+    mark_unpublished(app.world_mut(), entity);
+    Ok(())
 }
 
 pub fn apply_filter(app: &mut App, graphics: Entity, filter: Entity) -> Result<()> {
@@ -1221,13 +1786,16 @@ pub struct Present;
 
 pub fn present(app: &mut App, entity: Entity) -> Result<()> {
     graphics_mut!(app, entity).insert(Present);
-    let result = flush(app, entity);
-    graphics_mut!(app, entity)
-        .remove::<Present>()
-        .get_mut::<Camera>()
-        .ok_or(ProcessingError::GraphicsNotFound)?
-        .output_mode = CameraOutputMode::Skip;
-    result
+    let result = close(app, entity);
+    graphics_mut!(app, entity).remove::<Present>();
+    result?;
+    if matches!(
+        app.world().get::<RenderTarget>(entity),
+        Some(RenderTarget::Window(_))
+    ) {
+        settle(app);
+    }
+    Ok(())
 }
 
 /// End the current draw
@@ -1262,19 +1830,23 @@ pub fn warmup(app: &mut App, entity: Entity) -> Result<()> {
             )
             .unwrap()?;
         present(app, entity)?;
+        settle(app);
     }
     Ok(())
 }
 
-pub fn record_command(
+pub(crate) fn record_command(
     In((graphics_entity, cmd)): In<(Entity, DrawCommand)>,
     mut graphics_query: Query<&mut CommandBuffer>,
+    mut closed: ResMut<crate::access::ClosedUsers>,
 ) -> Result<()> {
     let mut command_buffer = graphics_query
         .get_mut(graphics_entity)
         .map_err(|_| ProcessingError::GraphicsNotFound)?;
 
-    command_buffer.push(cmd);
+    if command_buffer.push(cmd) {
+        closed.clear();
+    }
     Ok(())
 }
 

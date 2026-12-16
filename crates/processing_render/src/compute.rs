@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use bevy::asset::{AssetId, RenderAssetUsages};
+use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::MeshVertexAttribute;
 use bevy::{
     prelude::*,
@@ -10,9 +11,9 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{
             BindGroupLayoutDescriptor, Buffer as WgpuBuffer, BufferDescriptor, BufferUsages,
-            CachedComputePipelineId, CachedPipelineState, CommandEncoderDescriptor,
-            ComputePassDescriptor, ComputePipelineDescriptor, MapMode, OwnedBindingResource,
-            PipelineCache, PollType,
+            COPY_BUFFER_ALIGNMENT, CachedComputePipelineId, CachedPipelineState, CommandEncoder,
+            CommandEncoderDescriptor, ComputePassDescriptor, ComputePipelineDescriptor, MapMode,
+            OwnedBindingResource, PipelineCache, PollType,
         },
         renderer::{RenderDevice, RenderQueue},
         storage::{GpuShaderBuffer, ShaderBuffer, ShaderBufferData},
@@ -25,23 +26,157 @@ use bevy_naga_reflect::reflect::ParameterCategory;
 
 use crate::geometry::{Attribute, Geometry};
 use crate::material::custom::Shader;
-use processing_core::error::{ProcessingError, Result};
+use crate::{access, compute_camera, graphics, image};
+use processing_core::error::{ProcessingError, Result as ProcessingResult};
 
 pub struct ComputePlugin;
 
 impl Plugin for ComputePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Last, invalidate_rw_buffers);
+        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render_app
+                .init_resource::<UpdateUploads>()
+                .add_systems(
+                    bevy::render::ExtractSchedule,
+                    (image::upload_pending, extract_uploads).chain(),
+                )
+                .add_systems(
+                    bevy::render::Render,
+                    write_uploads
+                        .in_set(bevy::render::RenderSystems::PrepareResources)
+                        .after(bevy::render::RenderSystems::PrepareAssets),
+                );
+        }
     }
 }
 
 #[derive(Component)]
+#[component(on_insert = access::own_buffer, on_discard = access::disown_buffer)]
 pub struct Buffer {
     pub handle: Handle<ShaderBuffer>,
     pub readback_buffer: WgpuBuffer,
     pub size: u64,
-    pub synced: bool,
-    pub bound_rw: bool,
+    pub(crate) synced: bool,
+    /// Bytes written to the CPU copy and not yet to the GPU.
+    pub(crate) pending: Option<(u64, u64)>,
+}
+
+/// Buffers with CPU writes waiting to go to the GPU.
+#[derive(Resource, Default)]
+pub(crate) struct PendingUploads(bevy::ecs::entity::EntityHashSet);
+
+/// Updates the CPU copy and marks the written range dirty.
+pub(crate) fn write_cpu(
+    world: &mut World,
+    entity: Entity,
+    offset: u64,
+    data: &[u8],
+) -> ProcessingResult<()> {
+    let id = world
+        .get::<Buffer>(entity)
+        .ok_or(ProcessingError::BufferNotFound)?
+        .handle
+        .id();
+    let mut buffers = world.resource_mut::<Assets<ShaderBuffer>>();
+    let asset = buffers
+        .get_mut_untracked(id)
+        .ok_or(ProcessingError::BufferNotFound)?;
+    patch_asset(asset, offset, data)?;
+    let end = offset + data.len() as u64;
+    let mut buffer = world
+        .get_mut::<Buffer>(entity)
+        .ok_or(ProcessingError::BufferNotFound)?;
+    buffer.pending = Some(match buffer.pending {
+        Some((start, stop)) => (start.min(offset), stop.max(end)),
+        None => (offset, end),
+    });
+    world.resource_mut::<PendingUploads>().0.insert(entity);
+    Ok(())
+}
+
+/// Bytes written at `offset` of a buffer asset.
+pub struct BufferWrite {
+    pub handle: Handle<ShaderBuffer>,
+    pub offset: u64,
+    pub data: Vec<u8>,
+}
+
+fn take_pending(world: &mut World, entities: Option<&[Entity]>) -> Vec<BufferWrite> {
+    let waiting: Vec<Entity> = {
+        let pending = &world.resource::<PendingUploads>().0;
+        match entities {
+            Some(entities) => entities
+                .iter()
+                .copied()
+                .filter(|entity| pending.contains(entity))
+                .collect(),
+            None => pending.iter().copied().collect(),
+        }
+    };
+    let mut writes = Vec::with_capacity(waiting.len());
+    for entity in waiting {
+        world.resource_mut::<PendingUploads>().0.remove(&entity);
+        let Some(mut buffer) = world.get_mut::<Buffer>(entity) else {
+            continue;
+        };
+        let Some((start, end)) = buffer.pending.take() else {
+            continue;
+        };
+        let handle = buffer.handle.clone();
+        let Some(bytes) = world
+            .resource::<Assets<ShaderBuffer>>()
+            .get(&handle)
+            .and_then(shader_buffer_bytes)
+            .map(|bytes| bytes[start as usize..end as usize].to_vec())
+        else {
+            continue;
+        };
+        writes.push(BufferWrite {
+            handle,
+            offset: start,
+            data: bytes,
+        });
+    }
+    writes
+}
+
+/// Sends the CPU writes waiting in `entities`, or in every buffer, to the GPU now.
+pub(crate) fn upload_pending(app: &mut App, entities: Option<&[Entity]>) {
+    let writes = take_pending(app.world_mut(), entities);
+    let render_world = app.sub_app_mut(bevy::render::RenderApp).world_mut();
+    for write in &writes {
+        render_world
+            .run_system_cached_with(write_buffer_gpu, write)
+            .unwrap();
+    }
+}
+
+/// The CPU writes an update sends to the GPU before its passes run.
+#[derive(Resource, Default)]
+struct UpdateUploads(Vec<BufferWrite>);
+
+fn extract_uploads(
+    mut main_world: ResMut<bevy::render::MainWorld>,
+    mut uploads: ResMut<UpdateUploads>,
+) {
+    uploads.0 = take_pending(&mut main_world, None);
+}
+
+fn write_uploads(
+    mut uploads: ResMut<UpdateUploads>,
+    gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    render_queue: Res<RenderQueue>,
+) {
+    for BufferWrite {
+        handle,
+        offset,
+        data,
+    } in uploads.0.drain(..)
+    {
+        if let Some(gpu_buffer) = gpu_buffers.get(&handle) {
+            render_queue.write_buffer(&gpu_buffer.buffer, offset, &data);
+        }
+    }
 }
 
 fn readback_buffer(device: &RenderDevice, size: u64) -> WgpuBuffer {
@@ -69,7 +204,7 @@ pub fn create_buffer(
             readback_buffer: readback_buffer(&render_device, size),
             size,
             synced: true,
-            bound_rw: false,
+            pending: None,
         })
         .id()
 }
@@ -89,7 +224,7 @@ pub fn create_buffer_with_usage(
             readback_buffer: readback_buffer(&render_device, size),
             size,
             synced: true,
-            bound_rw: false,
+            pending: None,
         })
         .id()
 }
@@ -108,39 +243,122 @@ pub fn create_buffer_with_data(
             readback_buffer: readback_buffer(&render_device, size),
             size,
             synced: true,
-            bound_rw: false,
+            pending: None,
         })
         .id()
 }
 
+/// Writes `write` to buffer `entity`, in order with the GPU work queued so far.
+pub(crate) fn write(app: &mut App, entity: Entity, write: BufferWrite) -> ProcessingResult<()> {
+    let on_gpu = prepared(app, &write.handle);
+    let aligned = write.offset.is_multiple_of(COPY_BUFFER_ALIGNMENT)
+        && (write.data.len() as u64).is_multiple_of(COPY_BUFFER_ALIGNMENT);
+    let set = access::AccessSet::writing(app.world(), entity);
+    match access::plan(app, &set, on_gpu && aligned)? {
+        access::Plan::Now => {}
+        access::Plan::Pump => graphics::pump(app),
+        access::Plan::Ordered => return queue_write(app, entity, write, &set),
+    }
+    write_now(app, entity, write, on_gpu)
+}
+
+fn prepared(app: &App, handle: &Handle<ShaderBuffer>) -> bool {
+    app.sub_app(bevy::render::RenderApp)
+        .world()
+        .resource::<RenderAssets<GpuShaderBuffer>>()
+        .get(handle)
+        .is_some()
+}
+
+fn queue_write(
+    app: &mut App,
+    entity: Entity,
+    write: BufferWrite,
+    set: &access::AccessSet,
+) -> ProcessingResult<()> {
+    let computed = access::computed(app.world(), set);
+    upload_pending(app, Some(&[entity]));
+    let mut buffer = app
+        .world_mut()
+        .get_mut::<Buffer>(entity)
+        .ok_or(ProcessingError::BufferNotFound)?;
+    if computed {
+        buffer.synced = false;
+    }
+    let synced = buffer.synced;
+    if synced {
+        app.world_mut()
+            .run_system_cached_with(patch_buffer_asset, &write)
+            .unwrap()?;
+    }
+    compute_camera::queue_buffer_write(app, entity, write.handle, write.offset, write.data, synced);
+    Ok(())
+}
+
+fn write_now(
+    app: &mut App,
+    entity: Entity,
+    write: BufferWrite,
+    on_gpu: bool,
+) -> ProcessingResult<()> {
+    let synced = app
+        .world()
+        .get::<Buffer>(entity)
+        .ok_or(ProcessingError::BufferNotFound)?
+        .synced;
+    if on_gpu && synced {
+        return write_cpu(app.world_mut(), entity, write.offset, &write.data);
+    }
+    let uploaded = app
+        .sub_app_mut(bevy::render::RenderApp)
+        .world_mut()
+        .run_system_cached_with(write_buffer_gpu, &write)
+        .unwrap();
+    if uploaded && !synced {
+        return Ok(());
+    }
+    let world = app.world_mut();
+    if uploaded {
+        world.run_system_cached_with(patch_buffer_asset, &write)
+    } else {
+        world.run_system_cached_with(write_buffer_asset, &write)
+    }
+    .unwrap()
+}
+
 /// Writes to the GPU buffer, false if it isn't prepared yet.
 pub fn write_buffer_gpu(
-    InRef((handle, offset, data)): InRef<(Handle<ShaderBuffer>, u64, Vec<u8>)>,
+    InRef(write): InRef<BufferWrite>,
     gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
     render_queue: Res<RenderQueue>,
 ) -> bool {
-    let Some(gpu_buffer) = gpu_buffers.get(handle) else {
+    let Some(gpu_buffer) = gpu_buffers.get(&write.handle) else {
         return false;
     };
-    render_queue.write_buffer(&gpu_buffer.buffer, *offset, data);
+    render_queue.write_buffer(&gpu_buffer.buffer, write.offset, &write.data);
     true
 }
 
-/// Writes to the buffer's asset.
+/// Writes to the buffer's asset, so the asset re-uploads.
 pub fn write_buffer_asset(
-    In(((handle, offset, data), tracked)): In<((Handle<ShaderBuffer>, u64, Vec<u8>), bool)>,
+    InRef(write): InRef<BufferWrite>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
-) -> Result<()> {
-    let patched = if tracked {
-        buffers
-            .get_mut(&handle)
-            .map(|mut asset| patch_asset(&mut asset, offset, &data))
-    } else {
-        buffers
-            .get_mut_untracked(handle.id())
-            .map(|asset| patch_asset(asset, offset, &data))
-    };
-    patched.ok_or(ProcessingError::BufferNotFound)?
+) -> ProcessingResult<()> {
+    let mut asset = buffers
+        .get_mut(&write.handle)
+        .ok_or(ProcessingError::BufferNotFound)?;
+    patch_asset(&mut asset, write.offset, &write.data)
+}
+
+/// Writes to the buffer's asset without re-uploading it.
+pub fn patch_buffer_asset(
+    InRef(write): InRef<BufferWrite>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) -> ProcessingResult<()> {
+    let asset = buffers
+        .get_mut_untracked(write.handle.id())
+        .ok_or(ProcessingError::BufferNotFound)?;
+    patch_asset(asset, write.offset, &write.data)
 }
 
 /// The CPU copy of a buffer's contents, if it has one.
@@ -151,7 +369,7 @@ pub fn shader_buffer_bytes(asset: &ShaderBuffer) -> Option<&[u8]> {
     }
 }
 
-fn patch_asset(asset: &mut ShaderBuffer, offset: u64, data: &[u8]) -> Result<()> {
+fn patch_asset(asset: &mut ShaderBuffer, offset: u64, data: &[u8]) -> ProcessingResult<()> {
     let ShaderBufferData::Initialized { data: dst, .. } = &mut asset.data else {
         return Err(ProcessingError::BufferNotFound);
     };
@@ -168,7 +386,7 @@ pub fn read_buffer_gpu(
     gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
-) -> Result<Vec<u8>> {
+) -> ProcessingResult<Vec<u8>> {
     let gpu_buffer = &gpu_buffers
         .get(&handle)
         .ok_or(ProcessingError::BufferNotFound)?
@@ -198,15 +416,57 @@ pub fn read_buffer_gpu(
     Ok(bytes)
 }
 
-pub fn invalidate_rw_buffers(mut buffers: Query<&mut Buffer>) {
-    for mut buf in &mut buffers {
-        if buf.bound_rw && buf.synced {
-            buf.synced = false;
+/// The CPU copies of buffers and images, by the asset they mirror.
+#[derive(SystemParam)]
+pub(crate) struct CpuCopies<'w, 's> {
+    owners: Res<'w, access::AssetOwners>,
+    buffers: Query<'w, 's, &'static mut Buffer>,
+    images: Query<'w, 's, &'static mut image::Image>,
+}
+
+impl CpuCopies<'_, '_> {
+    /// Marks the CPU copies of the buffers and images in `written` as stale.
+    fn invalidate(&mut self, written: impl IntoIterator<Item = access::ResourceId>) {
+        use access::ResourceId;
+        for id in written {
+            let Some(owner) = self.owners.get(&id) else {
+                continue;
+            };
+            match id {
+                ResourceId::Buffer(_) => {
+                    if let Ok(mut buffer) = self.buffers.get_mut(owner)
+                        && buffer.synced
+                    {
+                        buffer.synced = false;
+                    }
+                }
+                ResourceId::Image(_) => {
+                    if let Ok(mut image) = self.images.get_mut(owner)
+                        && image.coherence != image::Coherence::GpuAhead
+                    {
+                        image.coherence = image::Coherence::GpuAhead;
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }
 
-pub fn destroy_buffer(In(entity): In<Entity>, mut commands: Commands) -> Result<()> {
+/// Invalidates CPU copies of the GPU writes the update just extracted.
+pub(crate) fn invalidate_gpu_writes(
+    mut queued: ResMut<access::QueuedAccess>,
+    mut copies: CpuCopies,
+) {
+    copies.invalidate(queued.take_gpu_writes());
+}
+
+/// Marks the CPU copies of the buffers and images in `written` as stale.
+pub(crate) fn invalidate(In(written): In<Vec<access::ResourceId>>, mut copies: CpuCopies) {
+    copies.invalidate(written);
+}
+
+pub fn destroy_buffer(In(entity): In<Entity>, mut commands: Commands) -> ProcessingResult<()> {
     commands.entity(entity).despawn();
     Ok(())
 }
@@ -220,15 +480,16 @@ pub enum MeshBindingRef {
 #[derive(Clone)]
 pub enum ResolvedMeshBinding {
     Attribute {
-        mesh_id: AssetId<Mesh>,
+        mesh: Handle<Mesh>,
         attribute: MeshVertexAttribute,
     },
     Index {
-        mesh_id: AssetId<Mesh>,
+        mesh: Handle<Mesh>,
     },
 }
 
 #[derive(Component)]
+#[require(access::ShaderBindings)]
 pub struct Compute {
     pub shader: DynamicShader,
     pub entry_point: String,
@@ -249,7 +510,7 @@ fn queue_pipeline(
 fn pump_pipeline(
     In(id): In<CachedComputePipelineId>,
     mut pipeline_cache: ResMut<PipelineCache>,
-) -> Result<bool> {
+) -> ProcessingResult<bool> {
     pipeline_cache.process_queue();
     match pipeline_cache.get_compute_pipeline_state(id) {
         CachedPipelineState::Ok(_) => Ok(true),
@@ -258,7 +519,7 @@ fn pump_pipeline(
     }
 }
 
-pub fn create_compute(app: &mut App, shader_entity: Entity) -> Result<Entity> {
+pub fn create_compute(app: &mut App, shader_entity: Entity) -> ProcessingResult<Entity> {
     let (module, shader_handle) = {
         let program = app
             .world()
@@ -331,7 +592,7 @@ pub fn create_compute(app: &mut App, shader_entity: Entity) -> Result<Entity> {
 
     const MAX_WAIT: u32 = 64;
     for _ in 0..MAX_WAIT {
-        app.update();
+        graphics::pump(app);
         let done = app
             .sub_app_mut(RenderApp)
             .world_mut()
@@ -354,110 +615,180 @@ pub fn create_compute(app: &mut App, shader_entity: Entity) -> Result<Entity> {
     Err(ProcessingError::PipelineNotReady(MAX_WAIT))
 }
 
-pub fn dispatch(
-    In((pipeline_id, layout_descriptors, shader, mesh_bindings, x, y, z)): In<(
-        CachedComputePipelineId,
-        Vec<(u32, BindGroupLayoutDescriptor)>,
-        DynamicShader,
-        Vec<(String, ResolvedMeshBinding)>,
-        u32,
-        u32,
-        u32,
-    )>,
-    pipeline_cache: Res<PipelineCache>,
-    render_device: Res<RenderDevice>,
-    render_queue: Res<RenderQueue>,
-    gpu_images: Res<RenderAssets<GpuImage>>,
-    gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
-    render_meshes: Res<RenderAssets<RenderMesh>>,
-    mesh_allocator: Res<MeshAllocator>,
-) -> Result<()> {
-    let pipeline = pipeline_cache
-        .get_compute_pipeline(pipeline_id)
-        .ok_or(ProcessingError::PipelineNotReady(0))?
-        .clone();
+/// A kernel dispatch, with the shader's values as they were when it was issued.
+#[derive(Clone)]
+pub struct KernelDispatch {
+    pub pipeline: CachedComputePipelineId,
+    pub layouts: Vec<(u32, BindGroupLayoutDescriptor)>,
+    pub shader: DynamicShader,
+    pub mesh_bindings: Vec<(String, ResolvedMeshBinding)>,
+    pub workgroups: [u32; 3],
+}
 
-    let reflection = shader.reflection();
-    // a missing GPU resource drops its binding, and wgpu panics on an incomplete bind group
-    for param in reflection.parameters() {
+/// Whether everything `shader` binds is available.
+pub(crate) fn check_bindings(
+    shader: &DynamicShader,
+    has_buffer: impl Fn(&Handle<ShaderBuffer>) -> bool,
+    has_image: impl Fn(&Handle<bevy::image::Image>) -> bool,
+    bound_elsewhere: impl Fn(&str) -> bool,
+) -> ProcessingResult<()> {
+    for param in shader.reflection().parameters() {
         let Some(name) = param.name() else { continue };
-        let ready = match (shader.buffer_handle(name), shader.image_handle(name)) {
-            (Some(handle), _) => gpu_buffers.get(handle).is_some(),
-            (_, Some(handle)) => gpu_images.get(handle).is_some(),
-            _ => true,
+        let bound = match (shader.buffer_handle(name), shader.image_handle(name)) {
+            (Some(handle), _) => Some(has_buffer(handle)),
+            (_, Some(handle)) => Some(has_image(handle)),
+            _ => shader.texture_view(name).map(|_| true),
         };
-        if !ready {
-            return Err(ProcessingError::ResourceNotReady(name.to_string()));
-        }
-        // wgpu treats an incomplete bind group as fatal
-        if matches!(param.category(), ParameterCategory::Storage { .. })
-            && shader.buffer_handle(name).is_none()
-            && !mesh_bindings.iter().any(|(n, _)| n == name)
-        {
-            return Err(ProcessingError::InvalidArgument(format!(
-                "nothing is bound to the shader's storage array `{name}`"
-            )));
+        match bound {
+            Some(true) => {}
+            Some(false) => return Err(ProcessingError::ResourceNotReady(name.to_string())),
+            None => {
+                let what = match param.category() {
+                    ParameterCategory::Storage { .. } => "storage array",
+                    ParameterCategory::Texture => "texture",
+                    ParameterCategory::StorageTexture { .. } => "storage texture",
+                    _ => continue,
+                };
+                if !bound_elsewhere(name) {
+                    return Err(ProcessingError::InvalidArgument(format!(
+                        "nothing is bound to the shader's {what} `{name}`"
+                    )));
+                }
+            }
         }
     }
+    Ok(())
+}
 
-    let mut bind_groups = Vec::new();
-    for (group, desc) in &layout_descriptors {
-        let layout = pipeline_cache.get_bind_group_layout(desc);
-        let mut bindings =
-            reflection.create_bindings(*group, &shader, &render_device, &gpu_images, &gpu_buffers);
+#[derive(SystemParam)]
+pub struct KernelParams<'w> {
+    pipeline_cache: Res<'w, PipelineCache>,
+    render_device: Res<'w, RenderDevice>,
+    gpu_images: Res<'w, RenderAssets<GpuImage>>,
+    gpu_buffers: Res<'w, RenderAssets<GpuShaderBuffer>>,
+    render_meshes: Res<'w, RenderAssets<RenderMesh>>,
+    mesh_allocator: Res<'w, MeshAllocator>,
+}
 
-        for (name, resolved) in &mesh_bindings {
-            let Some(param) = reflection.parameter(name) else {
+impl KernelParams<'_> {
+    /// Whether everything `kernel` binds is on the GPU.
+    pub fn check(&self, kernel: &KernelDispatch) -> ProcessingResult<()> {
+        self.pipeline_cache
+            .get_compute_pipeline(kernel.pipeline)
+            .ok_or(ProcessingError::PipelineNotReady(0))?;
+        let shader = &kernel.shader;
+        let reflection = shader.reflection();
+        check_bindings(
+            shader,
+            |handle| self.gpu_buffers.get(handle).is_some(),
+            |handle| self.gpu_images.get(handle).is_some(),
+            |name| kernel.mesh_bindings.iter().any(|(n, _)| n == name),
+        )?;
+        for (name, resolved) in &kernel.mesh_bindings {
+            if reflection.parameter(name).is_none() {
                 return Err(ProcessingError::UnknownShaderProperty(name.clone()));
+            }
+            let mesh = match resolved {
+                ResolvedMeshBinding::Attribute { mesh, .. }
+                | ResolvedMeshBinding::Index { mesh } => mesh.id(),
             };
-            if param.group() != *group {
-                continue;
+            if self.render_meshes.get(mesh).is_none() {
+                return Err(ProcessingError::ResourceNotReady(name.clone()));
             }
-            let buffer = resolve_mesh_binding(resolved, &render_meshes, &mesh_allocator)?;
-            let binding_idx = param.binding();
-            if let Some(slot) = bindings.iter_mut().find(|(b, _)| *b == binding_idx) {
-                slot.1 = OwnedBindingResource::Buffer(buffer);
-            } else {
-                bindings.push((binding_idx, OwnedBindingResource::Buffer(buffer)));
-            }
+            resolve_mesh_binding(resolved, &self.render_meshes, &self.mesh_allocator)?;
         }
-
-        let bind_group_entries: Vec<_> = bindings
-            .iter()
-            .map(
-                |(binding, resource)| bevy::render::render_resource::BindGroupEntry {
-                    binding: *binding,
-                    resource: resource.get_binding(),
-                },
-            )
-            .collect();
-
-        let bind_group = render_device.create_bind_group(
-            Some("compute_bind_group"),
-            &layout,
-            &bind_group_entries,
-        );
-        bind_groups.push(bind_group);
+        Ok(())
     }
 
-    let mut encoder = render_device.create_command_encoder(&CommandEncoderDescriptor::default());
-    {
+    pub fn encode(
+        &self,
+        kernel: &KernelDispatch,
+        encoder: &mut CommandEncoder,
+    ) -> ProcessingResult<()> {
+        let pipeline = self
+            .pipeline_cache
+            .get_compute_pipeline(kernel.pipeline)
+            .ok_or(ProcessingError::PipelineNotReady(0))?;
+        let shader = &kernel.shader;
+        let reflection = shader.reflection();
+        let mut bind_groups = Vec::new();
+        for (group, desc) in &kernel.layouts {
+            let layout = self.pipeline_cache.get_bind_group_layout(desc);
+            let mut bindings = reflection.create_bindings(
+                *group,
+                shader,
+                &self.render_device,
+                &self.gpu_images,
+                &self.gpu_buffers,
+            );
+
+            for (name, resolved) in &kernel.mesh_bindings {
+                let Some(param) = reflection.parameter(name) else {
+                    return Err(ProcessingError::UnknownShaderProperty(name.clone()));
+                };
+                if param.group() != *group {
+                    continue;
+                }
+                let buffer =
+                    resolve_mesh_binding(resolved, &self.render_meshes, &self.mesh_allocator)?;
+                let binding_idx = param.binding();
+                if let Some(slot) = bindings.iter_mut().find(|(b, _)| *b == binding_idx) {
+                    slot.1 = OwnedBindingResource::Buffer(buffer);
+                } else {
+                    bindings.push((binding_idx, OwnedBindingResource::Buffer(buffer)));
+                }
+            }
+
+            let bind_group_entries: Vec<_> = bindings
+                .iter()
+                .map(
+                    |(binding, resource)| bevy::render::render_resource::BindGroupEntry {
+                        binding: *binding,
+                        resource: resource.get_binding(),
+                    },
+                )
+                .collect();
+
+            bind_groups.push(self.render_device.create_bind_group(
+                Some("compute_bind_group"),
+                &layout,
+                &bind_group_entries,
+            ));
+        }
+
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("compute_pass"),
             ..Default::default()
         });
-        pass.set_pipeline(&pipeline);
-        for ((group, _), bg) in layout_descriptors.iter().zip(bind_groups.iter()) {
-            pass.set_bind_group(*group, bg, &[]);
+        pass.set_pipeline(pipeline);
+        for ((group, _), bind_group) in kernel.layouts.iter().zip(bind_groups.iter()) {
+            pass.set_bind_group(*group, bind_group, &[]);
         }
+        let [x, y, z] = kernel.workgroups;
         pass.dispatch_workgroups(x, y, z);
+        Ok(())
     }
-    render_queue.submit(std::iter::once(encoder.finish()));
+}
 
+pub fn check(InRef(kernel): InRef<KernelDispatch>, params: KernelParams) -> ProcessingResult<()> {
+    params.check(kernel)
+}
+
+pub fn dispatch(
+    In(kernel): In<KernelDispatch>,
+    params: KernelParams,
+    render_queue: Res<RenderQueue>,
+) -> ProcessingResult<()> {
+    params.check(&kernel)?;
+    let mut encoder = params
+        .render_device
+        .create_command_encoder(&CommandEncoderDescriptor::default());
+    params.encode(&kernel, &mut encoder)?;
+    render_queue.submit(std::iter::once(encoder.finish()));
     Ok(())
 }
 
-pub fn destroy_compute(In(entity): In<Entity>, mut commands: Commands) -> Result<()> {
+pub fn destroy_compute(In(entity): In<Entity>, mut commands: Commands) -> ProcessingResult<()> {
     commands.entity(entity).despawn();
     Ok(())
 }
@@ -466,9 +797,10 @@ fn resolve_mesh_binding(
     resolved: &ResolvedMeshBinding,
     render_meshes: &RenderAssets<RenderMesh>,
     mesh_allocator: &MeshAllocator,
-) -> Result<bevy::render::render_resource::Buffer> {
+) -> ProcessingResult<bevy::render::render_resource::Buffer> {
     match resolved {
-        ResolvedMeshBinding::Attribute { mesh_id, attribute } => {
+        ResolvedMeshBinding::Attribute { mesh, attribute } => {
+            let mesh_id = &mesh.id();
             let render_mesh = render_meshes
                 .get(*mesh_id)
                 .ok_or(ProcessingError::GeometryNotFound)?;
@@ -492,7 +824,8 @@ fn resolve_mesh_binding(
                 })?;
             Ok(slice.buffer.clone())
         }
-        ResolvedMeshBinding::Index { mesh_id } => {
+        ResolvedMeshBinding::Index { mesh } => {
+            let mesh_id = &mesh.id();
             let slice = mesh_allocator.mesh_index_slice(mesh_id).ok_or_else(|| {
                 ProcessingError::InvalidArgument(
                     "mesh has no index buffer or it is not yet allocated".to_string(),
@@ -506,7 +839,7 @@ fn resolve_mesh_binding(
 pub fn resolve_mesh_bindings(
     world: &World,
     compute: &Compute,
-) -> Result<Vec<(String, ResolvedMeshBinding)>> {
+) -> ProcessingResult<Vec<(String, ResolvedMeshBinding)>> {
     let mut out = Vec::with_capacity(compute.mesh_bindings.len());
     for (name, mesh_ref) in &compute.mesh_bindings {
         let resolved = match mesh_ref {
@@ -518,7 +851,7 @@ pub fn resolve_mesh_bindings(
                     .get::<Attribute>(*attribute)
                     .ok_or(ProcessingError::InvalidEntity)?;
                 ResolvedMeshBinding::Attribute {
-                    mesh_id: g.handle.id(),
+                    mesh: g.handle.clone(),
                     attribute: a.inner,
                 }
             }
@@ -527,7 +860,7 @@ pub fn resolve_mesh_bindings(
                     .get::<Geometry>(*geom)
                     .ok_or(ProcessingError::GeometryNotFound)?;
                 ResolvedMeshBinding::Index {
-                    mesh_id: g.handle.id(),
+                    mesh: g.handle.clone(),
                 }
             }
         };

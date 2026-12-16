@@ -17,7 +17,7 @@ use bevy::{
     },
     ecs::{query::Has, system::SystemParam},
     math::{Affine2, Affine3A, Vec3A},
-    mesh::{MeshTag, PrimitiveTopology, VertexAttributeValues},
+    mesh::{PrimitiveTopology, VertexAttributeValues},
     pbr::gpu_instance_batch::GpuBatchedMesh3d,
     pbr::wireframe::{WireframeMaterial, WireframeTopology},
     prelude::*,
@@ -38,15 +38,18 @@ use style::{Fill, StyleStack};
 use transform::TransformStack;
 
 use crate::{
-    Flush,
     geometry::{Edges, Geometry},
     gltf::GltfNodeTransform,
+    graphics::Queued,
     image::Image,
     light::ProcessingLight,
     material::ProcessingMaterial,
     material::custom::{CustomMaterial, CustomVariants, VariantKey, Variants},
     particles::{Particles, ParticlesDraw},
-    render::{material::UntypedMaterial, primitive::rect},
+    render::{
+        material::{MaterialHandle, UntypedMaterial},
+        primitive::rect,
+    },
     text::font::TextContext,
 };
 
@@ -81,6 +84,7 @@ pub struct RenderResources<'w, 's> {
     line_materials: Res<'w, LineMaterials>,
     line_material_assets: ResMut<'w, Assets<LineMaterial>>,
     wireframe_materials: ResMut<'w, Assets<WireframeMaterial>>,
+    batch_materials: ResMut<'w, pool::BatchMaterials>,
     canvas_sizes: Query<
         'w,
         's,
@@ -106,6 +110,10 @@ struct BatchState {
     draw_index: u32,
     render_layers: RenderLayers,
     graphics_entity: Entity,
+    /// the segment camera the draws render in, which owns them
+    segment: Entity,
+    /// the segment's batch meshes, taken for the flush
+    batch_pool: pool::BatchPool,
 }
 
 /// Camera-facing strokes that share a blend mode and stroke perspective.
@@ -118,7 +126,12 @@ struct LineBatch {
 }
 
 impl BatchState {
-    fn new(graphics_entity: Entity, render_layers: RenderLayers, forward: Vec3) -> Self {
+    fn new(
+        graphics_entity: Entity,
+        segment: Entity,
+        render_layers: RenderLayers,
+        forward: Vec3,
+    ) -> Self {
         Self {
             current_mesh: None,
             lines: None,
@@ -129,6 +142,8 @@ impl BatchState {
             draw_index: 0,
             render_layers,
             graphics_entity,
+            segment,
+            batch_pool: pool::BatchPool::default(),
         }
     }
 }
@@ -289,42 +304,40 @@ impl Default for RenderState {
 }
 
 pub fn flush_draw_commands(
+    In(pass): In<crate::graphics::PassInput>,
     mut res: RenderResources,
-    mut graphics: Query<
+    mut graphics: Query<(
+        Entity,
+        &mut CommandBuffer,
+        &mut RenderState,
+        Has<crate::graphics::Present>,
+        Option<&RenderTarget>,
+        &crate::color::ColorMode,
+        &Transform,
+    )>,
+    mut segments: Query<
         (
-            Entity,
-            &mut CommandBuffer,
-            &mut RenderState,
             &RenderLayers,
             &mut Camera,
             &mut Camera3d,
             &mut crate::image::BackgroundBlit,
-            Has<crate::graphics::Present>,
-            Option<&RenderTarget>,
             &mut DrawPool,
-            &crate::color::ColorMode,
-            &Transform,
+            &mut pool::BatchPool,
         ),
-        With<Flush>,
+        With<crate::graphics::SegmentOf>,
     >,
     mut caches: Local<DrawCaches>,
     p_windows: Query<&Window>,
     p_images: Query<&Image>,
     p_geometries: Query<(&Geometry, Option<&GltfNodeTransform>)>,
-    p_material_handles: Query<&UntypedMaterial>,
+    p_material_handles: Query<&MaterialHandle>,
     mut p_particles: Query<&mut Particles>,
     p_particle_buffers: Query<&crate::compute::Buffer>,
     builtin_attributes: Res<crate::geometry::attribute::BuiltinAttributes>,
     p_fonts: Query<&crate::text::font::Font>,
     text_cx: Res<TextContext>,
-    p_raster_draws: Query<
-        (Entity, &RenderLayers),
-        Or<(
-            With<crate::particles::point_render::ParticleRasterDraw>,
-            With<ParticlesDraw>,
-        )>,
-    >,
     p_lights: Query<(&ProcessingLight, &Transform)>,
+    frame: Res<crate::time::ProcessingFrame>,
 ) {
     let materials_changed = res.custom_materials.is_changed();
     res.custom_variants
@@ -332,21 +345,25 @@ pub fn flush_draw_commands(
     let materials_changed = res.materials.is_changed();
     res.pbr_variants.begin(materials_changed, &res.materials);
 
-    for (
-        graphics_entity,
-        mut cmd_buffer,
-        mut state,
-        render_layers,
-        mut camera,
-        mut camera_3d,
-        mut background_blit,
-        presents,
-        target,
-        mut pool,
-        color_mode,
-        view,
-    ) in graphics.iter_mut()
-    {
+    'pass: {
+        let Ok((graphics_entity, mut cmd_buffer, mut state, presents, target, color_mode, view)) =
+            graphics.get_mut(pass.graphics)
+        else {
+            break 'pass;
+        };
+        let segment = pass.segment;
+        let Ok((
+            render_layers,
+            mut camera,
+            mut camera_3d,
+            mut background_blit,
+            mut pool,
+            mut batch_pool,
+        )) = segments.get_mut(segment)
+        else {
+            break 'pass;
+        };
+        background_blit.0 = None;
         pool.begin(&mut res.commands, render_layers);
         let mut draws = MeshDraws {
             pool: &mut pool,
@@ -369,20 +386,15 @@ pub fn flush_draw_commands(
             Camera3dDepthLoadOp::Load
         };
 
-        for (raster_entity, raster_layers) in p_raster_draws.iter() {
-            if raster_layers.intersects(render_layers) {
-                res.commands
-                    .entity(raster_entity)
-                    .insert(Visibility::Hidden);
-            }
-        }
-
-        let mut draw_commands = std::mem::take(&mut cmd_buffer.commands);
+        let mut draw_commands = cmd_buffer.take_commands();
         let mut batch = BatchState::new(
             graphics_entity,
+            segment,
             render_layers.clone(),
             view.forward().as_vec3(),
         );
+        batch.batch_pool = std::mem::take(&mut *batch_pool);
+        batch.batch_pool.begin();
         let mut pending = draw_commands.drain(..);
         let mut drained = true;
 
@@ -453,6 +465,7 @@ pub fn flush_draw_commands(
                 }
                 DrawCommand::Texture(entity) => {
                     state.style.texture_size = None;
+                    state.style.texture = Some(entity);
                     if let Ok(img) = p_images.get(entity) {
                         state.style.texture_size =
                             Some(Vec2::new(img.size.width as f32, img.size.height as f32));
@@ -492,6 +505,7 @@ pub fn flush_draw_commands(
                 }
                 DrawCommand::NoTexture => {
                     state.style.texture_size = None;
+                    state.style.texture = None;
                     match &mut state.style.material_key {
                         MaterialKey::Color {
                             transparent,
@@ -1089,6 +1103,7 @@ pub fn flush_draw_commands(
                     };
                     camera.clear_color = ClearColorConfig::Custom(color);
                     camera_3d.depth_load_op = Camera3dDepthLoadOp::Clear(0.0);
+                    background_blit.0 = None;
                 }
                 DrawCommand::BackgroundImage(entity) => {
                     let Some(p_image) = p_images.get(entity).ok() else {
@@ -1102,27 +1117,23 @@ pub fn flush_draw_commands(
                         break;
                     }
                     // the image is blitted over the target before the pass, which loads it
+                    camera.clear_color = ClearColorConfig::None;
                     camera_3d.depth_load_op = Camera3dDepthLoadOp::Clear(0.0);
                     background_blit.0 = Some(p_image.handle.clone());
                 }
-                DrawCommand::PushMatrix => state.transform.push(),
-                DrawCommand::PopMatrix => state.transform.pop(),
-                DrawCommand::ResetMatrix => state.transform.reset(),
-                DrawCommand::ApplyMatrix(m) => state.transform.apply(m),
+                DrawCommand::PushMatrix
+                | DrawCommand::PopMatrix
+                | DrawCommand::ResetMatrix
+                | DrawCommand::ApplyMatrix(_)
+                | DrawCommand::Translate(_)
+                | DrawCommand::Rotate { .. }
+                | DrawCommand::Scale(_)
+                | DrawCommand::ShearX { .. }
+                | DrawCommand::ShearY { .. } => {
+                    state.transform.apply_command(&cmd);
+                }
                 DrawCommand::PushStyle => state.style.push(),
                 DrawCommand::PopStyle => state.style.pop(),
-                DrawCommand::Translate(v) => state.transform.apply(Affine3A::from_translation(v)),
-                DrawCommand::Rotate { angle, axis } => {
-                    // a zero axis has no rotation
-                    if let Some(axis) = axis.try_normalize() {
-                        state
-                            .transform
-                            .apply(Affine3A::from_axis_angle(axis, angle));
-                    }
-                }
-                DrawCommand::Scale(v) => state.transform.apply(Affine3A::from_scale(v)),
-                DrawCommand::ShearX { angle } => state.transform.apply(transform::shear_x(angle)),
-                DrawCommand::ShearY { angle } => state.transform.apply(transform::shear_y(angle)),
                 DrawCommand::Geometry(entity) => {
                     let Some((geometry, node_transform)) = p_geometries.get(entity).ok() else {
                         warn!("Could not find Geometry for entity {:?}", entity);
@@ -1230,28 +1241,17 @@ pub fn flush_draw_commands(
                         blend: state.style.blend_state,
                         depth: state.depth,
                     };
-                    match particles_data.raster_draw_entity {
-                        Some(e) => {
-                            res.commands.entity(e).insert((
-                                raster_draw,
-                                render_layers,
-                                Visibility::Visible,
-                            ));
-                        }
-                        None => {
-                            let e = res
-                                .commands
-                                .spawn((
-                                    raster_draw,
-                                    Visibility::Visible,
-                                    Transform::default(),
-                                    NoFrustumCulling,
-                                    render_layers,
-                                ))
-                                .id();
-                            particles_data.raster_draw_entity = Some(e);
-                        }
-                    }
+                    particles_data.raster_draws.draw(
+                        &mut res.commands,
+                        raster_draw.clone(),
+                        &render_layers,
+                        || raster_draw,
+                        |commands| {
+                            commands
+                                .spawn((Transform::default(), NoFrustumCulling))
+                                .id()
+                        },
+                    );
 
                     batch.draw_index += 1;
                 }
@@ -1293,7 +1293,6 @@ pub fn flush_draw_commands(
                                     warn!("Could not find material for entity {:?}", mat_entity);
                                     continue;
                                 };
-                                // a particle's tag is not a fill
                                 material_variant(
                                     &mut res,
                                     &untyped.0,
@@ -1302,11 +1301,25 @@ pub fn flush_draw_commands(
                                     false,
                                 )
                             }
-                            _ => material_key.to_material(
-                                &mut res.materials,
-                                sort_bias(batch.draw_index),
-                                state.depth,
-                            ),
+                            _ => {
+                                let depth = state.depth;
+                                let depth_bias = if material_key.is_blended() || depth.sorted() {
+                                    sort_bias(batch.draw_index)
+                                } else {
+                                    0.0
+                                };
+                                let desc = MaterialDesc {
+                                    key: material_key.clone(),
+                                    base_color: None,
+                                    instance_fill: false,
+                                    depth_bias: depth_bias.to_bits(),
+                                    depth,
+                                };
+                                let materials = &mut res.materials;
+                                res.batch_materials.0.get_or_insert_with(desc, || {
+                                    material_key.to_material(materials, depth_bias, depth)
+                                })
+                            }
                         }
                     };
 
@@ -1315,39 +1328,32 @@ pub fn flush_draw_commands(
                     let mesh_handle = geometry_data.handle.clone();
                     let capacity = particles_data.capacity;
                     let render_layers = batch.render_layers.clone();
-                    match particles_data.draw_entity {
-                        Some(e) => {
-                            res.commands.entity(e).insert((
+                    let key = (mesh_handle.id(), material_handle.id());
+                    particles_data.draws.draw(
+                        &mut res.commands,
+                        key,
+                        &render_layers,
+                        || {
+                            (
                                 GpuBatchedMesh3d {
                                     mesh: mesh_handle,
                                     max_capacity: capacity,
                                 },
                                 UntypedMaterial(material_handle),
-                                render_layers,
-                                Visibility::Visible,
-                            ));
-                        }
-                        None => {
-                            let e = res
-                                .commands
+                            )
+                        },
+                        |commands| {
+                            commands
                                 .spawn((
-                                    GpuBatchedMesh3d {
-                                        mesh: mesh_handle,
-                                        max_capacity: capacity,
-                                    },
-                                    UntypedMaterial(material_handle),
                                     Aabb {
                                         center: Vec3A::ZERO,
                                         half_extents: Vec3A::splat(1000.0),
                                     },
                                     ParticlesDraw { particles },
-                                    render_layers,
-                                    Visibility::Visible,
                                 ))
-                                .id();
-                            particles_data.draw_entity = Some(e);
-                        }
-                    }
+                                .id()
+                        },
+                    );
 
                     batch.draw_index += 1;
                 }
@@ -1674,10 +1680,12 @@ pub fn flush_draw_commands(
         flush_batch(&mut res, &mut batch, &p_material_handles);
         flush_lines(&mut res, &mut batch);
         draws.pool.end(&mut res.commands);
+        batch.batch_pool.end(&mut res.commands);
+        *batch_pool = std::mem::take(&mut batch.batch_pool);
 
         let ambient = LinearRgba::from_vec3(state.ambient);
         res.commands
-            .entity(graphics_entity)
+            .entity(segment)
             .insert(crate::light::ambient(ambient, 1.0));
 
         // a pass cut short by a mid-frame `background()` is wiped by the next one, so it
@@ -1691,23 +1699,73 @@ pub fn flush_draw_commands(
             CameraOutputMode::Skip
         };
     }
-    caches.end_flush();
+    caches.end_flush(frame.0);
+    res.batch_materials.0.end_flush(frame.0);
 }
 
-pub fn activate_cameras(mut cameras: Query<(&mut Camera, Option<&Flush>)>) {
-    for (mut camera, flush) in cameras.iter_mut() {
-        let active = flush.is_some();
-        camera.is_active = active;
+/// A graphics' passes render through its segment cameras, never its own.
+pub(crate) fn activate_cameras(mut cameras: Query<(&mut Camera, Has<Queued>)>) {
+    for (mut camera, queued) in cameras.iter_mut() {
+        camera.is_active = queued;
     }
 }
 
-pub fn clear_flush_transients(
+/// Every queued pass renders in this update.
+pub(crate) fn unqueue(
     mut commands: Commands,
-    surfaces: Query<&FlushTransients, With<Flush>>,
+    queued: Query<Entity, Or<(With<Queued>, With<crate::graphics::PassCounts>)>>,
 ) {
-    for transients in surfaces.iter() {
-        for &entity in transients.0.iter() {
-            commands.entity(entity).despawn();
+    for entity in &queued {
+        commands
+            .entity(entity)
+            .remove::<(Queued, crate::graphics::PassCounts)>();
+    }
+}
+
+/// Despawns what a segment drew last time before a pass closes into it.
+pub fn clear_flush_transients(
+    In(segment): In<Entity>,
+    mut commands: Commands,
+    transients: Query<&FlushTransients>,
+) {
+    for &entity in transients.get(segment).into_iter().flat_map(|t| t.0.iter()) {
+        commands.entity(entity).despawn();
+    }
+}
+
+/// Draw entities awaiting extraction.
+#[derive(Component, Default)]
+pub struct Retired;
+
+fn draw_transients(world: &World, graphics: Entity) -> Vec<Entity> {
+    world
+        .get::<DrawTransients>(graphics)
+        .map(|transients| transients.0.clone())
+        .unwrap_or_default()
+}
+
+pub fn retire_draw_transients(world: &mut World, graphics: Entity) {
+    for entity in draw_transients(world, graphics) {
+        world
+            .entity_mut(entity)
+            .remove::<DrawTransient>()
+            .insert(Retired);
+    }
+}
+
+pub fn despawn_retired(mut commands: Commands, retired: Query<Entity, With<Retired>>) {
+    for entity in &retired {
+        commands.entity(entity).despawn();
+    }
+}
+
+pub fn share_draw_transients(world: &mut World, graphics: Entity, segment: Entity) {
+    let Some(segment_layers) = world.get::<RenderLayers>(segment).cloned() else {
+        return;
+    };
+    for entity in draw_transients(world, graphics) {
+        if let Some(mut layers) = world.get_mut::<RenderLayers>(entity) {
+            *layers = layers.union(&segment_layers);
         }
     }
 }
@@ -1717,13 +1775,11 @@ fn spawn_mesh(
     batch: &mut BatchState,
     mesh: Mesh,
     z_offset: f32,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     let Some(key) = &batch.material_key else {
         return;
     };
-
-    let mesh_handle = res.meshes.add(mesh);
 
     // the matrix is baked into the vertices
     let transform = Transform::from_xyz(0.0, 0.0, z_offset);
@@ -1741,20 +1797,33 @@ fn spawn_mesh(
             takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
             material_variant(res, &untyped.0, *blend_state, batch.depth, takes_fill)
         }
-        _ => key.to_material(&mut res.materials, sort_bias(batch.draw_index), batch.depth),
+        _ => {
+            let depth_bias = sort_bias(batch.draw_index);
+            let desc = MaterialDesc {
+                key: key.clone(),
+                base_color: None,
+                instance_fill: false,
+                depth_bias: depth_bias.to_bits(),
+                depth: batch.depth,
+            };
+            let materials = &mut res.materials;
+            res.batch_materials
+                .0
+                .get_or_insert_with(desc, || key.to_material(materials, depth_bias, batch.depth))
+        }
     };
 
-    let mut entity = res.commands.spawn((
-        Mesh3d(mesh_handle),
-        UntypedMaterial(material_handle),
-        FlushTransient(batch.graphics_entity),
+    let tag = takes_fill.then_some(WHITE_FILL);
+    batch.batch_pool.draw(
+        &mut res.commands,
+        &mut res.meshes,
+        batch.segment,
+        &batch.render_layers,
+        mesh,
+        material_handle,
+        tag,
         transform,
-        batch.render_layers.clone(),
-    ));
-    if takes_fill {
-        // the vertices carry the fill
-        entity.insert(MeshTag::new(WHITE_FILL));
-    }
+    );
 }
 
 fn needs_batch(batch: &BatchState, state: &RenderState, material_key: &MaterialKey) -> bool {
@@ -1768,7 +1837,7 @@ fn start_batch(
     batch: &mut BatchState,
     state: &RenderState,
     material_key: MaterialKey,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     flush_batch(res, batch, material_handles);
     batch.material_key = Some(material_key);
@@ -1815,7 +1884,7 @@ fn batch_write(
     batch: &mut BatchState,
     state: &RenderState,
     material_key: MaterialKey,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
     write: impl FnOnce(&mut Mesh),
 ) {
     if needs_batch(batch, state, &material_key) {
@@ -2042,7 +2111,7 @@ fn add_fill(
     batch: &mut BatchState,
     state: &RenderState,
     tessellate: impl FnOnce(&mut Mesh, Color),
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     let Some(color) = state.style.fill.color() else {
         return;
@@ -2062,7 +2131,7 @@ fn add_stroke(
     batch: &mut BatchState,
     state: &RenderState,
     tessellate: impl FnOnce(&mut dyn PathSink, Color, f32),
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     if state.three_d {
         if let Some((color, weight)) = state.style.stroke() {
@@ -2088,7 +2157,7 @@ fn add_stroke_weighted(
     state: &RenderState,
     stroke_weight: f32,
     tessellate: impl FnOnce(&mut Mesh, Color, f32),
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     let Some(color) = state.style.stroke_color else {
         return;
@@ -2185,7 +2254,7 @@ fn flush_lines(res: &mut RenderResources, batch: &mut BatchState) {
             Mesh3d(res.meshes.add(mesh)),
             MeshMaterial3d(material),
             transform,
-            FlushTransient(batch.graphics_entity),
+            FlushTransient(batch.segment),
             batch.render_layers.clone(),
             bevy::light::NotShadowCaster,
             // the bounds of the endpoints leave out the stroke's width
@@ -2202,7 +2271,7 @@ fn mesh_is_empty(mesh: &Mesh) -> bool {
 fn flush_batch(
     res: &mut RenderResources,
     batch: &mut BatchState,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     if let Some(mut mesh) = batch.current_mesh.take()
         && !mesh_is_empty(&mesh)
@@ -2241,7 +2310,7 @@ fn add_shape3d(
     key: ShapeKey,
     size: Vec3,
     build: impl FnOnce(bool) -> Mesh,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     // a zero or non-finite size cannot scale a unit mesh
     let scalable = size.is_finite() && size.cmpne(Vec3::ZERO).all();
@@ -2359,7 +2428,7 @@ fn draw_mesh3d(
     state: &RenderState,
     draws: &mut MeshDraws,
     draw: Mesh3dDraw,
-    material_handles: &Query<&UntypedMaterial>,
+    material_handles: &Query<&MaterialHandle>,
 ) {
     flush_batch(res, batch, material_handles);
 
@@ -2501,7 +2570,7 @@ fn draw_mesh3d(
 
     draws.pool.draw(
         &mut res.commands,
-        batch.graphics_entity,
+        batch.segment,
         PooledDraw {
             mesh,
             material,

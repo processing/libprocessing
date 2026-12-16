@@ -1,13 +1,13 @@
 pub mod keys;
 pub mod state;
 
-use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput, NativeKey};
 use bevy::input::mouse::{
     AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButton, MouseButtonInput, MouseMotion,
     MouseScrollUnit, MouseWheel,
 };
 use bevy::input::touch::TouchPhase;
+use bevy::input::{ButtonState, InputSystems};
 use bevy::prelude::*;
 use bevy::time::TimeSystems;
 use bevy::window::{CursorMoved, WindowResized};
@@ -23,15 +23,17 @@ pub struct InputPlugin;
 #[derive(Resource, Default)]
 struct InputFlushing(bool);
 
+fn flushing(flushing: Res<InputFlushing>) -> bool {
+    flushing.0
+}
+
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LastKey>()
             .init_resource::<LastMouseButton>()
             .init_resource::<InputFlushing>()
-            .configure_sets(
-                First,
-                TimeSystems.run_if(|flushing: Res<InputFlushing>| !flushing.0),
-            )
+            .configure_sets(First, TimeSystems.run_if(not(flushing)))
+            .configure_sets(PreUpdate, InputSystems.run_if(flushing))
             .add_systems(
                 PreUpdate,
                 (
@@ -42,7 +44,8 @@ impl Plugin for InputPlugin {
                         state::track_last_mouse_button,
                     )
                         .after(state::snapshot_cursor),
-                ),
+                )
+                    .run_if(flushing),
             );
     }
 }
@@ -218,14 +221,17 @@ pub fn input_set_cursor_icon(
 /// to ensure that the state reflects the events that were sent.
 pub fn input_flush() -> error::Result<()> {
     app_mut(|app| {
-        let world = app.world_mut();
-        world.resource_mut::<InputFlushing>().0 = true;
-        world.run_schedule(First);
-        world.run_schedule(PreUpdate);
-        world.run_schedule(RunFixedMainLoop);
-        world.resource_mut::<InputFlushing>().0 = false;
+        flush(app.world_mut());
         Ok(())
     })
+}
+
+fn flush(world: &mut World) {
+    world.resource_mut::<InputFlushing>().0 = true;
+    world.run_schedule(First);
+    world.run_schedule(PreUpdate);
+    world.run_schedule(RunFixedMainLoop);
+    world.resource_mut::<InputFlushing>().0 = false;
 }
 
 pub fn input_mouse_x(surface: Entity) -> error::Result<f32> {
@@ -389,4 +395,113 @@ pub fn input_window_resize(surface: Entity, width: f32, height: f32) -> error::R
         });
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            },
+            InputPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.update();
+        app
+    }
+
+    fn press(world: &mut World, surface: Entity, key_code: KeyCode) {
+        world.write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Character("a".into()),
+            state: ButtonState::Pressed,
+            text: Some("a".into()),
+            repeat: false,
+            window: surface,
+        });
+    }
+
+    fn move_mouse(world: &mut World, surface: Entity, position: Vec2) {
+        let previous = world.get::<CursorPosition>(surface).unwrap().current();
+        world.write_message(CursorMoved {
+            window: surface,
+            position,
+            delta: Some(position - previous),
+        });
+        world.write_message(MouseMotion {
+            delta: position - previous,
+        });
+    }
+
+    #[test]
+    fn updates_between_flushes_keep_frame_input() {
+        let mut app = app();
+        let surface = app.world_mut().spawn(CursorPosition::default()).id();
+
+        let world = app.world_mut();
+        move_mouse(world, surface, Vec2::new(10.0, 10.0));
+        flush(world);
+        move_mouse(world, surface, Vec2::new(30.0, 40.0));
+        press(world, surface, KeyCode::KeyA);
+        world.write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: surface,
+        });
+        flush(app.world_mut());
+
+        app.update();
+        app.update();
+
+        let world = app.world();
+        assert!(
+            world
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::KeyA)
+        );
+        assert!(
+            world
+                .resource::<ButtonInput<MouseButton>>()
+                .just_pressed(MouseButton::Left)
+        );
+        assert!(world.resource::<LastKey>().just_pressed);
+        assert_eq!(
+            world.resource::<AccumulatedMouseMotion>().delta,
+            Vec2::new(20.0, 30.0)
+        );
+        let cursor = world.get::<CursorPosition>(surface).unwrap();
+        assert_eq!(cursor.previous(), Vec2::new(10.0, 10.0));
+        assert_eq!(cursor.current(), Vec2::new(30.0, 40.0));
+    }
+
+    #[test]
+    fn next_flush_ends_frame_input() {
+        let mut app = app();
+        let surface = app.world_mut().spawn(CursorPosition::default()).id();
+
+        let world = app.world_mut();
+        move_mouse(world, surface, Vec2::new(30.0, 40.0));
+        press(world, surface, KeyCode::KeyA);
+        flush(world);
+        app.update();
+        flush(app.world_mut());
+
+        let world = app.world();
+        let keys = world.resource::<ButtonInput<KeyCode>>();
+        assert!(!keys.just_pressed(KeyCode::KeyA));
+        assert!(keys.pressed(KeyCode::KeyA));
+        assert!(!world.resource::<LastKey>().just_pressed);
+        assert_eq!(world.resource::<AccumulatedMouseMotion>().delta, Vec2::ZERO);
+        let cursor = world.get::<CursorPosition>(surface).unwrap();
+        assert_eq!(cursor.previous(), Vec2::new(30.0, 40.0));
+    }
 }

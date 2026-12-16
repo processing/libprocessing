@@ -62,7 +62,7 @@ bevy = { git = "https://github.com/processing/bevy", branch = "main", default-fe
   "http",
   "https",
 ] }
-bevy_naga_reflect = { git = "https://github.com/tychedelia/bevy_naga_reflect", branch = "bevy-020-fixes" }
+bevy_naga_reflect = { git = "https://github.com/tychedelia/bevy_naga_reflect", branch = "main" }
 bevy_cuda = { git = "https://github.com/tychedelia/bevy_cuda" }
 naga = { version = "29", features = ["wgsl-in"] }
 wesl = { version = "0.6", features = ["naga-ext"] }
@@ -139,6 +139,14 @@ firewheel-symphonium = { git = "https://github.com/catilac/Firewheel", branch = 
 [[example]]
 name = "rectangle"
 path = "examples/rectangle.rs"
+
+[[example]]
+name = "bench_many_graphics"
+path = "examples/bench_many_graphics.rs"
+
+[[example]]
+name = "bench_particle_steps"
+path = "examples/bench_particle_steps.rs"
 
 [[example]]
 name = "background_image"

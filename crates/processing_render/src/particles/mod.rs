@@ -1,5 +1,3 @@
-//! See `docs/particles.md`.
-
 pub mod algebra;
 pub mod compact;
 mod emit;
@@ -47,6 +45,8 @@ pub use scatter::{
 pub use sort::bitonic_sort_by_key;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::asset::UntypedAssetId;
+use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::pbr::gpu_instance_batch::GpuInstanceBatchPlugin;
 use bevy::platform::collections::HashMap;
@@ -91,15 +91,15 @@ impl Plugin for ParticlesPlugin {
 pub struct Particles {
     pub capacity: u32,
     /// `Attribute` entity to backing `compute::Buffer` entity.
-    pub buffers: HashMap<Entity, Entity>,
+    pub(crate) buffers: HashMap<Entity, Entity>,
     /// Must outlive the per-frame draw: `GpuInstanceBatchReservations` queues
     /// mesh batches one frame behind, so respawning per-frame loses the reservation.
-    pub draw_entity: Option<Entity>,
-    pub raster_draw_entity: Option<Entity>,
-    pub connectivity: Option<Connectivity>,
+    pub draws: DrawSlots<(AssetId<Mesh>, UntypedAssetId)>,
+    pub raster_draws: DrawSlots<point_render::ParticleRasterDraw>,
+    pub(crate) connectivity: Option<Connectivity>,
     /// Ring-buffer write cursor; wraps at `capacity`.
     pub emit_head: u32,
-    pub neighbor_lists: Option<NeighborLists>,
+    pub(crate) neighbor_lists: Option<NeighborLists>,
     /// The mesh a system made from a `Geometry` came from.
     pub source_mesh: Option<Handle<Mesh>>,
 }
@@ -129,6 +129,102 @@ pub struct ParticlesDraw {
     pub particles: Entity,
 }
 
+const KEEP_UPDATES: u32 = 60;
+
+struct DrawSlot<K> {
+    entity: Entity,
+    key: K,
+    layers: RenderLayers,
+    used: u32,
+}
+
+/// The entities drawing one particle system, reused across updates.
+pub struct DrawSlots<K> {
+    slots: Vec<DrawSlot<K>>,
+    live: usize,
+    tick: u32,
+}
+
+impl<K> Default for DrawSlots<K> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            live: 0,
+            tick: 0,
+        }
+    }
+}
+
+impl<K: PartialEq> DrawSlots<K> {
+    /// Reuses matching draws on disjoint render layers.
+    pub fn draw<B: Bundle>(
+        &mut self,
+        commands: &mut Commands,
+        key: K,
+        layers: &RenderLayers,
+        bundle: impl FnOnce() -> B,
+        spawn: impl FnOnce(&mut Commands) -> Entity,
+    ) {
+        if let Some(slot) = self.slots[..self.live]
+            .iter_mut()
+            .find(|slot| slot.key == key && !slot.layers.intersects(layers))
+        {
+            slot.layers = slot.layers.union(layers);
+            commands.entity(slot.entity).insert(slot.layers.clone());
+            return;
+        }
+        if self.live == self.slots.len() {
+            let entity = spawn(commands);
+            self.slots.push(DrawSlot {
+                entity,
+                key,
+                layers: layers.clone(),
+                used: self.tick,
+            });
+        } else {
+            let slot = &mut self.slots[self.live];
+            slot.key = key;
+            slot.layers = layers.clone();
+            slot.used = self.tick;
+        }
+        let slot = &self.slots[self.live];
+        commands
+            .entity(slot.entity)
+            .insert((bundle(), slot.layers.clone(), Visibility::Visible));
+        self.live += 1;
+    }
+}
+
+impl<K> DrawSlots<K> {
+    pub fn entities(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.slots.iter().map(|slot| slot.entity)
+    }
+
+    fn hide(&mut self, commands: &mut Commands) {
+        for slot in &self.slots[..self.live] {
+            commands.entity(slot.entity).try_insert(Visibility::Hidden);
+        }
+        self.live = 0;
+        self.tick = self.tick.wrapping_add(1);
+        while self
+            .slots
+            .last()
+            .is_some_and(|slot| self.tick.wrapping_sub(slot.used) > KEEP_UPDATES)
+        {
+            let slot = self.slots.pop().unwrap();
+            commands.entity(slot.entity).try_despawn();
+        }
+    }
+}
+
+/// Hides every particle draw once an update has rendered it.
+pub fn hide_draws(mut particles: Query<&mut Particles>, mut commands: Commands) {
+    for mut particles in &mut particles {
+        particles.draws.hide(&mut commands);
+        particles.raster_draws.hide(&mut commands);
+    }
+}
+
 pub fn create(
     In((capacity, attribute_entities)): In<(u32, Vec<Entity>)>,
     mut commands: Commands,
@@ -138,6 +234,9 @@ pub fn create(
 ) -> Result<Entity> {
     let mut buffers = HashMap::with_capacity(attribute_entities.len());
     for attr_entity in attribute_entities {
+        if buffers.contains_key(&attr_entity) {
+            continue;
+        }
         let attr = attributes
             .get(attr_entity)
             .map_err(|_| ProcessingError::InvalidEntity)?;
@@ -160,8 +259,8 @@ pub fn create(
         .spawn(Particles {
             capacity,
             buffers,
-            draw_entity: None,
-            raster_draw_entity: None,
+            draws: DrawSlots::default(),
+            raster_draws: DrawSlots::default(),
             connectivity: None,
             emit_head: 0,
             neighbor_lists: None,
@@ -190,6 +289,9 @@ pub fn create_from_geometry(
 
     let mut buffers = HashMap::with_capacity(attribute_entities.len());
     for attr_entity in attribute_entities {
+        if buffers.contains_key(&attr_entity) {
+            continue;
+        }
         let attr = attributes
             .get(attr_entity)
             .map_err(|_| ProcessingError::InvalidEntity)?;
@@ -243,8 +345,8 @@ pub fn create_from_geometry(
         .spawn(Particles {
             capacity,
             buffers,
-            draw_entity: None,
-            raster_draw_entity: None,
+            draws: DrawSlots::default(),
+            raster_draws: DrawSlots::default(),
             connectivity,
             emit_head: 0,
             neighbor_lists: None,
@@ -267,6 +369,7 @@ pub fn particles_set_connectivity(
     crate::buffer_write(indirect_buffer, u32s_to_bytes(&[index_count, 1, 0, 0, 0]))?;
 
     let previous = app_mut(|app| {
+        crate::access::structural(app, particles_entity)?;
         let mut field = app
             .world_mut()
             .get_mut::<Particles>(particles_entity)
@@ -344,7 +447,7 @@ fn make_buffer_with_usage(
             readback_buffer: readback,
             size: byte_size,
             synced: true,
-            bound_rw: false,
+            pending: None,
         })
         .id()
 }
@@ -392,22 +495,26 @@ pub fn destroy(
     let p = particles
         .get(entity)
         .map_err(|_| ProcessingError::ParticlesNotFound)?;
-    for &buffer_entity in p.buffers.values() {
-        commands.entity(buffer_entity).despawn();
-    }
-    if let Some(draw_entity) = p.draw_entity {
-        commands.entity(draw_entity).despawn();
-    }
-    if let Some(raster_draw_entity) = p.raster_draw_entity {
-        commands.entity(raster_draw_entity).despawn();
-    }
-    if let Some(connectivity) = p.connectivity {
-        commands.entity(connectivity.index_buffer).despawn();
-        commands.entity(connectivity.indirect_buffer).despawn();
-    }
-    if let Some(lists) = p.neighbor_lists {
-        commands.entity(lists.neighbors).despawn();
-        commands.entity(lists.count).despawn();
+    let connectivity = p
+        .connectivity
+        .map(|c| [c.index_buffer, c.indirect_buffer])
+        .into_iter()
+        .flatten();
+    let lists = p
+        .neighbor_lists
+        .map(|l| [l.neighbors, l.count])
+        .into_iter()
+        .flatten();
+    for owned in p
+        .buffers
+        .values()
+        .copied()
+        .chain(p.draws.entities())
+        .chain(p.raster_draws.entities())
+        .chain(connectivity)
+        .chain(lists)
+    {
+        commands.entity(owned).try_despawn();
     }
     commands.entity(entity).despawn();
     Ok(())
@@ -451,28 +558,7 @@ pub fn materialize_attribute(
         let particles = particles_q
             .get(particles_entity)
             .map_err(|_| ProcessingError::ParticlesNotFound)?;
-        let existing = match particles.buffers.get(&attribute_entity).copied() {
-            Some(buf) => Some(buf),
-            None => {
-                let mut hit = None;
-                for (&e, &buf) in &particles.buffers {
-                    let Ok(other) = attributes.get(e) else {
-                        continue;
-                    };
-                    if other.name == attr.name {
-                        if other.format != attr.format {
-                            return Err(ProcessingError::InvalidArgument(format!(
-                                "attribute '{}' already present with a different format",
-                                attr.name
-                            )));
-                        }
-                        hit = Some(buf);
-                        break;
-                    }
-                }
-                hit
-            }
-        };
+        let existing = particles.buffer(attribute_entity);
         if let Some(buf) = existing {
             return match seed {
                 AttributeSeed::Ensure => Ok(buf),
@@ -554,9 +640,11 @@ pub fn particles_create_from_geometry(
 
 pub fn particles_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        crate::destroy::request(app.world_mut(), move |world| {
-            world.run_system_cached_with(destroy, entity).unwrap()
-        })
+        crate::destroy::request(
+            app.world_mut(),
+            entity,
+            crate::destroy::DestroyKind::Particles,
+        )
     })
 }
 
@@ -604,6 +692,15 @@ pub fn particles_ensure_attribute(
     attribute_entity: Entity,
 ) -> error::Result<Entity> {
     app_mut(|app| {
+        let existing = app
+            .world()
+            .get::<Particles>(particles_entity)
+            .ok_or(error::ProcessingError::ParticlesNotFound)?
+            .buffer(attribute_entity);
+        if let Some(buffer) = existing {
+            return Ok(buffer);
+        }
+        crate::access::structural(app, particles_entity)?;
         app.world_mut()
             .run_system_cached_with(
                 materialize_attribute,
@@ -628,6 +725,7 @@ pub fn particles_attribute_add(
         })?),
     };
     app_mut(|app| {
+        crate::access::structural(app, particles_entity)?;
         app.world_mut()
             .run_system_cached_with(
                 materialize_attribute,

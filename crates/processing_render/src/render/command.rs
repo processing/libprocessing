@@ -1,3 +1,4 @@
+use bevy::ecs::entity::EntityHashMap;
 use bevy::math::Affine2;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
@@ -837,23 +838,170 @@ pub enum DrawCommand {
     },
 }
 
+/// When a pass reads a resource a command refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    /// Copied into the pass when it closes, like a light's transform.
+    AtClose,
+    /// Read when the pass renders, like an image's pixels.
+    AtRender,
+}
+
+impl DrawCommand {
+    /// The entities this command refers to.
+    pub fn references(&self, mut f: impl FnMut(Entity, Read)) {
+        match *self {
+            DrawCommand::Light(light) => f(light, Read::AtClose),
+            DrawCommand::BackgroundImage(entity)
+            | DrawCommand::FillBuffer(entity)
+            | DrawCommand::Texture(entity)
+            | DrawCommand::Image { entity, .. }
+            | DrawCommand::Geometry(entity)
+            | DrawCommand::Material(entity)
+            | DrawCommand::TextFont(Some(entity)) => f(entity, Read::AtRender),
+            DrawCommand::Particles {
+                particles,
+                geometry,
+                ..
+            } => {
+                f(particles, Read::AtRender);
+                if let Some(geometry) = geometry {
+                    f(geometry, Read::AtRender);
+                }
+            }
+            DrawCommand::AmbientLight { .. }
+            | DrawCommand::BackgroundColor(_)
+            | DrawCommand::Fill(_)
+            | DrawCommand::NoFill
+            | DrawCommand::StrokeColor(_)
+            | DrawCommand::NoStroke
+            | DrawCommand::StrokeWeight(_)
+            | DrawCommand::StrokeCap(_)
+            | DrawCommand::StrokeJoin(_)
+            | DrawCommand::Roughness(_)
+            | DrawCommand::Metallic(_)
+            | DrawCommand::Emissive(_)
+            | DrawCommand::NoTexture
+            | DrawCommand::TextureTransform(_)
+            | DrawCommand::Unlit
+            | DrawCommand::Tint(_)
+            | DrawCommand::NoTint
+            | DrawCommand::ImageMode(_)
+            | DrawCommand::RectMode(_)
+            | DrawCommand::EllipseMode(_)
+            | DrawCommand::Rect { .. }
+            | DrawCommand::Ellipse { .. }
+            | DrawCommand::Line { .. }
+            | DrawCommand::Triangle { .. }
+            | DrawCommand::Quad { .. }
+            | DrawCommand::Point { .. }
+            | DrawCommand::Arc { .. }
+            | DrawCommand::Bezier { .. }
+            | DrawCommand::Curve { .. }
+            | DrawCommand::BeginShape { .. }
+            | DrawCommand::EndShape { .. }
+            | DrawCommand::ShapeVertex { .. }
+            | DrawCommand::ShapeBezierVertex { .. }
+            | DrawCommand::ShapeQuadraticVertex { .. }
+            | DrawCommand::ShapeCurveVertex { .. }
+            | DrawCommand::ShapeNormal(_)
+            | DrawCommand::StrokePerspective(_)
+            | DrawCommand::DepthSort(_)
+            | DrawCommand::CurveTightness(_)
+            | DrawCommand::TextureMode(_)
+            | DrawCommand::BeginContour
+            | DrawCommand::EndContour
+            | DrawCommand::PushMatrix
+            | DrawCommand::PopMatrix
+            | DrawCommand::ResetMatrix
+            | DrawCommand::ApplyMatrix(_)
+            | DrawCommand::PushStyle
+            | DrawCommand::PopStyle
+            | DrawCommand::Translate(_)
+            | DrawCommand::Rotate { .. }
+            | DrawCommand::Scale(_)
+            | DrawCommand::ShearX { .. }
+            | DrawCommand::ShearY { .. }
+            | DrawCommand::BlendMode(_)
+            | DrawCommand::Box { .. }
+            | DrawCommand::Sphere { .. }
+            | DrawCommand::Cylinder { .. }
+            | DrawCommand::Cone { .. }
+            | DrawCommand::Torus { .. }
+            | DrawCommand::Plane { .. }
+            | DrawCommand::Capsule { .. }
+            | DrawCommand::ConicalFrustum { .. }
+            | DrawCommand::Tetrahedron { .. }
+            | DrawCommand::TextFontFamily { .. }
+            | DrawCommand::TextStyle { .. }
+            | DrawCommand::TextWeight { .. }
+            | DrawCommand::TextVariation { .. }
+            | DrawCommand::ClearTextVariations
+            | DrawCommand::TextFeature { .. }
+            | DrawCommand::NoTextFeature { .. }
+            | DrawCommand::ClearTextFeatures
+            | DrawCommand::TextSize { .. }
+            | DrawCommand::TextAlign { .. }
+            | DrawCommand::TextLeading { .. }
+            | DrawCommand::TextWrap { .. }
+            | DrawCommand::TextGlyphColors { .. }
+            | DrawCommand::Text { .. }
+            | DrawCommand::TextFont(None) => {}
+        }
+    }
+}
+
 #[derive(Debug, Default, Component)]
 pub struct CommandBuffer {
     pub commands: Vec<DrawCommand>,
+    /// Every entity the commands refer to, and when the pass reads it.
+    pub references: EntityHashMap<Read>,
+    pub(crate) recorded_style: Option<Recorded<crate::render::style::StyleStack>>,
+    pub(crate) recorded_transform: Option<Recorded<crate::render::transform::TransformStack>>,
+}
+
+/// State after replaying the first `command_count` commands, so queries replay only the rest.
+#[derive(Debug)]
+pub(crate) struct Recorded<T> {
+    pub command_count: usize,
+    pub state: T,
 }
 
 impl CommandBuffer {
     pub fn new() -> Self {
-        Self {
-            commands: Vec::new(),
-        }
+        Self::default()
     }
 
-    pub fn push(&mut self, cmd: DrawCommand) {
+    /// Records `cmd`, returning whether recorded dependencies changed.
+    pub fn push(&mut self, cmd: DrawCommand) -> bool {
+        let mut changed = self.commands.is_empty();
+        cmd.references(|entity, read| match self.references.get_mut(&entity) {
+            Some(entry) => {
+                if read == Read::AtRender && *entry != Read::AtRender {
+                    *entry = Read::AtRender;
+                    changed = true;
+                }
+            }
+            None => {
+                self.references.insert(entity, read);
+                changed = true;
+            }
+        });
         self.commands.push(cmd);
+        changed
     }
 
     pub fn clear(&mut self) {
         self.commands.clear();
+        self.references.clear();
+        self.recorded_style = None;
+        self.recorded_transform = None;
+    }
+
+    /// Takes the commands for a flush.
+    pub fn take_commands(&mut self) -> Vec<DrawCommand> {
+        self.recorded_style = None;
+        self.recorded_transform = None;
+        std::mem::take(&mut self.commands)
     }
 }

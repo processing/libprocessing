@@ -7,7 +7,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy_cuda::{CudaBuffer, CudaContext};
 use processing_core::app_mut;
 use processing_core::error::{ProcessingError, Result};
-use processing_render::graphics::{invalidate_pixels, main_texture, view_target};
+use processing_render::graphics::{Graphics, flush, invalidate_pixels, main_texture, view_target};
 use processing_render::image::{Image, pixel_size, texture_for_read, texture_for_write};
 
 #[derive(Component)]
@@ -63,6 +63,9 @@ fn resolve_texture(
             p_image.size.width,
             p_image.size.height,
         ));
+    }
+    if app.world().get::<Graphics>(entity).is_some() {
+        flush(app, entity)?;
     }
     if let Ok(texture) = main_texture(app, entity) {
         if write {

@@ -88,7 +88,7 @@ pub enum Edges {
 
 #[derive(Component)]
 pub struct Geometry {
-    pub handle: Handle<Mesh>,
+    pub(crate) handle: Handle<Mesh>,
     pub layout: Entity,
     pub current_normal: [f32; 3],
     pub current_color: [f32; 4],

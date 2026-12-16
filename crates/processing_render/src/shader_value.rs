@@ -26,6 +26,21 @@ pub enum ShaderValue {
 }
 
 impl ShaderValue {
+    /// The entities this value binds.
+    pub fn entities(&self, mut f: impl FnMut(Entity)) {
+        match *self {
+            ShaderValue::Texture(entity)
+            | ShaderValue::Buffer(entity)
+            | ShaderValue::MeshIndex(entity)
+            | ShaderValue::Grid(entity) => f(entity),
+            ShaderValue::MeshAttribute(geometry, attribute) => {
+                f(geometry);
+                f(attribute);
+            }
+            _ => {}
+        }
+    }
+
     pub fn to_bytes(&self) -> Option<Vec<u8>> {
         match self {
             ShaderValue::Float(v) => Some(v.to_le_bytes().to_vec()),

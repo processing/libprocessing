@@ -1,18 +1,14 @@
-//! An image in Processing is a 2D texture that can be used for rendering.
-//!
-//! It can be created from raw pixel data, loaded from disk, resized, and read back to CPU memory.
-
 use bevy::color::Srgba;
 use bevy::{
     asset::{
         AssetPath, LoadState, RenderAssetUsages, handle_internal_asset_events,
         io::embedded::GetAssetServer,
     },
-    ecs::system::RunSystemOnce,
+    ecs::system::{RunSystemOnce, SystemParam},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
     render::{
-        ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems,
+        MainWorld, RenderApp,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_asset::RenderAssets,
         render_resource::{
@@ -20,26 +16,38 @@ use bevy::{
             Origin3d, PollType, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo,
             Texture, TextureDimension, TextureFormat, TextureUsages,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
         texture::GpuImage,
         view::ViewTarget,
     },
 };
 use half::f16;
 
+use crate::{access, compute_camera, graphics};
 use processing_core::config::Config;
-use processing_core::error::{ProcessingError, Result};
+use processing_core::error::{ProcessingError, Result as ProcessingResult};
 
 pub struct ImagePlugin;
 
 impl Plugin for ImagePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ExtractComponentPlugin::<BackgroundBlit>::default());
-        app.add_systems(PreUpdate, finish_requests);
+        app.init_resource::<RecentSources>()
+            .add_systems(First, forget_sources)
+            .add_systems(PreUpdate, finish_requests);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.init_resource::<BlitterCache>();
-            render_app.add_systems(Render, blit_backgrounds.in_set(RenderSystems::Prepare));
-            render_app.add_systems(ExtractSchedule, upload_pending);
+        }
+    }
+
+    fn finish(&self, app: &mut App) {
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.add_systems(
+                bevy::core_pipeline::Core3d,
+                blit_background
+                    .before(bevy::core_pipeline::Core3dSystems::Prepass)
+                    .before(bevy::post_process::msaa_writeback::msaa_writeback),
+            );
         }
     }
 }
@@ -49,49 +57,33 @@ impl Plugin for ImagePlugin {
 #[extract_app(RenderApp)]
 pub struct BackgroundBlit(pub Option<Handle<bevy::image::Image>>);
 
-/// `background(img)` applies to one pass only
-pub fn clear_background_blits(mut blits: Query<&mut BackgroundBlit>) {
-    for mut blit in &mut blits {
-        if blit.0.is_some() {
-            blit.0 = None;
-        }
-    }
-}
-
-/// Clears each view target with a pending background image, then alpha-blends the image over
+/// Clears the view target of a pass with a background image, then alpha-blends the image over
 /// it like Processing's `set(0, 0, img)`; the pass loads the result
-fn blit_backgrounds(
-    views: Query<(&ViewTarget, &BackgroundBlit)>,
+pub(crate) fn blit_background(
+    view: ViewQuery<(&ViewTarget, &BackgroundBlit)>,
     render_device: Res<RenderDevice>,
-    render_queue: Res<RenderQueue>,
     gpu_images: Res<RenderAssets<GpuImage>>,
     mut cache: ResMut<BlitterCache>,
+    mut render_context: RenderContext,
 ) {
+    let (target, blit) = view.into_inner();
+    let Some(handle) = &blit.0 else {
+        return;
+    };
     let device = render_device.wgpu_device();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("processing_background_blit"),
-    });
-    let mut pending = false;
-    for (target, blit) in &views {
-        let Some(handle) = &blit.0 else { continue };
-        pending = true;
-        let dst: &wgpu::TextureView = target.main_texture_view();
-        clear_view(&mut encoder, dst);
-        // an image still loading leaves the clear alone
-        if let Some(src) = gpu_images.get(handle) {
-            cache.copy(
-                device,
-                &mut encoder,
-                &src.texture_view,
-                dst,
-                target.main_texture_format(),
-                wgpu::FilterMode::Linear,
-                true,
-            );
-        }
-    }
-    if pending {
-        render_queue.submit(std::iter::once(encoder.finish()));
+    let encoder = render_context.command_encoder();
+    let dst: &wgpu::TextureView = target.main_texture_view();
+    clear_view(encoder, dst);
+    if let Some(src) = gpu_images.get(handle) {
+        cache.copy(
+            device,
+            encoder,
+            &src.texture_view,
+            dst,
+            target.main_texture_format(),
+            wgpu::FilterMode::Linear,
+            true,
+        );
     }
 }
 
@@ -183,29 +175,24 @@ pub fn blit(
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
     gpu_images: Res<RenderAssets<GpuImage>>,
-    view_targets: Query<(
-        &bevy::render::sync_world::MainEntity,
-        &bevy::render::view::ViewTarget,
-    )>,
+    view_targets: Query<(&graphics::GraphicsView, &bevy::render::view::ViewTarget)>,
     mut cache: ResMut<BlitterCache>,
-) -> Result<()> {
+) -> ProcessingResult<()> {
     let dst = gpu_images
         .get(&dst_handle)
         .ok_or(ProcessingError::ImageNotFound)?;
     let dst_view: &wgpu::TextureView = &dst.texture_view;
     let format = dst.texture_descriptor.format;
 
-    let src_view: &wgpu::TextureView = match &source {
+    let (src_view, src_format): (&wgpu::TextureView, TextureFormat) = match &source {
         BlitSource::Image(handle) => {
-            &gpu_images
+            let src = gpu_images
                 .get(handle)
-                .ok_or(ProcessingError::ImageNotFound)?
-                .texture_view
+                .ok_or(ProcessingError::ImageNotFound)?;
+            (&src.texture_view, src.texture_descriptor.format)
         }
-        BlitSource::Graphics(entity) => view_targets
-            .iter()
-            .find(|(main, _)| ***main == *entity)
-            .map(|(_, vt)| vt.main_texture_view())
+        BlitSource::Graphics(entity) => graphics::find_view_target(view_targets.iter(), *entity)
+            .map(|vt| (&**vt.main_texture_view(), vt.main_texture_format()))
             .ok_or(ProcessingError::GraphicsNotFound)?,
     };
 
@@ -213,7 +200,7 @@ pub fn blit(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("processing_blit"),
     });
-    let filter = sample_filter(&render_device, format);
+    let filter = sample_filter(&render_device, src_format);
     cache.copy(
         device,
         &mut encoder,
@@ -236,6 +223,7 @@ pub struct LinkedImage(pub Entity);
 pub struct LinkedImageTarget(Entity);
 
 #[derive(Component)]
+#[component(on_insert = access::own_image, on_discard = access::disown_image)]
 pub struct Image {
     pub handle: Handle<bevy::image::Image>,
     readback_buffer: Buffer,
@@ -243,9 +231,7 @@ pub struct Image {
     pub size: Extent3d,
     /// Any pixel has alpha below one, so draws sampling it must blend
     pub translucent: bool,
-    pub coherence: Coherence,
-    /// Bound as a storage texture, so any compute dispatch may write it
-    pub bound_rw: bool,
+    pub(crate) coherence: Coherence,
 }
 
 /// Which copy of the pixels is newer; the other is brought up to date on demand
@@ -340,58 +326,90 @@ pub fn create(
             size,
             translucent,
             coherence: Coherence::InSync,
-            bound_rw: false,
         },))
         .id()
 }
 
-pub fn is_loaded(world: &World, handle: &Handle<bevy::image::Image>) -> bool {
-    matches!(
-        world.get_asset_server().load_state(handle),
-        LoadState::Loaded
-    )
+/// Image sources cached for one update.
+#[derive(Resource, Default)]
+pub struct RecentSources(Vec<Handle<bevy::image::Image>>);
+
+pub fn forget_sources(mut sources: ResMut<RecentSources>) {
+    sources.0.clear();
 }
 
+/// A copy of `source` for one wrapper to own.
+pub fn detach(
+    world: &mut World,
+    source: &Handle<bevy::image::Image>,
+) -> ProcessingResult<Handle<bevy::image::Image>> {
+    let image = drawable_copy(
+        world.resource::<Assets<bevy::image::Image>>(),
+        world.resource::<RenderDevice>(),
+        source,
+    )?;
+    Ok(world
+        .resource_mut::<Assets<bevy::image::Image>>()
+        .add(image))
+}
+
+fn drawable_copy(
+    assets: &Assets<bevy::image::Image>,
+    device: &RenderDevice,
+    source: &Handle<bevy::image::Image>,
+) -> ProcessingResult<bevy::image::Image> {
+    let mut image = assets
+        .get(source)
+        .ok_or(ProcessingError::ImageNotFound)?
+        .clone();
+    image.asset_usage = RenderAssetUsages::all();
+    let renderable = image
+        .texture_descriptor
+        .format
+        .guaranteed_format_features(device.features())
+        .allowed_usages
+        .contains(TextureUsages::RENDER_ATTACHMENT);
+    if renderable {
+        image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
+    }
+    Ok(image)
+}
+
+/// Wraps `handle`, which the new image owns from here on.
 pub fn from_handle(
     In(handle): In<Handle<bevy::image::Image>>,
-    world: &mut World,
-) -> Result<Entity> {
-    let images = world.resource::<Assets<bevy::image::Image>>();
+    images: Res<Assets<bevy::image::Image>>,
+    device: Res<RenderDevice>,
+    mut commands: Commands,
+) -> ProcessingResult<Entity> {
     let image = images.get(&handle).ok_or(ProcessingError::ImageNotFound)?;
-
     let size = image.texture_descriptor.size;
     let texture_format = image.texture_descriptor.format;
-    let translucent = image_translucent(image);
-    let coherence = Coherence::of_asset(image);
-
-    let render_device = world.resource::<RenderDevice>();
     let readback_buffer = create_readback_buffer(
-        render_device,
+        &device,
         size.width,
         size.height,
         texture_format,
         "Image Readback Buffer",
     )?;
-
-    Ok(world
+    Ok(commands
         .spawn(Image {
-            handle: handle.clone(),
+            handle,
             readback_buffer,
             texture_format,
             size,
-            translucent,
-            coherence,
-            bound_rw: false,
+            translucent: image_translucent(image),
+            coherence: Coherence::of_asset(image),
         })
         .id())
 }
 
 /// Starts reading the image at `path`; `extension` names its format when the path does not.
-pub fn load_start(
+fn load_start(
     world: &mut World,
     path: &str,
     extension: Option<&str>,
-) -> Result<Handle<bevy::image::Image>> {
+) -> ProcessingResult<Handle<bevy::image::Image>> {
     use bevy::image::ImageFormat;
 
     let path = crate::asset::asset_path(world.resource::<Config>(), path);
@@ -409,7 +427,12 @@ pub fn load_start(
         .and_then(|extension| extension.to_str())
         .and_then(ImageFormat::from_extension);
     Ok(match named {
-        Some(_) => server.load(path),
+        Some(_) => server
+            .load_builder()
+            .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                settings.asset_usage = RenderAssetUsages::MAIN_WORLD;
+            })
+            .load(path),
         // a path that does not name its format, as many URLs do not, is read by its content
         None => server.add_async(read(server.clone(), path, None)),
     })
@@ -420,7 +443,7 @@ async fn read(
     server: AssetServer,
     path: AssetPath<'static>,
     format: Option<bevy::image::ImageFormat>,
-) -> Result<bevy::image::Image> {
+) -> ProcessingResult<bevy::image::Image> {
     use bevy::image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType};
 
     let failed =
@@ -449,7 +472,7 @@ async fn read(
         CompressedImageFormats::NONE,
         true,
         ImageSampler::Default,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::MAIN_WORLD,
     )
     .map_err(|e| failed(&e))
 }
@@ -457,18 +480,24 @@ async fn read(
 pub fn load(
     In((path, extension)): In<(String, Option<String>)>,
     world: &mut World,
-) -> Result<Entity> {
-    let handle = load_start(world, &path, extension.as_deref())?;
-
-    while let LoadState::Loading = world.get_asset_server().load_state(&handle) {
-        world.run_system_once(handle_internal_asset_events).unwrap();
+) -> ProcessingResult<Entity> {
+    let source = load_start(world, &path, extension.as_deref())?;
+    let entity = spawn_loading(world, source)?;
+    loop {
+        match world.run_system_cached_with(finish, entity).unwrap() {
+            Ok(true) => return Ok(entity),
+            Ok(false) => world.run_system_once(handle_internal_asset_events).unwrap(),
+            Err(error) => {
+                world.despawn(entity);
+                return Err(error);
+            }
+        }
     }
-    world.run_system_cached_with(from_handle, handle).unwrap()
 }
 
-/// An image whose file is still being read; it has no size until then
+/// An image whose source is still loading.
 #[derive(Component)]
-pub struct Loading;
+pub struct Loading(Handle<bevy::image::Image>);
 
 /// An image whose file could not be read
 #[derive(Component)]
@@ -487,8 +516,15 @@ pub enum LoadStatus {
 pub fn request(
     In((path, extension)): In<(String, Option<String>)>,
     world: &mut World,
-) -> Result<Entity> {
-    let handle = load_start(world, &path, extension.as_deref())?;
+) -> ProcessingResult<Entity> {
+    let source = load_start(world, &path, extension.as_deref())?;
+    spawn_loading(world, source)
+}
+
+fn spawn_loading(
+    world: &mut World,
+    source: Handle<bevy::image::Image>,
+) -> ProcessingResult<Entity> {
     let texture_format = TextureFormat::Rgba8UnormSrgb;
     let readback_buffer = create_readback_buffer(
         world.resource::<RenderDevice>(),
@@ -500,7 +536,9 @@ pub fn request(
     Ok(world
         .spawn((
             Image {
-                handle,
+                handle: world
+                    .resource::<Assets<bevy::image::Image>>()
+                    .reserve_handle(),
                 readback_buffer,
                 texture_format,
                 size: Extent3d {
@@ -510,65 +548,94 @@ pub fn request(
                 },
                 translucent: false,
                 coherence: Coherence::InSync,
-                bound_rw: false,
             },
-            Loading,
+            Loading(source),
         ))
         .id())
 }
 
-/// Gives each requested image its size and pixels once its file has loaded
-pub fn finish_requests(
-    mut commands: Commands,
-    mut requests: Query<(Entity, &mut Image), With<Loading>>,
-    asset_server: Res<AssetServer>,
-    images: Res<Assets<bevy::image::Image>>,
-    render_device: Res<RenderDevice>,
-) {
-    for (entity, mut p_image) in &mut requests {
-        match asset_server.load_state(&p_image.handle) {
-            LoadState::Loaded => {}
-            // the asset server has already logged why
-            LoadState::Failed(_) => {
-                commands
-                    .entity(entity)
-                    .remove::<Loading>()
-                    .insert(LoadFailed);
-                continue;
-            }
-            _ => continue,
-        }
-        let Some(image) = images.get(&p_image.handle) else {
-            continue;
+/// Gives loading images their own copy of their source once it's read.
+#[derive(SystemParam)]
+pub(crate) struct Finishing<'w, 's> {
+    server: Res<'w, AssetServer>,
+    assets: ResMut<'w, Assets<bevy::image::Image>>,
+    device: Res<'w, RenderDevice>,
+    sources: ResMut<'w, RecentSources>,
+    loading: Query<'w, 's, (&'static Loading, &'static mut Image)>,
+    commands: Commands<'w, 's>,
+}
+
+impl Finishing<'_, '_> {
+    /// Whether the load finished, completing it if the source is ready.
+    fn finish(&mut self, entity: Entity) -> ProcessingResult<bool> {
+        let Ok((Loading(source), _)) = self.loading.get(entity) else {
+            return Ok(true);
         };
-        let size = image.texture_descriptor.size;
-        let texture_format = image.texture_descriptor.format;
-        match create_readback_buffer(
-            &render_device,
+        let source = source.clone();
+        let result = match self.server.load_state(&source) {
+            LoadState::Loaded => self.finish_loaded(entity, source),
+            LoadState::Failed(error) => Err(ProcessingError::ImageLoadError(error.to_string())),
+            _ => return Ok(false),
+        };
+        if let Err(error) = result {
+            self.commands
+                .entity(entity)
+                .remove::<Loading>()
+                .insert(LoadFailed);
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    fn finish_loaded(
+        &mut self,
+        entity: Entity,
+        source: Handle<bevy::image::Image>,
+    ) -> ProcessingResult<()> {
+        let copy = drawable_copy(&self.assets, &self.device, &source)?;
+        let size = copy.texture_descriptor.size;
+        let texture_format = copy.texture_descriptor.format;
+        let translucent = image_translucent(&copy);
+        let coherence = Coherence::of_asset(&copy);
+        let readback_buffer = create_readback_buffer(
+            &self.device,
             size.width,
             size.height,
             texture_format,
             "Image Readback Buffer",
-        ) {
-            Ok(buffer) => p_image.readback_buffer = buffer,
-            Err(err) => {
-                error!("request_image failed: {err}");
-                commands
-                    .entity(entity)
-                    .remove::<Loading>()
-                    .insert(LoadFailed);
-                continue;
-            }
-        }
-        p_image.size = size;
-        p_image.texture_format = texture_format;
-        p_image.translucent = image_translucent(image);
-        p_image.coherence = Coherence::of_asset(image);
-        commands.entity(entity).remove::<Loading>();
+        )?;
+        let (_, mut image) = self
+            .loading
+            .get_mut(entity)
+            .map_err(|_| ProcessingError::ImageNotFound)?;
+        self.assets
+            .insert(image.handle.id(), copy)
+            .map_err(|error| ProcessingError::ImageLoadError(error.to_string()))?;
+        image.readback_buffer = readback_buffer;
+        image.texture_format = texture_format;
+        image.size = size;
+        image.translucent = translucent;
+        image.coherence = coherence;
+        self.sources.0.push(source);
+        self.commands.entity(entity).remove::<Loading>();
+        Ok(())
     }
 }
 
-pub fn load_status(world: &World, entity: Entity) -> Result<LoadStatus> {
+fn finish(In(entity): In<Entity>, mut finishing: Finishing) -> ProcessingResult<bool> {
+    finishing.finish(entity)
+}
+
+/// Gives each requested image its size and pixels once its file has loaded
+pub(crate) fn finish_requests(requests: Query<Entity, With<Loading>>, mut finishing: Finishing) {
+    for entity in &requests {
+        if let Err(error) = finishing.finish(entity) {
+            error!("request_image failed: {error}");
+        }
+    }
+}
+
+pub fn load_status(world: &World, entity: Entity) -> ProcessingResult<LoadStatus> {
     let entity = world
         .get_entity(entity)
         .map_err(|_| ProcessingError::ImageNotFound)?;
@@ -585,7 +652,7 @@ pub fn load_status(world: &World, entity: Entity) -> Result<LoadStatus> {
 }
 
 /// An error for pixel work on an image that has no pixels
-pub fn check_loaded(world: &World, entity: Entity) -> Result<()> {
+pub fn check_loaded(world: &World, entity: Entity) -> ProcessingResult<()> {
     match load_status(world, entity)? {
         LoadStatus::Loaded => Ok(()),
         LoadStatus::Loading => Err(ProcessingError::InvalidArgument(
@@ -599,7 +666,7 @@ pub fn check_loaded(world: &World, entity: Entity) -> Result<()> {
 
 /// Scales on the GPU with bilinear filtering, halving first so a large shrink averages
 /// every source texel; the asset handle is kept, so materials holding it see the new size
-pub fn resize(app: &mut App, entity: Entity, new_size: Extent3d) -> Result<()> {
+pub fn resize(app: &mut App, entity: Entity, new_size: Extent3d) -> ProcessingResult<()> {
     let src = texture_for_read(app, entity)?;
     let (handle, format, old_size) = {
         let p_image = app
@@ -677,7 +744,7 @@ pub fn resize(app: &mut App, entity: Entity, new_size: Extent3d) -> Result<()> {
     }
 
     // re-prepares the asset's texture at the new size, then the result lands in it
-    app.update();
+    graphics::pump(app);
     let dst = gpu_image(app, entity)?;
     if dst.texture_descriptor.size != new_size {
         return Err(ProcessingError::ImageNotFound);
@@ -733,7 +800,7 @@ pub fn readback(
     mut images: ResMut<Assets<bevy::image::Image>>,
     render_device: Res<RenderDevice>,
     render_queue: ResMut<RenderQueue>,
-) -> Result<()> {
+) -> ProcessingResult<()> {
     let mut p_image = p_images
         .get_mut(entity)
         .map_err(|_| ProcessingError::ImageNotFound)?;
@@ -799,7 +866,7 @@ pub fn readback(
 }
 
 /// Pixels from the asset's CPU copy; `sync_cpu` first if the GPU may be ahead
-pub fn cpu_pixels(world: &World, entity: Entity) -> Result<Vec<LinearRgba>> {
+pub fn cpu_pixels(world: &World, entity: Entity) -> ProcessingResult<Vec<LinearRgba>> {
     let p_image = world
         .get::<Image>(entity)
         .ok_or(ProcessingError::ImageNotFound)?;
@@ -831,7 +898,7 @@ pub fn cpu_region(
     y: i64,
     width: u32,
     height: u32,
-) -> Result<(Vec<u8>, TextureFormat)> {
+) -> ProcessingResult<(Vec<u8>, TextureFormat)> {
     let p_image = world
         .get::<Image>(entity)
         .ok_or(ProcessingError::ImageNotFound)?;
@@ -866,7 +933,12 @@ pub fn cpu_region(
 }
 
 /// A CPU buffer that disagrees with the image size would make row math index out of bounds
-fn check_len(len: usize, stride: usize, size: Extent3d, format: TextureFormat) -> Result<()> {
+fn check_len(
+    len: usize,
+    stride: usize,
+    size: Extent3d,
+    format: TextureFormat,
+) -> ProcessingResult<()> {
     let expected = stride * size.height as usize;
     if len != expected {
         return Err(ProcessingError::InvalidArgument(format!(
@@ -878,7 +950,12 @@ fn check_len(len: usize, stride: usize, size: Extent3d, format: TextureFormat) -
 }
 
 /// One pixel from the asset's CPU copy; `None` outside the image
-pub fn cpu_pixel(world: &World, entity: Entity, x: i64, y: i64) -> Result<Option<LinearRgba>> {
+pub fn cpu_pixel(
+    world: &World,
+    entity: Entity,
+    x: i64,
+    y: i64,
+) -> ProcessingResult<Option<LinearRgba>> {
     let p_image = world
         .get::<Image>(entity)
         .ok_or(ProcessingError::ImageNotFound)?;
@@ -899,7 +976,7 @@ pub fn cpu_pixel(world: &World, entity: Entity, x: i64, y: i64) -> Result<Option
 }
 
 /// Replaces the asset's CPU pixels with `data` in the texture format
-pub fn cpu_write(world: &mut World, entity: Entity, data: Vec<u8>) -> Result<()> {
+pub fn cpu_write(world: &mut World, entity: Entity, data: Vec<u8>) -> ProcessingResult<()> {
     let (handle, texture_format, size) = {
         let p_image = world
             .get::<Image>(entity)
@@ -932,7 +1009,7 @@ pub fn cpu_write_region(
     width: u32,
     height: u32,
     pixels: &[LinearRgba],
-) -> Result<()> {
+) -> ProcessingResult<()> {
     let expected_count = (width * height) as usize;
     if pixels.len() != expected_count {
         return Err(ProcessingError::InvalidArgument(format!(
@@ -985,7 +1062,7 @@ fn upload_rect(
     texture: &Texture,
     image: &bevy::image::Image,
     rect: URect,
-) -> Result<()> {
+) -> ProcessingResult<()> {
     let Some(data) = image.data.as_deref() else {
         return Ok(());
     };
@@ -1002,7 +1079,7 @@ pub(crate) fn write_rect(
     size: Extent3d,
     format: TextureFormat,
     rect: URect,
-) -> Result<()> {
+) -> ProcessingResult<()> {
     let px_size = pixel_size(format)?;
     let stride = size.width as usize * px_size;
     check_len(data.len(), stride, size, format)?;
@@ -1035,7 +1112,7 @@ pub(crate) fn write_rect(
 }
 
 /// Uploads every pending CPU write once per frame, before anything renders
-fn upload_pending(
+pub(crate) fn upload_pending(
     mut main_world: ResMut<MainWorld>,
     mut state: Local<Option<QueryState<(Entity, &'static Image)>>>,
     queue: Res<RenderQueue>,
@@ -1069,8 +1146,27 @@ fn upload_pending(
     }
 }
 
+/// An error unless image `entity` can be drawn into.
+pub fn check_drawable(world: &World, entity: Entity) -> ProcessingResult<()> {
+    let handle = &world
+        .get::<Image>(entity)
+        .ok_or(ProcessingError::ImageNotFound)?
+        .handle;
+    let usage = world
+        .resource::<Assets<bevy::image::Image>>()
+        .get(handle)
+        .ok_or(ProcessingError::ImageNotFound)?
+        .texture_descriptor
+        .usage;
+    if usage.contains(TextureUsages::RENDER_ATTACHMENT) {
+        Ok(())
+    } else {
+        Err(ProcessingError::UnsupportedTextureFormat)
+    }
+}
+
 /// Uploads an image's pending CPU writes now, for GPU work that runs outside a frame
-pub fn sync_gpu(app: &mut App, entity: Entity) -> Result<()> {
+pub fn sync_gpu(app: &mut App, entity: Entity) -> ProcessingResult<()> {
     let p_image = app
         .world()
         .get::<Image>(entity)
@@ -1106,7 +1202,7 @@ pub fn sync_gpu(app: &mut App, entity: Entity) -> Result<()> {
 }
 
 /// `sync_gpu` for every image
-pub fn flush_uploads(app: &mut App) -> Result<()> {
+pub fn flush_uploads(app: &mut App) -> ProcessingResult<()> {
     let world = app.world_mut();
     let pending: Vec<Entity> = world
         .query::<(Entity, &Image)>()
@@ -1120,17 +1216,69 @@ pub fn flush_uploads(app: &mut App) -> Result<()> {
     Ok(())
 }
 
-/// Reads GPU-written pixels back into the CPU copy, so CPU reads and writes see them
-pub fn sync_cpu(app: &mut App, entity: Entity) -> Result<()> {
-    let world = app.world();
-    let p_image = world
+/// Whether a CPU write to `entity` must go through `queue_cpu_writes`.
+pub fn before_cpu_write(app: &mut App, entity: Entity) -> ProcessingResult<bool> {
+    let id = app
+        .world()
+        .get::<Image>(entity)
+        .ok_or(ProcessingError::ImageNotFound)?
+        .handle
+        .id();
+    let prepared = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<RenderAssets<GpuImage>>()
+        .get(id)
+        .is_some();
+    match access::write(app, entity, prepared)? {
+        access::Plan::Now => Ok(false),
+        access::Plan::Pump => {
+            graphics::pump(app);
+            Ok(false)
+        }
+        access::Plan::Ordered => {
+            sync_gpu(app, entity)?;
+            Ok(true)
+        }
+    }
+}
+
+/// Queues an image's pending CPU writes after the preceding GPU work.
+pub fn queue_cpu_writes(app: &mut App, entity: Entity) -> ProcessingResult<()> {
+    let p_image = app
+        .world()
         .get::<Image>(entity)
         .ok_or(ProcessingError::ImageNotFound)?;
-    let has_cpu = world
-        .resource::<Assets<bevy::image::Image>>()
-        .get(&p_image.handle)
-        .is_some_and(|image| image.data.is_some());
-    if has_cpu && p_image.coherence != Coherence::GpuAhead {
+    let Coherence::CpuAhead(rect) = p_image.coherence else {
+        return Ok(());
+    };
+    let handle = p_image.handle.clone();
+    compute_camera::queue_image_write(app, entity, handle, rect);
+    app.world_mut()
+        .get_mut::<Image>(entity)
+        .ok_or(ProcessingError::ImageNotFound)?
+        .coherence = Coherence::InSync;
+    Ok(())
+}
+
+/// Whether image `entity`'s CPU copy holds its current pixels.
+fn cpu_current(world: &World, entity: Entity) -> bool {
+    let Some(p_image) = world.get::<Image>(entity) else {
+        return false;
+    };
+    p_image.coherence != Coherence::GpuAhead
+        && world
+            .resource::<Assets<bevy::image::Image>>()
+            .get(&p_image.handle)
+            .is_some_and(|image| image.data.is_some())
+}
+
+/// Reads GPU-written pixels back into the CPU copy.
+pub fn sync_cpu(app: &mut App, entity: Entity) -> ProcessingResult<()> {
+    if access::read(app, entity, |world| cpu_current(world, entity))? {
+        graphics::pump(app);
+    }
+    if cpu_current(app.world(), entity) {
         return Ok(());
     }
     let texture = gpu_texture(app, entity)?;
@@ -1139,17 +1287,8 @@ pub fn sync_cpu(app: &mut App, entity: Entity) -> Result<()> {
         .unwrap()
 }
 
-/// After a compute dispatch, every storage-bound image may hold new pixels
-pub fn invalidate_rw(mut p_images: Query<&mut Image>) {
-    for mut p_image in &mut p_images {
-        if p_image.bound_rw && p_image.coherence != Coherence::GpuAhead {
-            p_image.coherence = Coherence::GpuAhead;
-        }
-    }
-}
-
 /// Marks an image whose texture the GPU just wrote
-pub fn gpu_wrote(app: &mut App, entity: Entity) -> Result<()> {
+pub fn gpu_wrote(app: &mut App, entity: Entity) -> ProcessingResult<()> {
     app.world_mut()
         .get_mut::<Image>(entity)
         .ok_or(ProcessingError::ImageNotFound)?
@@ -1157,29 +1296,36 @@ pub fn gpu_wrote(app: &mut App, entity: Entity) -> Result<()> {
     Ok(())
 }
 
-/// The texture for a GPU reader, with every CPU write uploaded
-pub fn texture_for_read(app: &mut App, entity: Entity) -> Result<Texture> {
+/// The texture for a GPU reader outside the queue, after queued writers render and CPU writes upload
+pub fn texture_for_read(app: &mut App, entity: Entity) -> ProcessingResult<Texture> {
+    let set = access::AccessSet::reading(app.world(), entity);
+    if access::plan(app, &set, false)? == access::Plan::Pump {
+        graphics::pump(app);
+    }
     sync_gpu(app, entity)?;
     gpu_texture(app, entity)
 }
 
-/// The texture for a GPU writer; the CPU copy is stale from here on
-pub fn texture_for_write(app: &mut App, entity: Entity) -> Result<Texture> {
+/// The texture for a GPU writer outside the queue, after queued users render; the CPU copy goes stale
+pub fn texture_for_write(app: &mut App, entity: Entity) -> ProcessingResult<Texture> {
+    if access::write(app, entity, false)? == access::Plan::Pump {
+        graphics::pump(app);
+    }
     let texture = texture_for_read(app, entity)?;
     gpu_wrote(app, entity)?;
     Ok(texture)
 }
 
-fn gpu_texture(app: &mut App, entity: Entity) -> Result<Texture> {
+fn gpu_texture(app: &mut App, entity: Entity) -> ProcessingResult<Texture> {
     // a new image has no texture until a frame prepares it
     if gpu_image(app, entity).is_err() {
-        app.update();
+        graphics::pump(app);
     }
     Ok(gpu_image(app, entity)?.texture.clone())
 }
 
 /// Get the pixel dimensions `(width, height)` of an image.
-pub fn dimensions(In(entity): In<Entity>, p_images: Query<&Image>) -> Result<(u32, u32)> {
+pub fn dimensions(In(entity): In<Entity>, p_images: Query<&Image>) -> ProcessingResult<(u32, u32)> {
     let p_image = p_images
         .get(entity)
         .map_err(|_| ProcessingError::ImageNotFound)?;
@@ -1190,7 +1336,7 @@ pub fn destroy(
     In(entity): In<Entity>,
     mut commands: Commands,
     p_images: Query<&Image>,
-) -> Result<()> {
+) -> ProcessingResult<()> {
     p_images
         .get(entity)
         .map_err(|_| ProcessingError::ImageNotFound)?;
@@ -1200,7 +1346,7 @@ pub fn destroy(
 }
 
 /// Get the size in bytes of a single pixel for the given texture format.
-pub fn pixel_size(format: TextureFormat) -> Result<usize> {
+pub fn pixel_size(format: TextureFormat) -> ProcessingResult<usize> {
     match format {
         TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => Ok(4),
         TextureFormat::Rgba16Float => Ok(8),
@@ -1210,7 +1356,7 @@ pub fn pixel_size(format: TextureFormat) -> Result<usize> {
 }
 
 /// Convert LinearRgba pixels to raw bytes in the specified texture format.
-pub fn pixels_to_bytes(pixels: &[LinearRgba], format: TextureFormat) -> Result<Vec<u8>> {
+pub fn pixels_to_bytes(pixels: &[LinearRgba], format: TextureFormat) -> ProcessingResult<Vec<u8>> {
     match format {
         TextureFormat::Rgba8Unorm => Ok(pixels.iter().flat_map(|p| p.to_u8_array()).collect()),
         TextureFormat::Rgba8UnormSrgb => Ok(pixels
@@ -1257,7 +1403,7 @@ pub fn bytes_to_pixels(
     width: u32,
     height: u32,
     padded_bytes_per_row: usize,
-) -> Result<Vec<LinearRgba>> {
+) -> ProcessingResult<Vec<LinearRgba>> {
     let px_size = pixel_size(format)?;
     let bytes_per_row = width as usize * px_size;
     data.chunks_exact(padded_bytes_per_row)
@@ -1267,7 +1413,7 @@ pub fn bytes_to_pixels(
         .collect()
 }
 
-pub(crate) fn decode_pixel(c: &[u8], format: TextureFormat) -> Result<LinearRgba> {
+pub(crate) fn decode_pixel(c: &[u8], format: TextureFormat) -> ProcessingResult<LinearRgba> {
     Ok(match format {
         TextureFormat::Rgba8Unorm => LinearRgba::from_u8_array([c[0], c[1], c[2], c[3]]),
         TextureFormat::Rgba8UnormSrgb => Srgba::from_u8_array([c[0], c[1], c[2], c[3]]).into(),
@@ -1290,7 +1436,7 @@ pub fn create_readback_buffer(
     height: u32,
     format: TextureFormat,
     label: &str,
-) -> Result<Buffer> {
+) -> ProcessingResult<Buffer> {
     let px_size = pixel_size(format)?;
     let padded_bytes_per_row = RenderDevice::align_copy_bytes_per_row(width as usize * px_size);
     let buffer_size = padded_bytes_per_row as u64 * height as u64;
@@ -1307,7 +1453,7 @@ pub fn set_sampler(
     In((entity, filter, wrap_x, wrap_y)): In<(Entity, u8, u8, u8)>,
     p_images: Query<&Image>,
     mut images: ResMut<Assets<bevy::image::Image>>,
-) -> Result<()> {
+) -> ProcessingResult<()> {
     let p_image = p_images
         .get(entity)
         .map_err(|_| ProcessingError::ImageNotFound)?;
@@ -1347,7 +1493,7 @@ pub fn set_sampler(
     Ok(())
 }
 
-fn gpu_image(app: &mut App, entity: Entity) -> Result<&GpuImage> {
+fn gpu_image(app: &mut App, entity: Entity) -> ProcessingResult<&GpuImage> {
     let handle = app
         .world()
         .get::<Image>(entity)
