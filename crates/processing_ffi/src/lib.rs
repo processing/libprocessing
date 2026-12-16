@@ -10,6 +10,7 @@ use crate::color::Color;
 mod audio;
 mod color;
 mod error;
+mod serial;
 
 thread_local! {
     static PENDING_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
