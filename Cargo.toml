@@ -77,6 +77,7 @@ processing_render = { path = "crates/processing_render" }
 processing_dmx = { path = "crates/processing_dmx" }
 processing_midi = { path = "crates/processing_midi" }
 processing_osc = { path = "crates/processing_osc" }
+processing_serial = { path = "crates/processing_serial" }
 processing_audio = { path = "crates/processing_audio" }
 processing_input = { path = "crates/processing_input" }
 processing_glfw = { path = "crates/processing_glfw" }
@@ -100,6 +101,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 processing_dmx = { workspace = true }
+processing_serial = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
@@ -206,6 +208,10 @@ path = "examples/audio_modular.rs"
 [[example]]
 name = "dmx"
 path = "examples/dmx.rs"
+
+[[example]]
+name = "serial"
+path = "examples/serial.rs"
 
 [[example]]
 name = "osc"

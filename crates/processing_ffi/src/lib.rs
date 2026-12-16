@@ -13,6 +13,7 @@ mod dmx;
 mod error;
 #[cfg(feature = "video")]
 mod video;
+mod serial;
 
 thread_local! {
     static PENDING_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
