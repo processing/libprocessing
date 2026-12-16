@@ -1,4 +1,5 @@
 use bevy::asset::AssetPath;
+use bevy::math::{Affine3A, Vec3A};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use lyon::math::point;
@@ -12,7 +13,7 @@ use processing_core::error::{ProcessingError, Result};
 
 use crate::render::BATCH_INDEX_STEP;
 use crate::render::mesh_builder::MeshBuilder;
-use crate::render::primitive::empty_mesh;
+use crate::render::primitive::{bake_transform, empty_mesh};
 
 /// A parsed SVG document: its size and its paths, in drawing order.
 #[derive(Component)]
@@ -26,6 +27,9 @@ struct SvgPath {
     /// the path's own id, then the ids of the groups around it
     names: Vec<String>,
     outline: Path,
+    /// the outline before its transform, which its stroke is widened in
+    local: Path,
+    transform: Affine3A,
     fill: Option<(Color, FillRule)>,
     stroke: Option<SvgStroke>,
     stroke_first: bool,
@@ -75,6 +79,13 @@ fn collect(group: &usvg::Group, names: &mut Vec<String>, opacity: f32, paths: &m
                 paths.push(SvgPath {
                     names: path_names,
                     outline: outline(path.data(), transform),
+                    local: outline(path.data(), SvgTransform::identity()),
+                    transform: Affine3A::from_cols(
+                        Vec3A::new(transform.sx, transform.ky, 0.0),
+                        Vec3A::new(transform.kx, transform.sy, 0.0),
+                        Vec3A::Z,
+                        Vec3A::new(transform.tx, transform.ty, 0.0),
+                    ),
                     fill: path.fill().and_then(|fill| {
                         let color = paint(fill.paint(), fill.opacity().get() * opacity)?;
                         let rule = match fill.rule() {
@@ -84,10 +95,9 @@ fn collect(group: &usvg::Group, names: &mut Vec<String>, opacity: f32, paths: &m
                         Some((color, rule))
                     }),
                     stroke: path.stroke().and_then(|stroke| {
-                        let (sx, sy) = transform.get_scale();
                         Some(SvgStroke {
                             color: paint(stroke.paint(), stroke.opacity().get() * opacity)?,
-                            width: stroke.width().get() * (sx * sy).abs().sqrt(),
+                            width: stroke.width().get(),
                             cap: match stroke.linecap() {
                                 usvg::LineCap::Butt => LineCap::Butt,
                                 usvg::LineCap::Round => LineCap::Round,
@@ -273,21 +283,33 @@ impl SvgPath {
     }
 
     fn tessellate_stroke(&self, mesh: &mut Mesh) {
-        let (color, options) = match &self.stroke {
-            Some(stroke) => (
-                stroke.color,
-                StrokeOptions::default()
-                    .with_line_width(stroke.width)
-                    .with_line_cap(stroke.cap)
-                    .with_line_join(stroke.join)
-                    .with_miter_limit(stroke.miter_limit.max(1.0)),
-            ),
-            None => (Color::WHITE, StrokeOptions::default()),
+        let Some(stroke) = &self.stroke else {
+            let mut builder = MeshBuilder::new(mesh, Color::WHITE);
+            StrokeTessellator::new()
+                .tessellate_path(&self.outline, &StrokeOptions::default(), &mut builder)
+                .unwrap_or_else(|error| debug!("svg path not stroked: {error:?}"));
+            return;
         };
-        let mut builder = MeshBuilder::new(mesh, color);
+        // widened before the transform, which then scales each side by its own direction
+        let scale = self
+            .transform
+            .matrix3
+            .x_axis
+            .length()
+            .max(self.transform.matrix3.y_axis.length());
+        let options = StrokeOptions::default()
+            .with_line_width(stroke.width)
+            .with_line_cap(stroke.cap)
+            .with_line_join(stroke.join)
+            .with_miter_limit(stroke.miter_limit.max(1.0))
+            .with_tolerance(StrokeOptions::DEFAULT_TOLERANCE / scale.max(f32::EPSILON));
+        let first_vertex = mesh.count_vertices();
+        let first_index = mesh.indices().map_or(0, |indices| indices.len());
+        let mut builder = MeshBuilder::new(mesh, stroke.color);
         StrokeTessellator::new()
-            .tessellate_path(&self.outline, &options, &mut builder)
+            .tessellate_path(&self.local, &options, &mut builder)
             .unwrap_or_else(|error| debug!("svg path not stroked: {error:?}"));
+        bake_transform(mesh, first_vertex, first_index, self.transform);
     }
 }
 
@@ -358,6 +380,21 @@ mod tests {
         let svg = parse(DOCUMENT.as_bytes()).unwrap();
         let (min, max) = bounds(&svg.meshes(Some("mark")).unwrap().fill);
         assert_eq!((min.x, max.x), (65.0, 95.0));
+    }
+
+    #[test]
+    fn a_stroke_is_scaled_with_its_path() {
+        let svg = parse(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">
+            <g transform="scale(4,1)">
+              <rect x="5" y="5" width="10" height="10" fill="none" stroke="#000000" stroke-width="2"/>
+            </g></svg>"##,
+        )
+        .unwrap();
+        let meshes = svg.meshes(None).unwrap();
+        let (low, high) = bounds(&meshes.stroke);
+        assert!((low.x - 16.0).abs() < 0.01 && (high.x - 64.0).abs() < 0.01);
+        assert!((low.y - 4.0).abs() < 0.01 && (high.y - 16.0).abs() < 0.01);
     }
 
     #[test]

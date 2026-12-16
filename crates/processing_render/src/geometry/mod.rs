@@ -58,6 +58,11 @@ impl Topology {
         }
     }
 
+    /// Whether its faces are made of indices, added as each face completes.
+    fn indexed(self) -> bool {
+        matches!(self, Self::TriangleFan | Self::Quads | Self::QuadStrip)
+    }
+
     /// The triangles the vertex that makes `count` completes, as vertex indices.
     fn triangles_at(self, count: u32) -> Option<[u32; 6]> {
         let n = count;
@@ -222,6 +227,9 @@ pub fn create(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new());
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new());
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, Vec::<[f32; 2]>::new());
+    if topology.indexed() {
+        mesh.insert_indices(Indices::U32(Vec::new()));
+    }
 
     let handle = meshes.add(mesh);
     commands
@@ -264,6 +272,9 @@ pub fn create_with_layout(
             _ => continue,
         };
         mesh.insert_attribute(attr.inner, empty_values);
+    }
+    if topology.indexed() {
+        mesh.insert_indices(Indices::U32(Vec::new()));
     }
 
     let handle = meshes.add(mesh);
@@ -604,21 +615,26 @@ pub fn size(
     if let Some(size) = geometry.size {
         return Ok(size);
     }
-    let mesh = meshes
-        .get(&geometry.handle)
-        .ok_or(ProcessingError::GeometryNotFound)?;
-    let Some(VertexAttributeValues::Float32x3(positions)) =
-        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-    else {
-        return Ok(Vec2::ZERO);
-    };
-    if positions.is_empty() {
-        return Ok(Vec2::ZERO);
+    let lines = geometry
+        .lines
+        .iter()
+        .flat_map(|lines| [&lines.opaque, &lines.blended]);
+    let handles = std::iter::once(&geometry.handle).chain(lines.flatten());
+    let mut bounds: Option<(Vec2, Vec2)> = None;
+    for handle in handles {
+        let Some(VertexAttributeValues::Float32x3(positions)) = meshes
+            .get(handle)
+            .and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION))
+        else {
+            continue;
+        };
+        for position in positions {
+            let point = Vec2::new(position[0], position[1]);
+            let (min, max) = bounds.unwrap_or((point, point));
+            bounds = Some((min.min(point), max.max(point)));
+        }
     }
-    let points = positions.iter().map(|p| Vec2::new(p[0], p[1]));
-    let min = points.clone().fold(Vec2::MAX, Vec2::min);
-    let max = points.fold(Vec2::MIN, Vec2::max);
-    Ok(max - min)
+    Ok(bounds.map_or(Vec2::ZERO, |(min, max)| max - min))
 }
 
 /// Makes every vertex white, so the fill alone colors the geometry.

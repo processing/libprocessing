@@ -1747,15 +1747,15 @@ pub mod processing_py {
         module: &Bound<'_, PyModule>,
         geometry: Option<&Bound<'_, Geometry>>,
     ) -> PyResult<()> {
-        let geometry = geometry.map(|geometry| geometry.borrow());
-        graphics!(module).begin_geometry(geometry.as_deref())
+        let geometry = geometry.map(|geometry| geometry.clone().unbind());
+        graphics!(module).begin_geometry(module.py(), geometry)
     }
 
     /// Ends the recording and returns the geometry that holds it.
     #[pyfunction]
     #[pyo3(pass_module)]
-    fn end_geometry(module: &Bound<'_, PyModule>) -> PyResult<Geometry> {
-        graphics!(module).end_geometry()
+    fn end_geometry(module: &Bound<'_, PyModule>) -> PyResult<Py<Geometry>> {
+        graphics!(module).end_geometry(module.py())
     }
 
     /// Draws a geometry, at a position if one is given, stretched to a width and height if given.

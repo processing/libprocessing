@@ -38,7 +38,7 @@ use style::{Fill, StyleStack};
 use transform::TransformStack;
 
 use crate::{
-    geometry::{Edges, Geometry, RecordedLines},
+    geometry::{BuiltinAttributes, Edges, Geometry, RecordedLines, Topology, layout::VertexLayout},
     gltf::GltfNodeTransform,
     graphics::Queued,
     image::Image,
@@ -2705,6 +2705,8 @@ fn record_mesh3d(
         Some(indices) => indices.iter().map(|i| i as u32).collect(),
         None => (0..count as u32).collect(),
     };
+    // an index past the vertices names nothing
+    let known = |index: &u32| (*index as usize) < count;
     let topology = source.primitive_topology();
     let matrix = draw_matrix(state, draw.local);
     let stroke = state.style.stroke();
@@ -2721,6 +2723,10 @@ fn record_mesh3d(
             .collect(),
         _ => Vec::new(),
     };
+    let triangles: Vec<[u32; 3]> = triangles
+        .into_iter()
+        .filter(|triangle| triangle.iter().all(known))
+        .collect();
 
     let tint = match draw.paint {
         MeshPaint::Surface { .. } => state.style.fill.color(),
@@ -2792,7 +2798,7 @@ fn record_mesh3d(
         color,
         weight,
     };
-    for [a, b] in edges {
+    for [a, b] in edges.into_iter().filter(|edge| edge.iter().all(known)) {
         lines.segment(end(a), end(b));
     }
 }
@@ -2893,7 +2899,9 @@ fn finish_recording(
         Some(VertexAttributeValues::Float32x4(colors)) => colors.iter().any(|c| c[3] < 1.0),
         _ => false,
     };
-    let _ = res.meshes.insert(&geometry.handle, recording.mesh);
+    // a new mesh, so passes that already drew the geometry keep what they drew
+    let handle = res.meshes.add(recording.mesh);
+    let default_layout = geometry.layout;
     let perspective = recording.perspective;
     let lines = recording
         .lines
@@ -2909,7 +2917,12 @@ fn finish_recording(
     res.commands
         .entity(recording.geometry)
         .queue(move |mut entity: EntityWorldMut| {
+            let layout = entity.world_scope(|world| recorded_layout(world, default_layout));
             if let Some(mut geometry) = entity.get_mut::<Geometry>() {
+                geometry.handle = handle;
+                geometry.layout = layout;
+                geometry.topology = Topology::TriangleList;
+                geometry.size = None;
                 geometry.translucent = translucent;
                 // the recorded strokes are the outline
                 geometry.edges = Edges::None;
@@ -2918,7 +2931,26 @@ fn finish_recording(
                 geometry.layers = 1;
                 geometry.unpainted = None;
             }
+            entity.world_scope(crate::access::dependencies_changed);
         });
+}
+
+/// The layout of a recorded mesh: `current` if it already is one, or a new one.
+fn recorded_layout(world: &mut World, current: Entity) -> Entity {
+    let builtins = world.resource::<BuiltinAttributes>();
+    let attributes = vec![
+        builtins.position,
+        builtins.normal,
+        builtins.color,
+        builtins.uv,
+    ];
+    let unchanged = world
+        .get::<VertexLayout>(current)
+        .is_some_and(|layout| layout.attributes() == attributes);
+    if unchanged {
+        return current;
+    }
+    world.spawn(VertexLayout::with_attributes(attributes)).id()
 }
 
 /// Draws a geometry's recorded strokes under the current matrix, or stores them when recording.

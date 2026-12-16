@@ -967,10 +967,7 @@ pub fn graphics_end_geometry(graphics_entity: Entity) -> error::Result<Entity> {
             })
     })?;
     graphics_record_command(graphics_entity, DrawCommand::EndGeometry)?;
-    app_mut(|app| {
-        access::edit_mesh(app, geometry)?;
-        graphics::close(app, graphics_entity)
-    })?;
+    app_mut(|app| graphics::close(app, graphics_entity))?;
     Ok(geometry)
 }
 
@@ -2284,7 +2281,13 @@ pub fn geometry_set_color(entity: Entity, index: u32, color: Vec4) -> error::Res
         access::edit_mesh(app, entity)?;
         app.world_mut()
             .run_system_cached_with(geometry::set_color, (entity, index, color))
-            .unwrap()
+            .unwrap()?;
+        if color.w < 1.0
+            && let Some(mut geometry) = app.world_mut().get_mut::<geometry::Geometry>(entity)
+        {
+            geometry.translucent = true;
+        }
+        Ok(())
     })
 }
 
@@ -2984,7 +2987,11 @@ pub fn svg_geometry(entity: Entity, name: Option<&str>) -> error::Result<Entity>
 
 pub fn svg_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut().despawn(entity);
+        let world = app.world_mut();
+        if world.get::<svg::Svg>(entity).is_none() {
+            return Err(error::ProcessingError::InvalidEntity);
+        }
+        world.despawn(entity);
         Ok(())
     })
 }

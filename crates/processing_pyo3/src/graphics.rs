@@ -1028,6 +1028,12 @@ pub struct Geometry {
     pub(crate) entity: Entity,
 }
 
+impl Drop for Geometry {
+    fn drop(&mut self) {
+        let _ = geometry_destroy(self.entity);
+    }
+}
+
 impl Geometry {
     pub(crate) fn create(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         let topology = match kwargs.and_then(|k| k.get_item("topology").ok().flatten()) {
@@ -1190,6 +1196,8 @@ pub struct Graphics {
     /// Cached `pixels` list populated by `load_pixels()` and written back by
     /// `update_pixels()`, mirroring Processing's `pixels[]`.
     pixel_cache: Mutex<Option<Py<PyList>>>,
+    /// the caller's geometry while one of theirs is being recorded into
+    recording_into: Mutex<Option<Py<Geometry>>>,
 }
 
 impl Drop for Graphics {
@@ -1243,6 +1251,7 @@ impl Graphics {
             width,
             height,
             pixel_cache: Mutex::new(None),
+            recording_into: Mutex::new(None),
         })
     }
 
@@ -1336,6 +1345,7 @@ impl Graphics {
             width,
             height,
             pixel_cache: Mutex::new(None),
+            recording_into: Mutex::new(None),
         })
     }
 
@@ -3040,17 +3050,22 @@ impl Graphics {
 
     /// Stores the drawing that follows in a geometry, a new one unless one is given.
     #[pyo3(signature = (geometry=None))]
-    pub fn begin_geometry(&self, geometry: Option<&Geometry>) -> PyResult<()> {
-        graphics_begin_geometry(self.entity, geometry.map(|geometry| geometry.entity))
-            .map(|_| ())
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    pub fn begin_geometry(&self, py: Python<'_>, geometry: Option<Py<Geometry>>) -> PyResult<()> {
+        let entity = geometry.as_ref().map(|geometry| geometry.borrow(py).entity);
+        graphics_begin_geometry(self.entity, entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        *self.recording_into.lock().unwrap() = geometry;
+        Ok(())
     }
 
     /// Ends the recording and returns the geometry that holds it.
-    pub fn end_geometry(&self) -> PyResult<Geometry> {
-        graphics_end_geometry(self.entity)
-            .map(|entity| Geometry { entity })
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    pub fn end_geometry(&self, py: Python<'_>) -> PyResult<Py<Geometry>> {
+        let entity = graphics_end_geometry(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        match self.recording_into.lock().unwrap().take() {
+            Some(geometry) => Ok(geometry),
+            None => Py::new(py, Geometry { entity }),
+        }
     }
 
     /// Draws a geometry, at a position if one is given, stretched to a width and height if given.
