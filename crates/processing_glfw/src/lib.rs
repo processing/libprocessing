@@ -313,11 +313,13 @@ impl GlfwContext {
     }
 
     /// Close every window made by `add_window`.
-    pub fn close_added_windows(&mut self) {
+    pub fn close_added_windows(&mut self) -> Result<()> {
         for added in self.windows.drain(1.min(self.windows.len())..) {
-            let mut window = added.window;
-            window.hide();
+            if let Some(surface) = added.surface {
+                processing_render::surface_close(surface)?;
+            }
         }
+        Ok(())
     }
 
     pub fn has_window(&self, surface: Entity) -> bool {
@@ -398,7 +400,7 @@ impl GlfwContext {
         self.sync_monitors();
 
         // GLFW's pump is global; flush + sync each window on the shared instance.
-        // A closed secondary window is dropped; a closed main window ends the loop.
+        // A closed secondary window is hidden and stays drawable; a closed main window ends the loop.
         let GlfwContext { glfw, windows } = self;
         let mut main_open = true;
         let mut i = 0;
@@ -410,7 +412,8 @@ impl GlfwContext {
                 i += 1;
             } else {
                 windows[i].window.hide();
-                windows.remove(i);
+                windows[i].window.set_should_close(false);
+                i += 1;
             }
         }
 

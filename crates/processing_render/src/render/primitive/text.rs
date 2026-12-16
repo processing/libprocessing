@@ -136,6 +136,14 @@ impl OwnedTextParams {
 /// Processing's default leading, as a multiple of ascent plus descent.
 const DEFAULT_LEADING: f32 = 1.275;
 
+/// Whether `line` ends below a box `max_h` tall whose top is the top of the first line's ascent.
+fn past_box(layout: &Layout<Color>, line: &parley::Line<'_, Color>, max_h: Option<f32>) -> bool {
+    max_h.is_some_and(|h| {
+        let metrics = line.metrics();
+        metrics.baseline + metrics.descent - ink_extent(layout).0 > h
+    })
+}
+
 /// Top of the first line's ascent and bottom of the last line's descent, from the layout's top.
 fn ink_extent(layout: &Layout<Color>) -> (f32, f32) {
     let top = layout
@@ -343,9 +351,7 @@ pub fn text_lines(
             };
             let metrics = line.metrics();
 
-            if let Some(h) = params.max_h
-                && metrics.baseline + metrics.descent > h
-            {
+            if past_box(&layout, &line, params.max_h) {
                 break;
             }
 
@@ -388,9 +394,7 @@ pub fn text_glyph_rects(
             };
             let metrics = line.metrics();
 
-            if let Some(h) = params.max_h
-                && metrics.baseline + metrics.descent > h
-            {
+            if past_box(&layout, &line, params.max_h) {
                 break;
             }
 
@@ -931,11 +935,8 @@ fn extract_glyph_lyon_paths(
             continue;
         };
 
-        if let Some(h) = max_h {
-            let metrics = line.metrics();
-            if metrics.baseline + metrics.descent > h {
-                break;
-            }
+        if past_box(layout, &line, max_h) {
+            break;
         }
 
         for item in line.items() {
@@ -1088,12 +1089,8 @@ fn tessellate_layout(
             continue;
         };
 
-        // stop once a line falls past max_h
-        if let Some(h) = max_h {
-            let metrics = line.metrics();
-            if metrics.baseline + metrics.descent > h {
-                break;
-            }
+        if past_box(layout, &line, max_h) {
+            break;
         }
 
         for item in line.items() {
@@ -1233,11 +1230,8 @@ fn extract_glyph_lyon_paths_yup(
             continue;
         };
 
-        if let Some(h) = max_h {
-            let metrics = line.metrics();
-            if metrics.baseline + metrics.descent > h {
-                break;
-            }
+        if past_box(layout, &line, max_h) {
+            break;
         }
 
         for item in line.items() {

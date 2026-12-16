@@ -370,10 +370,12 @@ fn dispatch_event_callbacks(
     }
     if input_key_any_just_pressed().map_err(err)? {
         call_event_callback(module, locals, "key_pressed", key_event)?;
-        // Processing's keyTyped: only keys that produce a character
-        if input_key().map_err(err)?.is_some_and(|c| !c.is_control()) {
-            call_event_callback(module, locals, "key_typed", key_event)?;
-        }
+    }
+    // Processing's keyTyped: only text, which an input method can deliver with no key press
+    if input_key_just_typed().map_err(err)?
+        && input_key().map_err(err)?.is_some_and(|c| !c.is_control())
+    {
+        call_event_callback(module, locals, "key_typed", key_event)?;
     }
     if input_key_any_just_released().map_err(err)? {
         call_event_callback(module, locals, "key_released", key_event)?;
@@ -1449,8 +1451,7 @@ pub mod processing_py {
                             processing::prelude::set_frame_count(0)
                                 .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
                             if let Some(mut graphics) = get_graphics_mut(module)? {
-                                graphics.surface.close_added_windows();
-                                forget_closed_windows(module, &graphics)?;
+                                graphics.surface.close_added_windows()?;
                             }
                             if let Err(e) = setup.call0() {
                                 report_live_error(py, e)?;

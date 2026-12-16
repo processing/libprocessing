@@ -33,9 +33,12 @@ impl Surface {
         }
     }
 
-    pub(crate) fn close_added_windows(&mut self) {
-        if let Some(ctx) = &mut self.glfw_ctx {
-            ctx.close_added_windows();
+    pub(crate) fn close_added_windows(&mut self) -> PyResult<()> {
+        match &mut self.glfw_ctx {
+            Some(ctx) => ctx
+                .close_added_windows()
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}"))),
+            None => Ok(()),
         }
     }
 

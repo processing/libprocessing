@@ -2792,6 +2792,15 @@ pub const PROCESSING_MOUSE_RIGHT: u8 = 2;
 
 // GLFW key code values
 #[napi]
+pub const PROCESSING_ARC_DEFAULT: u32 = 0;
+#[napi]
+pub const PROCESSING_ARC_OPEN: u32 = 1;
+#[napi]
+pub const PROCESSING_ARC_CHORD: u32 = 2;
+#[napi]
+pub const PROCESSING_ARC_PIE: u32 = 3;
+
+#[napi]
 pub const PROCESSING_KEY_SPACE: u32 = 32;
 #[napi]
 pub const PROCESSING_KEY_QUOTE: u32 = 39;

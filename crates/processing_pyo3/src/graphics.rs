@@ -803,7 +803,12 @@ impl Image {
                 depth_or_array_layers: 1,
             },
         )
-        .map_err(rt_err)
+        .map_err(|error| match error {
+            processing::prelude::error::ProcessingError::InvalidArgument(_) => {
+                PyValueError::new_err(format!("{error}"))
+            }
+            error => rt_err(error),
+        })
     }
 
     /// Image width in pixels; 0 while a `request_image()` loads, -1 if it failed.

@@ -114,35 +114,41 @@ pub fn input_set_scroll(surface: Entity, x: f32, y: f32) -> error::Result<()> {
 
 pub fn input_set_key(surface: Entity, key_code: KeyCode, pressed: bool) -> error::Result<()> {
     app_mut(|app| {
-        let world = app.world_mut();
-        world.write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state: if pressed {
-                ButtonState::Pressed
-            } else {
-                ButtonState::Released
-            },
-            text: None,
-            repeat: false,
-            window: surface,
-        });
-        world.write_message(if pressed {
-            KeyEvent::Pressed(key_code)
-        } else {
-            KeyEvent::Released(key_code)
-        });
+        write_key(app.world_mut(), surface, key_code, pressed);
         Ok(())
     })
+}
+
+fn write_key(world: &mut World, surface: Entity, key_code: KeyCode, pressed: bool) {
+    world.write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        state: if pressed {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        },
+        text: None,
+        repeat: false,
+        window: surface,
+    });
+    world.write_message(if pressed {
+        KeyEvent::Pressed(key_code)
+    } else {
+        KeyEvent::Released(key_code)
+    });
 }
 
 /// Reports the text typed, after the key press that produced it if there was one.
 pub fn input_set_char(character: char) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut()
-            .write_message(KeyEvent::Character(character));
+        write_char(app.world_mut(), character);
         Ok(())
     })
+}
+
+fn write_char(world: &mut World, character: char) {
+    world.write_message(KeyEvent::Character(character));
 }
 
 pub fn input_set_cursor_enter(surface: Entity) -> error::Result<()> {
@@ -422,6 +428,11 @@ pub fn input_mouse_any_just_released() -> error::Result<bool> {
 
 pub fn input_key_any_just_pressed() -> error::Result<bool> {
     app_mut(|app| Ok(app.world().resource::<LastKey>().just_pressed))
+}
+
+/// Whether text arrived this frame, with or without a key press.
+pub fn input_key_just_typed() -> error::Result<bool> {
+    app_mut(|app| Ok(app.world().resource::<LastKey>().just_typed))
 }
 
 pub fn input_key_any_just_released() -> error::Result<bool> {

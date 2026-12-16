@@ -35,6 +35,8 @@ pub struct LastKey {
     pub character: Option<char>,
     pub just_pressed: bool,
     pub just_released: bool,
+    /// text arrived, with or without a key press
+    pub just_typed: bool,
 }
 
 #[derive(Resource, Default)]
@@ -94,6 +96,7 @@ pub enum KeyEvent {
 pub fn track_last_key(mut reader: MessageReader<KeyEvent>, mut last: ResMut<LastKey>) {
     last.just_pressed = false;
     last.just_released = false;
+    last.just_typed = false;
     for event in reader.read() {
         match *event {
             KeyEvent::Pressed(code) => {
@@ -106,6 +109,7 @@ pub fn track_last_key(mut reader: MessageReader<KeyEvent>, mut last: ResMut<Last
             }
             KeyEvent::Character(character) => {
                 last.character = Some(character);
+                last.just_typed = true;
             }
         }
     }
@@ -128,7 +132,6 @@ pub fn track_last_mouse_button(
 mod tests {
     use super::*;
     use crate::tests::app;
-    use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 
     #[test]
     fn hover_reports_an_enter_or_exit_for_one_flush() {
@@ -157,23 +160,11 @@ mod tests {
     }
 
     fn key(app: &mut App, code: KeyCode, pressed: bool) {
-        let window = Entity::PLACEHOLDER;
-        let state = match pressed {
-            true => ButtonState::Pressed,
-            false => ButtonState::Released,
-        };
-        app.world_mut().write_message(KeyboardInput {
-            key_code: code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state,
-            text: None,
-            repeat: false,
-            window,
-        });
-        app.world_mut().write_message(match pressed {
-            true => KeyEvent::Pressed(code),
-            false => KeyEvent::Released(code),
-        });
+        crate::write_key(app.world_mut(), Entity::PLACEHOLDER, code, pressed);
+    }
+
+    fn character(app: &mut App, character: char) {
+        crate::write_char(app.world_mut(), character);
     }
 
     fn pressed(app: &App) -> Vec<KeyCode> {
@@ -185,7 +176,7 @@ mod tests {
     fn a_typed_character_holds_no_key_down() {
         let mut app = app();
         key(&mut app, KeyCode::KeyA, true);
-        app.world_mut().write_message(KeyEvent::Character('a'));
+        character(&mut app, 'a');
         crate::flush(app.world_mut());
         assert_eq!(pressed(&app), [KeyCode::KeyA]);
         let last = app.world().resource::<LastKey>();
@@ -203,7 +194,7 @@ mod tests {
     fn a_key_with_no_text_clears_the_last_character() {
         let mut app = app();
         key(&mut app, KeyCode::KeyA, true);
-        app.world_mut().write_message(KeyEvent::Character('a'));
+        character(&mut app, 'a');
         key(&mut app, KeyCode::ArrowLeft, true);
         crate::flush(app.world_mut());
         let last = app.world().resource::<LastKey>();
@@ -214,10 +205,11 @@ mod tests {
     #[test]
     fn text_with_no_key_press_is_still_the_last_character() {
         let mut app = app();
-        app.world_mut().write_message(KeyEvent::Character('é'));
+        character(&mut app, 'é');
         crate::flush(app.world_mut());
         let last = app.world().resource::<LastKey>();
         assert_eq!(last.character, Some('é'));
+        assert!(last.just_typed);
         assert!(!last.just_pressed);
         assert!(pressed(&app).is_empty());
     }

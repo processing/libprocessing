@@ -670,7 +670,7 @@ pub fn proportional_size(
     requested: Extent3d,
 ) -> ProcessingResult<Extent3d> {
     let scaled = |side: u32, to: u32, from: u32| {
-        ((side as f32 * to as f32 / from.max(1) as f32).round() as u32).max(1)
+        ((side as f64 * to as f64 / from.max(1) as f64).round() as u32).max(1)
     };
     let (width, height) = match (requested.width, requested.height) {
         (0, 0) => {
@@ -800,11 +800,12 @@ pub fn resize(app: &mut App, entity: Entity, new_size: Extent3d) -> ProcessingRe
 fn resize_steps(from: Extent3d, to: Extent3d) -> Vec<Extent3d> {
     let (mut width, mut height) = (from.width, from.height);
     let mut steps = Vec::new();
-    while width > to.width * 2 || height > to.height * 2 {
-        if width > to.width * 2 {
+    let (double_width, double_height) = (to.width.saturating_mul(2), to.height.saturating_mul(2));
+    while width > double_width || height > double_height {
+        if width > double_width {
             width /= 2;
         }
-        if height > to.height * 2 {
+        if height > double_height {
             height /= 2;
         }
         steps.push(Extent3d {
