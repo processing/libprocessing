@@ -2103,6 +2103,21 @@ pub fn js_pmouse_y(surface_id: u64) -> Result<f32, JsValue> {
     check(input_pmouse_y(Entity::from_bits(surface_id)))
 }
 
+#[wasm_bindgen(js_name = "mouseInside")]
+pub fn js_mouse_inside(surface_id: u64) -> Result<bool, JsValue> {
+    check(input_mouse_inside(Entity::from_bits(surface_id)))
+}
+
+#[wasm_bindgen(js_name = "mouseEntered")]
+pub fn js_mouse_entered(surface_id: u64) -> Result<bool, JsValue> {
+    check(input_mouse_entered(Entity::from_bits(surface_id)))
+}
+
+#[wasm_bindgen(js_name = "mouseExited")]
+pub fn js_mouse_exited(surface_id: u64) -> Result<bool, JsValue> {
+    check(input_mouse_exited(Entity::from_bits(surface_id)))
+}
+
 #[wasm_bindgen(js_name = "mouseIsPressed")]
 pub fn js_mouse_is_pressed() -> Result<bool, JsValue> {
     check(input_mouse_is_pressed())

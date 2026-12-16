@@ -425,7 +425,7 @@ def key_released():
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key == "o" or key == "O":
-        select_folder("please select a folder", set_input_folder)  # GAP: select_folder(prompt, callback) folder chooser dialog is missing
+        select_folder("please select a folder", set_input_folder)
 
     if key == "1":
         mapping_mode = 1

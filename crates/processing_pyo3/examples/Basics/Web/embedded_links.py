@@ -25,7 +25,7 @@ def draw():
 
 def mouse_pressed():
     if over_button:
-        link("http://www.processing.org")  # GAP: link(url) (open a URL in the browser) is missing
+        link("http://www.processing.org")
 
 
 def mouse_moved():

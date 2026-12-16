@@ -245,7 +245,7 @@ def reset():
 
 def select_file():
     # opens file chooser
-    select_input("Select an image file", file_selected)  # GAP: select_input(prompt, callback) file chooser dialog is missing
+    select_input("Select an image file", file_selected)
 
 
 def file_selected(selection):
@@ -258,7 +258,7 @@ def file_selected(selection):
 
 def select_file_load_points():
     # opens file chooser
-    select_input("Select Text File with Point Information", load_point_path_selected)  # GAP: select_input(prompt, callback) file chooser dialog is missing
+    select_input("Select Text File with Point Information", load_point_path_selected)
 
 
 def load_point_path_selected(selection):
@@ -284,7 +284,7 @@ def load_point_path_selected(selection):
 
 def select_file_save_points():
     # opens file chooser
-    select_output("Save Points as Text File", save_point_path_selected)  # GAP: select_output(prompt, callback) file chooser dialog is missing
+    select_output("Save Points as Text File", save_point_path_selected)
 
 
 def save_point_path_selected(selection):

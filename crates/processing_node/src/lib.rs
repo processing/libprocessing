@@ -3129,6 +3129,21 @@ pub fn js_pmouse_y(surface_id: BigInt) -> Result<f64> {
     check(input_pmouse_y(ent(surface_id))).map(f64::from)
 }
 
+#[napi(js_name = "mouseInside")]
+pub fn js_mouse_inside(surface_id: BigInt) -> Result<bool> {
+    check(input_mouse_inside(ent(surface_id)))
+}
+
+#[napi(js_name = "mouseEntered")]
+pub fn js_mouse_entered(surface_id: BigInt) -> Result<bool> {
+    check(input_mouse_entered(ent(surface_id)))
+}
+
+#[napi(js_name = "mouseExited")]
+pub fn js_mouse_exited(surface_id: BigInt) -> Result<bool> {
+    check(input_mouse_exited(ent(surface_id)))
+}
+
 #[napi(js_name = "mouseIsPressed")]
 pub fn js_mouse_is_pressed() -> Result<bool> {
     check(input_mouse_is_pressed())

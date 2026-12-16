@@ -716,13 +716,13 @@ def mouse_released():
     dragging = False
 
 
-def mouse_entered():  # GAP: no mouse_entered() callback; mouse_in_window stays False and the attractor circle is never drawn
+def mouse_entered():
     global mouse_in_window
     mouse_in_window = True
     loop()
 
 
-def mouse_exited():  # GAP: no mouse_exited() callback
+def mouse_exited():
     global mouse_in_window
     mouse_in_window = False
     no_loop()
