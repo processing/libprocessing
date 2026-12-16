@@ -297,9 +297,7 @@ pub fn serial_read_bytes_until_max(
             return Ok(None);
         };
         if len > max {
-            return Err(ProcessingError::InvalidArgument(format!(
-                "serial destination needs {len} bytes"
-            )));
+            return Err(ProcessingError::SerialBufferTooSmall(len));
         }
         Ok(Some(p.buffer.read_bytes(len)))
     })?

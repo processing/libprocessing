@@ -13,12 +13,12 @@ def setup():
     global sensor
     size(480, 160)
     sensor = Serial(sys.argv[1], 9600)
-    sensor.buffer_until(10)
+    sensor.buffer_until(b"\n")
 
 
 def serial_event(port):
     global latest
-    while (line := port.read_bytes_until(10)) is not None:
+    for line in port.lines():
         latest = line.decode("utf-8", errors="replace").strip()
 
 
