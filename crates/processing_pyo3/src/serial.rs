@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use bevy::prelude::Entity;
 use processing::prelude::*;
 use pyo3::{
-    exceptions::PyRuntimeError,
+    exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
     types::{PyBytes, PyWeakrefMethods, PyWeakrefReference},
 };
@@ -39,6 +39,28 @@ pub fn dispatch(locals: &Bound<'_, PyAny>) -> PyResult<()> {
         }
     }
     Ok(())
+}
+
+#[derive(FromPyObject)]
+enum Delimiter<'py> {
+    Byte(u8),
+    Bytes(Bound<'py, PyBytes>),
+}
+
+impl Delimiter<'_> {
+    fn byte(self) -> PyResult<u8> {
+        match self {
+            Self::Byte(b) => Ok(b),
+            Self::Bytes(bytes) if bytes.as_bytes().len() == 1 => Ok(bytes.as_bytes()[0]),
+            Self::Bytes(_) => Err(PyValueError::new_err("expected a single delimiter byte")),
+        }
+    }
+}
+
+#[derive(IntoPyObject)]
+enum Reading<'py> {
+    Byte(u8),
+    Bytes(Bound<'py, PyBytes>),
 }
 
 /// Input calls serial_event(port) on the sketch thread.
@@ -96,21 +118,50 @@ impl Serial {
     fn available(&self) -> PyResult<usize> {
         serial_available(self.port()?).map_err(err)
     }
+
     fn buffer(&self, size: usize) -> PyResult<()> {
         serial_buffer(self.port()?, size).map_err(err)
     }
-    fn buffer_until(&self, delimiter: u8) -> PyResult<()> {
-        serial_buffer_until(self.port()?, delimiter).map_err(err)
+
+    fn buffer_until(&self, delimiter: Delimiter<'_>) -> PyResult<()> {
+        serial_buffer_until(self.port()?, delimiter.byte()?).map_err(err)
     }
+
     fn take_ready(&self) -> PyResult<bool> {
         serial_take_ready(self.port()?).map_err(err)
     }
-    fn read(&self) -> PyResult<Option<u8>> {
-        serial_read(self.port()?).map_err(err)
+
+    /// read() returns one integer or None. read(size) returns up to size bytes.
+    #[pyo3(signature = (size=None))]
+    fn read<'py>(&self, py: Python<'py>, size: Option<usize>) -> PyResult<Option<Reading<'py>>> {
+        match size {
+            Some(_) => Ok(Some(Reading::Bytes(self.read_bytes(py, size)?))),
+            None => Ok(serial_read(self.port()?).map_err(err)?.map(Reading::Byte)),
+        }
     }
+
+    /// Return a complete line including LF, or empty bytes.
+    fn readline<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let line = serial_read_bytes_until(self.port()?, b'\n')
+            .map_err(err)?
+            .unwrap_or_default();
+        Ok(PyBytes::new(py, &line))
+    }
+
+    /// Iterate over complete lines already buffered, including LF.
+    fn lines(slf: &Bound<'_, Self>) -> PyResult<SerialIterator> {
+        SerialIterator::new(slf, Items::Lines)
+    }
+
+    /// Iterate over buffered bytes as integers.
+    fn bytes(slf: &Bound<'_, Self>) -> PyResult<SerialIterator> {
+        SerialIterator::new(slf, Items::Bytes)
+    }
+
     fn last(&self) -> PyResult<Option<u8>> {
         serial_last(self.port()?).map_err(err)
     }
+
     fn clear(&self) -> PyResult<()> {
         serial_clear(self.port()?).map_err(err)
     }
@@ -129,9 +180,9 @@ impl Serial {
     fn read_bytes_until<'py>(
         &self,
         py: Python<'py>,
-        delimiter: u8,
+        delimiter: Delimiter<'_>,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        Ok(serial_read_bytes_until(self.port()?, delimiter)
+        Ok(serial_read_bytes_until(self.port()?, delimiter.byte()?)
             .map_err(err)?
             .map(|bytes| PyBytes::new(py, &bytes)))
     }
@@ -153,5 +204,64 @@ impl Drop for Serial {
         if let Some(port) = self.entity.take() {
             let _ = serial_destroy(port);
         }
+    }
+}
+
+enum Items {
+    Bytes,
+    Lines,
+}
+
+#[pyclass(unsendable)]
+pub struct SerialIterator {
+    port: Py<Serial>,
+    items: Items,
+    remaining: usize,
+}
+
+impl SerialIterator {
+    fn new(port: &Bound<'_, Serial>, items: Items) -> PyResult<Self> {
+        // Continuous input must not keep a draw loop running forever.
+        let remaining = port.borrow().available()?;
+        Ok(Self {
+            port: port.clone().unbind(),
+            items,
+            remaining,
+        })
+    }
+}
+
+#[pymethods]
+impl SerialIterator {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Reading<'py>>> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        let Some(port) = self.port.borrow(py).entity else {
+            self.remaining = 0;
+            return Ok(None);
+        };
+        match self.items {
+            Items::Bytes => {
+                if let Some(byte) = serial_read(port).map_err(err)? {
+                    self.remaining -= 1;
+                    return Ok(Some(Reading::Byte(byte)));
+                }
+            }
+            Items::Lines => match serial_read_bytes_until_max(port, b'\n', self.remaining) {
+                Ok(Some(line)) => {
+                    self.remaining -= line.len();
+                    return Ok(Some(Reading::Bytes(PyBytes::new(py, &line))));
+                }
+                Ok(None) | Err(error::ProcessingError::SerialBufferTooSmall(_)) => {}
+                Err(e) => return Err(err(e)),
+            },
+        }
+        self.remaining = 0;
+        Ok(None)
     }
 }

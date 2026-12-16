@@ -88,6 +88,8 @@ pub enum ProcessingError {
     SerialWriteQueueFull,
     #[error("Serial writes are limited to {0} bytes")]
     SerialWriteTooLarge(usize),
+    #[error("serial destination needs {0} bytes")]
+    SerialBufferTooSmall(usize),
     #[error("CUDA error: {0}")]
     CudaError(String),
     #[error("Compute shader not found")]

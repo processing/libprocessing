@@ -620,6 +620,8 @@ pub mod processing_py {
     #[pymodule_export]
     use super::serial::Serial;
     #[pymodule_export]
+    use super::serial::SerialIterator;
+    #[pymodule_export]
     use super::surface::Surface;
     #[pymodule_export]
     use super::svg::Svg;
