@@ -37,5 +37,14 @@ pub use processing_render::{
     render::filter::Filter,
     *,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use processing_serial::{
+    DataBits, Parity, SerialBuffer, SerialConfig, SerialDisconnected, SerialReady, SerialStatus,
+    StopBits, serial_active, serial_available, serial_buffer, serial_buffer_until, serial_clear,
+    serial_create, serial_create_with_config, serial_create_with_format, serial_destroy,
+    serial_last, serial_list, serial_read, serial_read_bytes, serial_read_bytes_max,
+    serial_read_bytes_until, serial_read_bytes_until_max, serial_status, serial_take_ready,
+    serial_write,
+};
 
 pub use crate::{exit, init};

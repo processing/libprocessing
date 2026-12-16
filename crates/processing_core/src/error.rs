@@ -74,6 +74,20 @@ pub enum ProcessingError {
     OscInvalidAddress(String),
     #[error("OSC send failed: {0}")]
     OscSendFailed(String),
+    #[error("Serial port not found")]
+    SerialNotFound,
+    #[error("Could not list serial ports: {0}")]
+    SerialList(String),
+    #[error("Could not open serial port {0:?}: {1}")]
+    SerialOpen(String, String),
+    #[error("Serial worker failed: {0}")]
+    SerialWorker(std::io::Error),
+    #[error("Serial port disconnected")]
+    SerialDisconnected,
+    #[error("Serial write queue is full")]
+    SerialWriteQueueFull,
+    #[error("Serial writes are limited to {0} bytes")]
+    SerialWriteTooLarge(usize),
     #[error("CUDA error: {0}")]
     CudaError(String),
     #[error("Compute shader not found")]
