@@ -7,10 +7,29 @@ use processing::prelude::{error::ProcessingError, shader_value::ShaderValue, *};
 
 use crate::color::Color;
 
+mod audio;
 mod color;
 mod error;
 
-unsafe fn cstr_to_str<'a>(ptr: *const std::ffi::c_char) -> Result<&'a str, ProcessingError> {
+thread_local! {
+    static PENDING_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
+}
+
+pub const PROCESSING_CONFIG_ASSET_ROOT_PATH: u8 = 0;
+pub const PROCESSING_CONFIG_LOG_LEVEL: u8 = 1;
+/// `"true"` to enable audio.
+pub const PROCESSING_CONFIG_AUDIO_ENABLED: u8 = 2;
+/// Part of a device name, or `"default"`.
+pub const PROCESSING_CONFIG_AUDIO_OUTPUT_DEVICE: u8 = 3;
+/// Part of a device name, `"default"`, or `"none"` (default).
+pub const PROCESSING_CONFIG_AUDIO_INPUT_DEVICE: u8 = 4;
+pub const PROCESSING_CONFIG_AUDIO_SAMPLE_RATE: u8 = 5;
+pub const PROCESSING_CONFIG_AUDIO_BLOCK_FRAMES: u8 = 6;
+pub const PROCESSING_CONFIG_AUDIO_GRAPH_CHANNELS: u8 = 7;
+
+pub(crate) unsafe fn cstr_to_str<'a>(
+    ptr: *const std::ffi::c_char,
+) -> Result<&'a str, ProcessingError> {
     unsafe { std::ffi::CStr::from_ptr(ptr) }
         .to_str()
         .map_err(|_| ProcessingError::InvalidArgument("non-UTF8 C string".to_string()))
@@ -24,7 +43,38 @@ unsafe fn cstr_to_str<'a>(ptr: *const std::ffi::c_char) -> Result<&'a str, Proce
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_init() {
     error::clear_error();
-    error::check(|| init(Config::default()));
+    let config = PENDING_CONFIG.take();
+    error::check(|| init(config));
+}
+
+/// Set a `PROCESSING_CONFIG_*` value for the next `processing_init`.
+///
+/// # Safety
+/// - `value` is a valid NUL-terminated string.
+/// - This is called from the same thread as init.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn processing_config_set(key: u8, value: *const std::ffi::c_char) {
+    error::clear_error();
+    error::check(|| {
+        let key = match key {
+            PROCESSING_CONFIG_ASSET_ROOT_PATH => ConfigKey::AssetRootPath,
+            PROCESSING_CONFIG_LOG_LEVEL => ConfigKey::LogLevel,
+            PROCESSING_CONFIG_AUDIO_ENABLED => ConfigKey::AudioEnabled,
+            PROCESSING_CONFIG_AUDIO_OUTPUT_DEVICE => ConfigKey::AudioOutputDevice,
+            PROCESSING_CONFIG_AUDIO_INPUT_DEVICE => ConfigKey::AudioInputDevice,
+            PROCESSING_CONFIG_AUDIO_SAMPLE_RATE => ConfigKey::AudioSampleRate,
+            PROCESSING_CONFIG_AUDIO_BLOCK_FRAMES => ConfigKey::AudioBlockFrames,
+            PROCESSING_CONFIG_AUDIO_GRAPH_CHANNELS => ConfigKey::AudioGraphChannels,
+            _ => {
+                return Err(ProcessingError::InvalidArgument(format!(
+                    "unknown config key {key}"
+                )));
+            }
+        };
+        let value = unsafe { cstr_to_str(value) }?.to_string();
+        PENDING_CONFIG.with_borrow_mut(|c| c.set(key, value));
+        Ok(())
+    });
 }
 
 /// Create a WebGPU surface from a macOS NSWindow handle.
