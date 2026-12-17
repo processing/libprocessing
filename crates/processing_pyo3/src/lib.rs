@@ -618,10 +618,6 @@ pub mod processing_py {
     #[pymodule_export]
     use super::renderer::RendererInfo;
     #[pymodule_export]
-    use super::serial::Serial;
-    #[pymodule_export]
-    use super::serial::SerialIterator;
-    #[pymodule_export]
     use super::surface::Surface;
     #[pymodule_export]
     use super::svg::Svg;
@@ -1229,6 +1225,14 @@ pub mod processing_py {
         use crate::osc::Osc;
         #[pymodule_export]
         use crate::osc::PyOscMessage;
+    }
+
+    #[pymodule]
+    mod _serial {
+        #[pymodule_export]
+        use crate::serial::Serial;
+        #[pymodule_export]
+        use crate::serial::SerialIterator;
     }
 
     #[pymodule]

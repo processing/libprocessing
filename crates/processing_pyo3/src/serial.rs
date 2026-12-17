@@ -64,7 +64,7 @@ enum Reading<'py> {
 }
 
 /// Input calls serial_event(port) on the sketch thread.
-#[pyclass(unsendable, weakref)]
+#[pyclass(module = "processing_py.serial", unsendable, weakref)]
 pub struct Serial {
     entity: Option<Entity>,
 }
@@ -212,7 +212,7 @@ enum Items {
     Lines,
 }
 
-#[pyclass(unsendable)]
+#[pyclass(module = "processing_py.serial", unsendable)]
 pub struct SerialIterator {
     port: Py<Serial>,
     items: Items,
