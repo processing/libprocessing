@@ -23,8 +23,8 @@ use processing_core::error::{ProcessingError, Result};
 use std::time::{Duration, Instant};
 
 use processing_render::{
-    clock_lock, clock_step, graphics_readback, graphics_readback_raw, image, image_readback,
-    image_size,
+    clock_lock, clock_step, graphics_has_unrendered, graphics_readback, graphics_readback_raw,
+    image, image_destroy, image_readback, image_size, time::ClockLock,
 };
 
 #[derive(Component)]
@@ -81,7 +81,14 @@ fn position(In(entity): In<Entity>, outputs: Query<&VideoOutput>) -> Result<f64>
     Ok(output.position_seconds)
 }
 
-fn seek(In((entity, seconds)): In<(Entity, f64)>, mut commands: Commands) -> Result<()> {
+fn seek(
+    In((entity, seconds)): In<(Entity, f64)>,
+    mut commands: Commands,
+    videos: Query<(), With<ProcessingVideo>>,
+) -> Result<()> {
+    if !videos.contains(entity) {
+        return Err(ProcessingError::InvalidEntity);
+    }
     commands.entity(entity).insert(SeekTo(seconds));
     Ok(())
 }
@@ -119,9 +126,22 @@ fn set_mode(
     Ok(())
 }
 
-fn destroy(In(entity): In<Entity>, mut commands: Commands) -> Result<()> {
-    commands.entity(entity).despawn();
-    Ok(())
+/// The image a video is drawn as, no longer its child, so draws of it can finish.
+fn release_image(In(entity): In<Entity>, world: &mut World) -> Result<Option<Entity>> {
+    if world.get::<ProcessingVideo>(entity).is_none() {
+        return Err(ProcessingError::InvalidEntity);
+    }
+    let image = world
+        .get::<image::LinkedImage>(entity)
+        .map(|linked| linked.0);
+    if let Some(image) = image {
+        world.entity_mut(image).remove::<ChildOf>();
+    }
+    // the player's removal cleans up on the entity, which has to still be there for it
+    world.entity_mut(entity).remove::<VideoPlayer>();
+    world.flush();
+    world.despawn(entity);
+    Ok(image)
 }
 
 pub fn video_load(path: &str) -> Result<Handle<Video>> {
@@ -221,11 +241,15 @@ pub fn video_set_mode(entity: Entity, mode: PlaybackMode) -> Result<()> {
 }
 
 pub fn video_destroy(entity: Entity) -> Result<()> {
-    app_mut(|app| {
+    let image = app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(destroy, entity)
+            .run_system_cached_with(release_image, entity)
             .unwrap()
-    })
+    })?;
+    match image {
+        Some(image) => image_destroy(image),
+        None => Ok(()),
+    }
 }
 
 /// How frames are encoded and timed.
@@ -459,7 +483,20 @@ pub fn record_begin(graphics: Entity, path: &str, settings: RecordSettings) -> R
     }
     let (realtime, fps) = (settings.realtime, settings.fps);
     let recorder = recorder_create(path, settings)?;
-    let stepping = !realtime && clock_lock(Duration::from_secs_f64(1.0 / fps))?;
+    let stepping = match realtime {
+        true => false,
+        false => match clock_lock(Duration::from_secs_f64(1.0 / fps))? {
+            ClockLock::Held => true,
+            ClockLock::Driven => false,
+            ClockLock::Busy(step) => {
+                let _ = recorder_close(recorder);
+                return Err(ProcessingError::VideoRecordError(format!(
+                    "another recording steps sketch time at {} fps; record at that rate or in real time",
+                    (1000.0 / step.as_secs_f64()).round() / 1000.0
+                )));
+            }
+        },
+    };
     app_mut(|app| {
         let world = app.world_mut();
         if let Some(mut state) = world.get_mut::<Recorder>(recorder) {
@@ -481,7 +518,7 @@ pub fn record_capture(graphics: Entity) -> Result<()> {
         return Ok(());
     };
     if let Err(error) = recorder_add_frame(recorder, graphics) {
-        let _ = record_end(graphics);
+        let _ = finish_recording(graphics);
         return Err(error);
     }
     let stepping = app_mut(|app| {
@@ -496,8 +533,21 @@ pub fn record_capture(graphics: Entity) -> Result<()> {
     Ok(())
 }
 
-/// Finishes the recording of `graphics` and returns the number of frames in the file.
+/// Finishes the recording of `graphics` and returns the number of frames in the file. What the
+/// graphics has drawn since its last frame is the recording's last frame.
 pub fn record_end(graphics: Entity) -> Result<u64> {
+    if record_active(graphics)?.is_none() {
+        return Err(ProcessingError::VideoRecordError(
+            "not recording".to_string(),
+        ));
+    }
+    if graphics_has_unrendered(graphics)? {
+        record_capture(graphics)?;
+    }
+    finish_recording(graphics)
+}
+
+fn finish_recording(graphics: Entity) -> Result<u64> {
     let recorder = record_active(graphics)?
         .ok_or_else(|| ProcessingError::VideoRecordError("not recording".to_string()))?;
     let frames = recorder_close(recorder);

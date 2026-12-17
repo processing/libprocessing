@@ -1419,6 +1419,13 @@ pub fn flush_pending(app: &mut App, entity: Entity) -> Result<()> {
     }
 }
 
+pub fn has_unrendered(app: &App, entity: Entity) -> Result<bool> {
+    app.world()
+        .get_entity(entity)
+        .map_err(|_| ProcessingError::GraphicsNotFound)?;
+    Ok(has_commands(app, entity) || is_queued(app, entity))
+}
+
 fn has_commands(app: &App, entity: Entity) -> bool {
     app.world()
         .get::<CommandBuffer>(entity)

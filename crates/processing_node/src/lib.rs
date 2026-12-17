@@ -285,7 +285,11 @@ pub fn js_flush(graphics_id: BigInt) -> Result<()> {
 
 #[napi(js_name = "endDraw")]
 pub fn js_end_draw(graphics_id: BigInt) -> Result<()> {
-    check(graphics_end_draw(ent(graphics_id)))
+    let graphics = ent(graphics_id);
+    check(graphics_end_draw(graphics))?;
+    #[cfg(feature = "video")]
+    check(processing_video::record_capture(graphics))?;
+    Ok(())
 }
 
 /// Shuts down internal resources but does not terminate the process.
@@ -3216,3 +3220,6 @@ pub fn js_moved_y() -> Result<f64> {
 pub fn js_mouse_wheel() -> Result<f64> {
     check(input_mouse_wheel()).map(f64::from)
 }
+
+#[cfg(feature = "video")]
+mod video;

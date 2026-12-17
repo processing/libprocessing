@@ -93,39 +93,81 @@ pub fn elapsed_secs(time: Option<Res<Time>>) -> f32 {
 pub struct SteppedClock {
     now: Instant,
     step: Duration,
+    /// how many asked for it; it runs until each has let go
+    holders: u32,
+    /// the frame it last stepped in, so it steps once per frame however many hold it
+    stepped_in: Option<u32>,
 }
 
-/// Starts stepping time by `step` per [`step_clock`]; a clock already stepped keeps its step.
+/// What became of a request to step sketch time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockLock {
+    /// time now steps for the caller, who must unlock it
+    Held,
+    /// something else drives time, and keeps doing so
+    Driven,
+    /// time is already stepped by this other amount
+    Busy(Duration),
+}
+
+/// Starts stepping time by `step` per frame, or shares a clock already stepped by `step`.
 pub fn lock_clock(
     In(step): In<Duration>,
     mut commands: Commands,
-    clock: Option<Res<SteppedClock>>,
+    clock: Option<ResMut<SteppedClock>>,
     strategy: Option<Res<TimeUpdateStrategy>>,
-) -> bool {
+) -> ClockLock {
+    if let Some(mut clock) = clock {
+        if clock.step != step {
+            return ClockLock::Busy(clock.step);
+        }
+        clock.holders += 1;
+        return ClockLock::Held;
+    }
     let manual = matches!(
         strategy.as_deref(),
         Some(TimeUpdateStrategy::ManualInstant(_) | TimeUpdateStrategy::ManualDuration(_))
     );
-    if clock.is_some() || manual {
-        return false;
+    if manual {
+        return ClockLock::Driven;
     }
     let now = Instant::now();
-    commands.insert_resource(SteppedClock { now, step });
+    commands.insert_resource(SteppedClock {
+        now,
+        step,
+        holders: 1,
+        stepped_in: None,
+    });
     commands.insert_resource(TimeUpdateStrategy::ManualInstant(now));
-    true
+    ClockLock::Held
 }
 
-pub fn step_clock(mut commands: Commands, clock: Option<ResMut<SteppedClock>>) {
+/// Advances a stepped clock, once per frame.
+pub fn step_clock(
+    mut commands: Commands,
+    clock: Option<ResMut<SteppedClock>>,
+    frame: Option<Res<ProcessingFrame>>,
+) {
     let Some(mut clock) = clock else {
         return;
     };
+    let frame = frame.map_or(0, |frame| frame.0);
+    if clock.stepped_in == Some(frame) {
+        return;
+    }
+    clock.stepped_in = Some(frame);
     let step = clock.step;
     clock.now += step;
     commands.insert_resource(TimeUpdateStrategy::ManualInstant(clock.now));
 }
 
-pub fn unlock_clock(mut commands: Commands, clock: Option<Res<SteppedClock>>) {
-    if clock.is_some() {
+/// Lets go of a stepped clock; time follows the wall clock again once nothing holds it.
+pub fn unlock_clock(mut commands: Commands, clock: Option<ResMut<SteppedClock>>) {
+    let Some(mut clock) = clock else {
+        return;
+    };
+    clock.holders = clock.holders.saturating_sub(1);
+    if clock.holders == 0 {
         commands.remove_resource::<SteppedClock>();
         commands.insert_resource(TimeUpdateStrategy::Automatic);
     }

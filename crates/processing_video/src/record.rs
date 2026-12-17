@@ -192,11 +192,20 @@ impl VideoRecorderConfig {
             ));
         }
         // timestamps are in microseconds
-        if !(self.fps.is_finite() && self.fps > 0.0 && self.fps <= 1_000_000.0) {
+        if !(self.fps.is_finite() && (MIN_FPS..=MAX_FPS).contains(&self.fps)) {
             return Err(VideoRecordError::InvalidConfig(format!(
-                "fps must be a positive number no greater than 1000000, got {}",
+                "fps must be between {MIN_FPS} and {MAX_FPS}, got {}",
                 self.fps
             )));
+        }
+        if self
+            .preset
+            .as_deref()
+            .is_some_and(|preset| preset.contains('\0'))
+        {
+            return Err(VideoRecordError::InvalidConfig(
+                "the preset contains a NUL character".to_string(),
+            ));
         }
         if let Some(crf) = self.crf
             && crf > 51
@@ -219,6 +228,10 @@ impl VideoRecorderConfig {
     }
 }
 
+/// One frame every thousand seconds.
+pub const MIN_FPS: f64 = 0.001;
+pub const MAX_FPS: f64 = 1_000_000.0;
+
 #[derive(Debug, thiserror::Error)]
 pub enum VideoRecordError {
     #[error("invalid recorder config: {0}")]
@@ -233,6 +246,11 @@ pub enum VideoRecordError {
     },
     #[error("failed to create the video file: {0}")]
     Create(ffmpeg::Error),
+    #[error("failed to write {path}: {source}")]
+    File {
+        path: String,
+        source: std::io::Error,
+    },
     #[error("failed to encode frame {frame}: {source}")]
     Encode { frame: u64, source: ffmpeg::Error },
     #[error("failed to finalize video: {0}")]
@@ -247,7 +265,7 @@ pub enum VideoRecordError {
     },
     #[error("frame slot {0} is not after the last one")]
     SlotOrder(u64),
-    #[error("no frames were recorded; the empty output file was removed")]
+    #[error("no frames were recorded, so no file was written")]
     NoFrames,
     #[error("encoder thread terminated unexpectedly")]
     WorkerDied,
@@ -709,7 +727,27 @@ impl VideoRecorder {
             let _ = video_rs::init();
         });
 
-        let encoder = FrameEncoder::new(path.as_ref(), &config)?;
+        let dest = path.as_ref().to_path_buf();
+        if dest.to_str().is_none() {
+            return Err(VideoRecordError::InvalidConfig(format!(
+                "the path {} is not valid UTF-8",
+                dest.display()
+            )));
+        }
+        global_header(&dest).map_err(VideoRecordError::Create)?;
+        // written beside the file it becomes, so a recording that fails leaves that file alone
+        let partial = partial_path(&dest);
+        std::fs::File::create(&partial).map_err(|source| VideoRecordError::File {
+            path: partial.display().to_string(),
+            source,
+        })?;
+        let encoder = match FrameEncoder::new(&partial, &config) {
+            Ok(encoder) => encoder,
+            Err(error) => {
+                let _ = std::fs::remove_file(&partial);
+                return Err(error);
+            }
+        };
         let name = encoder.name;
         info!(
             "recorder: {}x{} at {} fps with {name} to {}",
@@ -721,10 +759,23 @@ impl VideoRecorder {
 
         let (frame_tx, frame_rx) = sync_channel(QUEUE_DEPTH);
         let worker_config = config.clone();
-        let dest = path.as_ref().to_path_buf();
         let handle = thread::Builder::new()
             .name("processing_video_encode".to_string())
-            .spawn(move || encode_main(encoder, worker_config, frame_rx, dest))
+            .spawn(move || {
+                let frames = encode_main(encoder, worker_config, frame_rx);
+                let frames = frames.and_then(|frames| {
+                    std::fs::rename(&partial, &dest).map_err(|source| VideoRecordError::File {
+                        path: dest.display().to_string(),
+                        source,
+                    })?;
+                    info!("recorder: wrote {frames} frames to {}", dest.display());
+                    Ok(frames)
+                });
+                if frames.is_err() {
+                    let _ = std::fs::remove_file(&partial);
+                }
+                frames
+            })
             .expect("failed to spawn video encoder thread");
 
         let expected_len =
@@ -750,6 +801,9 @@ impl VideoRecorder {
         if slot < self.next_slot {
             return Err(VideoRecordError::SlotOrder(slot));
         }
+        let next_slot = slot.checked_add(1).ok_or_else(|| {
+            VideoRecordError::InvalidConfig(format!("frame slot {slot} is out of range"))
+        })?;
         if pixels.len() != self.expected_len {
             return Err(VideoRecordError::FrameSize {
                 expected: self.expected_len,
@@ -768,7 +822,7 @@ impl VideoRecorder {
                 .unwrap_or(VideoRecordError::WorkerDied));
         }
         self.frames_sent += 1;
-        self.next_slot = slot + 1;
+        self.next_slot = next_slot;
         Ok(())
     }
 
@@ -828,7 +882,6 @@ fn encode_main(
     mut encoder: FrameEncoder,
     config: VideoRecorderConfig,
     frame_rx: Receiver<(u64, Vec<u8>)>,
-    dest: PathBuf,
 ) -> Result<u64, VideoRecordError> {
     let mut frame_index: u64 = 0;
 
@@ -843,14 +896,22 @@ fn encode_main(
     }
 
     if frame_index == 0 {
-        drop(encoder);
-        let _ = std::fs::remove_file(&dest);
         return Err(VideoRecordError::NoFrames);
     }
 
     encoder.finish().map_err(VideoRecordError::Finish)?;
-    info!("recorder: wrote {frame_index} frames to {}", dest.display());
     Ok(frame_index)
+}
+
+/// Where a recording is written until it is complete: `clip.mp4` as `clip.partial.mp4`.
+fn partial_path(dest: &Path) -> PathBuf {
+    let mut name = dest.file_stem().unwrap_or_default().to_os_string();
+    name.push(".partial");
+    if let Some(extension) = dest.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    dest.with_file_name(name)
 }
 
 #[cfg(test)]

@@ -443,6 +443,11 @@ pub fn surface_close(surface_entity: Entity) -> error::Result<()> {
     })
 }
 
+/// Whether a graphics has draws that have not been rendered yet.
+pub fn graphics_has_unrendered(graphics_entity: Entity) -> error::Result<bool> {
+    app_mut(|app| graphics::has_unrendered(app, graphics_entity))
+}
+
 /// Update window size when resized.
 pub fn surface_resize(graphics_entity: Entity, width: u32, height: u32) -> error::Result<()> {
     app_mut(|app| {
@@ -2711,8 +2716,8 @@ pub fn frame_rate() -> error::Result<f32> {
     app_mut(|app| Ok(app.world_mut().run_system_cached(time::frame_rate).unwrap()))
 }
 
-/// Steps sketch time by `step` per frame instead of following the wall clock; false if it already is stepped.
-pub fn clock_lock(step: std::time::Duration) -> error::Result<bool> {
+/// Steps sketch time by `step` per frame instead of following the wall clock.
+pub fn clock_lock(step: std::time::Duration) -> error::Result<time::ClockLock> {
     app_mut(|app| {
         Ok(app
             .world_mut()
@@ -2729,7 +2734,7 @@ pub fn clock_step() -> error::Result<()> {
     })
 }
 
-/// Returns sketch time to the wall clock.
+/// Lets go of the stepped clock; time follows the wall clock once nothing holds it.
 pub fn clock_unlock() -> error::Result<()> {
     app_mut(|app| {
         app.world_mut()
