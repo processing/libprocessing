@@ -333,8 +333,21 @@ pub fn midi_read() -> error::Result<Vec<MidiMessage>> {
     })
 }
 
+/// A MIDI data byte: 0 to 127.
+#[cfg(not(target_arch = "wasm32"))]
+fn data_byte(name: &str, value: u8) -> error::Result<u8> {
+    if value > 127 {
+        return Err(error::ProcessingError::InvalidArgument(format!(
+            "MIDI {name} must be 0 to 127, got {value}"
+        )));
+    }
+    Ok(value)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn midi_note_on(note: u8, velocity: u8) -> error::Result<()> {
+    let note = data_byte("note", note)?;
+    let velocity = data_byte("velocity", velocity)?;
     app_mut(|app| {
         let world = app.world_mut();
         world
@@ -349,6 +362,7 @@ pub fn midi_note_on(note: u8, velocity: u8) -> error::Result<()> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn midi_note_off(note: u8) -> error::Result<()> {
+    let note = data_byte("note", note)?;
     app_mut(|app| {
         let world = app.world_mut();
         world
@@ -363,6 +377,7 @@ pub fn midi_note_off(note: u8) -> error::Result<()> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
+    let note = data_byte("note", note)?;
     app_mut(|app| {
         let world = app.world_mut();
         world
@@ -391,6 +406,25 @@ pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_bytes_stop_at_127() {
+        assert_eq!(data_byte("note", 0).unwrap(), 0);
+        assert_eq!(data_byte("note", 127).unwrap(), 127);
+        assert!(data_byte("note", 128).is_err());
+        assert!(data_byte("velocity", 255).is_err());
+    }
+
+    #[test]
+    fn sends_reject_data_bytes_above_127() {
+        let invalid = |result: error::Result<()>| {
+            matches!(result, Err(error::ProcessingError::InvalidArgument(_)))
+        };
+        assert!(invalid(midi_note_on(128, 100)));
+        assert!(invalid(midi_note_on(60, 255)));
+        assert!(invalid(midi_note_off(128)));
+        assert!(invalid(midi_play_notes(200, 0)));
+    }
 
     fn kind(bytes: [u8; 3]) -> MidiMessageKind {
         midi_message_kind(&MidiMessage::from(bytes))
