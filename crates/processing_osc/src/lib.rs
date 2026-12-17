@@ -42,7 +42,7 @@ pub struct OscSocket {
 }
 
 impl OscSocket {
-    pub fn port(&self) -> u16 {
+    pub fn local_port(&self) -> u16 {
         self.port
     }
 }
@@ -155,7 +155,7 @@ fn receive(
     }
 }
 
-fn open(In(port): In<u16>, mut commands: Commands) -> Result<Entity> {
+fn bind(In(port): In<u16>, mut commands: Commands) -> Result<Entity> {
     let failed = |e: std::io::Error| ProcessingError::OscListenFailed(port, e.to_string());
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(failed)?;
     socket.set_nonblocking(true).map_err(failed)?;
@@ -185,19 +185,20 @@ fn read(
 }
 
 /// Bind an IPv4 socket. Port zero requests an ephemeral port.
-pub fn osc_create(port: u16) -> Result<Entity> {
+pub fn osc_bind(port: u16) -> Result<Entity> {
     app_mut(|app| {
         app.world_mut()
-            .run_system_cached_with(open, port)
-            .expect("OSC open system failed")
+            .run_system_cached_with(bind, port)
+            .expect("OSC bind system failed")
     })
 }
 
-pub fn osc_port(entity: Entity) -> Result<u16> {
+/// Returns the local UDP port, including the one assigned by `osc_bind(0)`.
+pub fn osc_local_port(entity: Entity) -> Result<u16> {
     app_mut(|app| {
         app.world()
             .get::<OscSocket>(entity)
-            .map(OscSocket::port)
+            .map(OscSocket::local_port)
             .ok_or(ProcessingError::OscNotFound)
     })
 }

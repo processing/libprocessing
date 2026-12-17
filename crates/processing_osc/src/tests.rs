@@ -33,7 +33,7 @@ fn read_until(entity: Entity, count: usize) -> Vec<ReceivedOscMessage> {
 }
 
 fn deliver(entity: Entity, packet: &[u8]) {
-    let to = (Ipv4Addr::LOCALHOST, osc_port(entity).unwrap());
+    let to = (Ipv4Addr::LOCALHOST, osc_local_port(entity).unwrap());
     UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
         .unwrap()
         .send_to(packet, to)
@@ -171,12 +171,12 @@ fn empty_bundles_count_toward_depth() {
 #[test]
 fn endpoints_reply_from_their_bound_port() {
     setup();
-    let a = osc_create(0).unwrap();
-    let b = osc_create(0).unwrap();
-    let (pa, pb) = (osc_port(a).unwrap(), osc_port(b).unwrap());
+    let a = osc_bind(0).unwrap();
+    let b = osc_bind(0).unwrap();
+    let (pa, pb) = (osc_local_port(a).unwrap(), osc_local_port(b).unwrap());
     assert_ne!(pa, pb);
     assert!(osc_read(a).unwrap().is_empty());
-    assert!(osc_create(pa).is_err());
+    assert!(osc_bind(pa).is_err());
     let args = vec![
         OscType::Int(1),
         OscType::Float(0.5),
@@ -193,15 +193,15 @@ fn endpoints_reply_from_their_bound_port() {
     osc_destroy(a).unwrap();
     assert!(matches!(osc_read(a), Err(ProcessingError::OscNotFound)));
     assert!(osc_destroy(a).is_err());
-    assert_eq!(osc_port(b).unwrap(), pb);
-    assert!(osc_create(pa).is_ok());
+    assert_eq!(osc_local_port(b).unwrap(), pb);
+    assert!(osc_bind(pa).is_ok());
     processing_core::take_app();
 }
 
 #[test]
 fn invalid_addresses_are_rejected() {
     setup();
-    let a = osc_create(0).unwrap();
+    let a = osc_bind(0).unwrap();
     for addr in ["", "mouse", "/mouse/", "/a b"] {
         assert!(matches!(
             osc_send(a, "localhost", 9, addr, vec![]),
@@ -214,7 +214,7 @@ fn invalid_addresses_are_rejected() {
 #[test]
 fn a_large_bundle_spans_reads_in_order() {
     setup();
-    let port = osc_create(0).unwrap();
+    let osc = osc_bind(0).unwrap();
     let packet = OscPacket::Bundle(OscBundle {
         timetag: OscTime::from((0, 1)),
         content: (0..MAX_MESSAGES + 3)
@@ -224,27 +224,27 @@ fn a_large_bundle_spans_reads_in_order() {
     // This bundle exceeds the macOS UDP send limit.
     let len = encoder::encode(&packet).unwrap().len();
     app_mut(|app| {
-        let mut inbox = app.world_mut().get_mut::<OscInbox>(port).unwrap();
+        let mut inbox = app.world_mut().get_mut::<OscInbox>(osc).unwrap();
         inbox.push(packet, (Ipv4Addr::LOCALHOST, 9000).into(), len);
         Ok(())
     })
     .unwrap();
-    let first = read_until(port, MAX_MESSAGES);
+    let first = read_until(osc, MAX_MESSAGES);
     assert_eq!(first[0].message.args, [OscType::Int(0)]);
     assert_eq!(
-        osc_read_max(port, 1).unwrap()[0].message.args,
+        osc_read_max(osc, 1).unwrap()[0].message.args,
         [OscType::Int(MAX_MESSAGES as i32)]
     );
-    assert_eq!(osc_read(port).unwrap().len(), 2);
+    assert_eq!(osc_read(osc).unwrap().len(), 2);
     processing_core::take_app();
 }
 
 #[test]
 fn malformed_and_deep_packets_do_not_hide_later_messages() {
     setup();
-    let port = osc_create(0).unwrap();
-    deliver(port, b"not OSC");
-    deliver(port, &nested_bundle(400));
+    let osc = osc_bind(0).unwrap();
+    deliver(osc, b"not OSC");
+    deliver(osc, &nested_bundle(400));
     let packet = OscPacket::Bundle(OscBundle {
         timetag: (0, 1).into(),
         content: vec![
@@ -255,8 +255,8 @@ fn malformed_and_deep_packets_do_not_hide_later_messages() {
             }),
         ],
     });
-    deliver(port, &encoder::encode(&packet).unwrap());
-    let got = read_until(port, 2);
+    deliver(osc, &encoder::encode(&packet).unwrap());
+    let got = read_until(osc, 2);
     assert_eq!(got[0].message.addr, "/a");
     assert_eq!(got[1].message.addr, "/b");
     processing_core::take_app();
@@ -265,8 +265,8 @@ fn malformed_and_deep_packets_do_not_hide_later_messages() {
 #[test]
 fn only_input_flush_advances_the_inbox() {
     setup();
-    let endpoint = osc_create(0).unwrap();
-    let port = osc_port(endpoint).unwrap();
+    let endpoint = osc_bind(0).unwrap();
+    let port = osc_local_port(endpoint).unwrap();
     osc_send(endpoint, "127.0.0.1", port, "/test", vec![]).unwrap();
     let count =
         || app_mut(|app| Ok(app.world().get::<OscInbox>(endpoint).unwrap().available())).unwrap();

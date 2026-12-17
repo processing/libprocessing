@@ -29,13 +29,13 @@ impl Osc {
     #[pyo3(signature = (port=0))]
     fn new(port: u16) -> PyResult<Self> {
         Ok(Self {
-            entity: Some(osc_create(port).map_err(runtime_err)?),
+            entity: Some(osc_bind(port).map_err(runtime_err)?),
         })
     }
 
     #[getter]
     fn port(&self) -> PyResult<u16> {
-        osc_port(self.endpoint()?).map_err(runtime_err)
+        osc_local_port(self.endpoint()?).map_err(runtime_err)
     }
 
     fn stop(&mut self) -> PyResult<()> {

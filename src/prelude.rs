@@ -25,7 +25,7 @@ pub use processing_midi::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use processing_osc::{
     MAX_NESTING as OSC_MAX_NESTING, OscArray, OscInbox, OscMessage, OscReady, OscSocket, OscType,
-    ReceivedOscMessage, osc_create, osc_destroy, osc_message_text, osc_port, osc_read,
+    ReceivedOscMessage, osc_bind, osc_destroy, osc_local_port, osc_message_text, osc_read,
     osc_read_max, osc_send,
 };
 pub use processing_render::{
