@@ -421,6 +421,28 @@ pub fn surface_destroy(surface_entity: Entity) -> error::Result<()> {
     })
 }
 
+/// Destroys a window's surface and the graphics drawing to it, then renders, so the GPU has
+/// released the window before its host closes it.
+pub fn surface_close(surface_entity: Entity) -> error::Result<()> {
+    let graphics = app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<graphics::SurfaceOwner>(surface_entity)
+            .map(|owner| owner.graphics()))
+    })?;
+    if let Some(graphics) = graphics {
+        graphics_destroy(graphics)?;
+    }
+    match surface_destroy(surface_entity) {
+        Ok(()) | Err(error::ProcessingError::SurfaceNotFound) => {}
+        Err(error) => return Err(error),
+    }
+    app_mut(|app| {
+        graphics::pump(app);
+        Ok(())
+    })
+}
+
 /// Update window size when resized.
 pub fn surface_resize(graphics_entity: Entity, width: u32, height: u32) -> error::Result<()> {
     app_mut(|app| {
@@ -1391,8 +1413,22 @@ pub fn image_load_status(entity: Entity) -> error::Result<image::LoadStatus> {
 }
 
 /// Resize an existing image to new size.
+/// A zero width or height keeps the image's proportions.
 pub fn image_resize(entity: Entity, new_size: Extent3d) -> error::Result<()> {
+    let (width, height) = image_size(entity)?;
+    let new_size = image::proportional_size(width, height, new_size)?;
     app_mut(|app| {
+        let limit = app
+            .world()
+            .resource::<bevy::render::renderer::RenderDevice>()
+            .limits()
+            .max_texture_dimension_2d;
+        if new_size.width > limit || new_size.height > limit {
+            return Err(error::ProcessingError::InvalidArgument(format!(
+                "an image cannot be resized to {} by {}: the largest side is {limit}",
+                new_size.width, new_size.height
+            )));
+        }
         access::structural(app, entity)?;
         image::check_loaded(app.world(), entity)?;
         image::resize(app, entity, new_size)

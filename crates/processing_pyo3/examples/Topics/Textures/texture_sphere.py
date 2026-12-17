@@ -43,9 +43,9 @@ def key_pressed():
     global globe, pts_w, pts_h
     if key_code == ENTER:
         save_frame()
-    if key_code == UP:
+    if key_code == UP_ARROW:
         pts_h += 1
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         pts_h -= 1
     if key_code == LEFT_ARROW:
         pts_w -= 1

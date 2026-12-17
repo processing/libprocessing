@@ -105,10 +105,10 @@ def key_pressed():
     global pts, is_pyramid
     if key is None:
         # pts
-        if key_code == UP:
+        if key_code == UP_ARROW:
             if pts < 90:
                 pts += 1
-        elif key_code == DOWN:
+        elif key_code == DOWN_ARROW:
             if pts > 4:
                 pts -= 1
     if key == "p":

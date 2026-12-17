@@ -114,11 +114,11 @@ def key_released():
 
 def key_pressed():
     global module_size, step_size
-    if key_code == UP or key_code == DOWN or key_code == LEFT_ARROW or key_code == RIGHT_ARROW:
+    if key_code == UP_ARROW or key_code == DOWN_ARROW or key_code == LEFT_ARROW or key_code == RIGHT_ARROW:
         # module_size ctrls arrowkeys up/down
-        if key_code == UP:
+        if key_code == UP_ARROW:
             module_size += 5
-        if key_code == DOWN:
+        if key_code == DOWN_ARROW:
             module_size -= 5
         # step_size ctrls arrowkeys left/right
         step_size = max(step_size, 0.5)

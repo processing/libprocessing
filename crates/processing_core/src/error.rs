@@ -16,6 +16,8 @@ pub enum ProcessingError {
     HandleError(#[from] raw_window_handle::HandleError),
     #[error("Invalid window handle provided")]
     InvalidWindowHandle,
+    #[error("Could not open a window: {0}")]
+    WindowError(String),
     #[error("Image not found")]
     ImageNotFound,
     #[error("Image load error: {0}")]

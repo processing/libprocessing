@@ -1,6 +1,6 @@
 pub mod desktop;
 
-use bevy::input::keyboard::{KeyCode, NativeKeyCode};
+use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseButton;
 use bevy::math::{IRect, IVec2};
 use bevy::prelude::Entity;
@@ -11,7 +11,7 @@ use bevy::window::{
 };
 use glfw::{Action, Glfw, GlfwReceiver, PWindow, WindowEvent, WindowMode};
 use processing_core::app_mut;
-use processing_core::error::Result;
+use processing_core::error::{ProcessingError, Result};
 use processing_input::{
     input_cursor_grab_mode, input_cursor_visible, input_flush, input_set_char,
     input_set_cursor_enter, input_set_cursor_leave, input_set_focus, input_set_key,
@@ -98,7 +98,7 @@ fn log_glfw_error() -> impl FnMut(glfw::Error, String) + 'static {
 impl GlfwContext {
     pub fn new(width: u32, height: u32, transparent: bool) -> Result<Self> {
         let mut ctx = Self::init()?;
-        ctx.open_window(width, height, transparent);
+        ctx.open_window(width, height, transparent)?;
         Ok(ctx)
     }
 
@@ -108,7 +108,8 @@ impl GlfwContext {
             // Without the menubar GLFW never becomes a foreground (Dock, focus-taking) app on macOS.
             glfw::init_hint(glfw::InitHint::CocoaMenubar(false));
         }
-        let glfw = glfw::init(log_glfw_error()).unwrap();
+        let glfw = glfw::init(log_glfw_error())
+            .map_err(|error| ProcessingError::WindowError(error.to_string()))?;
         Ok(Self {
             glfw,
             windows: Vec::new(),
@@ -116,10 +117,11 @@ impl GlfwContext {
     }
 
     /// Create the main window; a context has exactly one.
-    pub fn open_window(&mut self, width: u32, height: u32, transparent: bool) {
+    pub fn open_window(&mut self, width: u32, height: u32, transparent: bool) -> Result<()> {
         debug_assert!(self.windows.is_empty(), "the main window already exists");
-        let main = Self::spawn_window(&mut self.glfw, width, height, transparent, "Processing");
+        let main = Self::spawn_window(&mut self.glfw, width, height, transparent, "Processing")?;
         self.windows.insert(0, main);
+        Ok(())
     }
 
     /// Create a GLFW window on the shared instance and return its per-window state.
@@ -129,7 +131,7 @@ impl GlfwContext {
         height: u32,
         transparent: bool,
         title: &str,
-    ) -> ManagedWindow {
+    ) -> Result<ManagedWindow> {
         glfw.window_hint(glfw::WindowHint::ClientApi(glfw::ClientApiHint::NoApi));
         glfw.window_hint(glfw::WindowHint::Visible(false));
         // Window transparency is an explicit opt-in; an opaque framebuffer is the
@@ -138,7 +140,9 @@ impl GlfwContext {
 
         let (mut window, events) = glfw
             .create_window(width, height, title, WindowMode::Windowed)
-            .unwrap();
+            .ok_or_else(|| {
+                ProcessingError::WindowError(format!("no {width}x{height} window could be made"))
+            })?;
 
         window.set_all_polling(true);
 
@@ -177,13 +181,13 @@ impl GlfwContext {
             window.show();
         }
 
-        ManagedWindow {
+        Ok(ManagedWindow {
             window,
             events,
             surface: None,
             last_applied: AppliedWindow::default(),
             windowed_geometry: None,
-        }
+        })
     }
 
     /// Mirror the connected monitors into the engine; needs the engine initialized.
@@ -286,7 +290,7 @@ impl GlfwContext {
     /// Create the render surface for the main window (index 0).
     pub fn create_surface(&mut self, width: u32, height: u32, transparent: bool) -> Result<Entity> {
         if self.windows.is_empty() {
-            return Err(processing_core::error::ProcessingError::InvalidArgument(
+            return Err(ProcessingError::InvalidArgument(
                 "the main window has not been opened".to_string(),
             ));
         }
@@ -302,10 +306,24 @@ impl GlfwContext {
         transparent: bool,
         title: &str,
     ) -> Result<Entity> {
-        let mw = Self::spawn_window(&mut self.glfw, width, height, transparent, title);
+        let mw = Self::spawn_window(&mut self.glfw, width, height, transparent, title)?;
         self.windows.push(mw);
         let idx = self.windows.len() - 1;
         self.create_surface_for(idx, width, height, transparent)
+    }
+
+    /// Close every window made by `add_window`.
+    pub fn close_added_windows(&mut self) -> Result<()> {
+        for added in self.windows.drain(1.min(self.windows.len())..) {
+            if let Some(surface) = added.surface {
+                processing_render::surface_close(surface)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_window(&self, surface: Entity) -> bool {
+        self.windows.iter().any(|w| w.surface == Some(surface))
     }
 
     /// The surface entity of the main window, if created.
@@ -363,11 +381,9 @@ impl GlfwContext {
                 )?
             }
             platform => {
-                return Err(processing_core::error::ProcessingError::InvalidArgument(
-                    format!(
-                        "GLFW is running on {platform:?}, which this build doesn't support; enable the matching `x11`/`wayland` feature"
-                    ),
-                ));
+                return Err(ProcessingError::InvalidArgument(format!(
+                    "GLFW is running on {platform:?}, which this build doesn't support; enable the matching `x11`/`wayland` feature"
+                )));
             }
         };
 
@@ -384,7 +400,7 @@ impl GlfwContext {
         self.sync_monitors();
 
         // GLFW's pump is global; flush + sync each window on the shared instance.
-        // A closed secondary window is dropped; a closed main window ends the loop.
+        // A closed secondary window is hidden and stays drawable; a closed main window ends the loop.
         let GlfwContext { glfw, windows } = self;
         let mut main_open = true;
         let mut i = 0;
@@ -396,7 +412,8 @@ impl GlfwContext {
                 i += 1;
             } else {
                 windows[i].window.hide();
-                windows.remove(i);
+                windows[i].window.set_should_close(false);
+                i += 1;
             }
         }
 
@@ -466,12 +483,7 @@ impl ManagedWindow {
                     }
                 }
                 WindowEvent::Char(ch) => {
-                    input_set_char(
-                        surface,
-                        KeyCode::Unidentified(NativeKeyCode::Unidentified),
-                        ch,
-                    )
-                    .unwrap();
+                    input_set_char(ch).unwrap();
                 }
                 WindowEvent::CursorEnter(true) => {
                     input_set_cursor_enter(surface).unwrap();

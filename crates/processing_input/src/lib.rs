@@ -15,8 +15,8 @@ use bevy::window::{CursorMoved, WindowResized};
 use processing_core::app_mut;
 use processing_core::error;
 
-pub use keys::{key_code_from_u32, key_code_to_u32};
-pub use state::{CursorHover, CursorPosition, LastKey, LastMouseButton};
+pub use keys::{key_code_from_u32, key_code_to_u32, keys_from_u32};
+pub use state::{CursorHover, CursorPosition, KeyEvent, LastKey, LastMouseButton};
 
 pub struct InputPlugin;
 
@@ -29,7 +29,8 @@ fn flushing(flushing: Res<InputFlushing>) -> bool {
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LastKey>()
+        app.add_message::<KeyEvent>()
+            .init_resource::<LastKey>()
             .init_resource::<LastMouseButton>()
             .init_resource::<InputFlushing>()
             .configure_sets(First, TimeSystems.run_if(not(flushing)))
@@ -113,35 +114,41 @@ pub fn input_set_scroll(surface: Entity, x: f32, y: f32) -> error::Result<()> {
 
 pub fn input_set_key(surface: Entity, key_code: KeyCode, pressed: bool) -> error::Result<()> {
     app_mut(|app| {
-        app.world_mut().write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state: if pressed {
-                ButtonState::Pressed
-            } else {
-                ButtonState::Released
-            },
-            text: None,
-            repeat: false,
-            window: surface,
-        });
+        write_key(app.world_mut(), surface, key_code, pressed);
         Ok(())
     })
 }
 
-pub fn input_set_char(surface: Entity, key_code: KeyCode, character: char) -> error::Result<()> {
+fn write_key(world: &mut World, surface: Entity, key_code: KeyCode, pressed: bool) {
+    world.write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        state: if pressed {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        },
+        text: None,
+        repeat: false,
+        window: surface,
+    });
+    world.write_message(if pressed {
+        KeyEvent::Pressed(key_code)
+    } else {
+        KeyEvent::Released(key_code)
+    });
+}
+
+/// Reports the text typed, after the key press that produced it if there was one.
+pub fn input_set_char(character: char) -> error::Result<()> {
     app_mut(|app| {
-        let text = String::from(character);
-        app.world_mut().write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Character(text.clone().into()),
-            state: ButtonState::Pressed,
-            text: Some(text.into()),
-            repeat: false,
-            window: surface,
-        });
+        write_char(app.world_mut(), character);
         Ok(())
     })
+}
+
+fn write_char(world: &mut World, character: char) {
+    world.write_message(KeyEvent::Character(character));
 }
 
 pub fn input_set_cursor_enter(surface: Entity) -> error::Result<()> {
@@ -362,6 +369,24 @@ pub fn input_key_just_pressed(key_code: KeyCode) -> error::Result<bool> {
     })
 }
 
+/// Whether the key with this code is down; an either-side modifier code is down when either key is.
+pub fn input_code_is_down(code: u32) -> error::Result<bool> {
+    let (key, other) = keys::keys_from_u32(code)?;
+    app_mut(|app| {
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        Ok(keys.pressed(key) || other.is_some_and(|other| keys.pressed(other)))
+    })
+}
+
+/// Whether the key with this code went down this frame.
+pub fn input_code_just_pressed(code: u32) -> error::Result<bool> {
+    let (key, other) = keys::keys_from_u32(code)?;
+    app_mut(|app| {
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        Ok(keys.just_pressed(key) || other.is_some_and(|other| keys.just_pressed(other)))
+    })
+}
+
 pub fn input_key_is_down(key_code: KeyCode) -> error::Result<bool> {
     app_mut(|app| {
         Ok(app
@@ -405,6 +430,11 @@ pub fn input_key_any_just_pressed() -> error::Result<bool> {
     app_mut(|app| Ok(app.world().resource::<LastKey>().just_pressed))
 }
 
+/// Whether text arrived this frame, with or without a key press.
+pub fn input_key_just_typed() -> error::Result<bool> {
+    app_mut(|app| Ok(app.world().resource::<LastKey>().just_typed))
+}
+
 pub fn input_key_any_just_released() -> error::Result<bool> {
     app_mut(|app| Ok(app.world().resource::<LastKey>().just_released))
 }
@@ -438,7 +468,7 @@ pub fn input_window_resize(surface: Entity, width: f32, height: f32) -> error::R
 mod tests {
     use super::*;
 
-    fn app() -> App {
+    pub(crate) fn app() -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -465,6 +495,7 @@ mod tests {
             repeat: false,
             window: surface,
         });
+        world.write_message(KeyEvent::Pressed(key_code));
     }
 
     fn move_mouse(world: &mut World, surface: Entity, position: Vec2) {

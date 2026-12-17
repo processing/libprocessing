@@ -136,10 +136,10 @@ def key_pressed():
     if key_code == DELETE or key_code == BACKSPACE:
         start_drawing()
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         line_length += 2
         start_drawing()
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         line_length -= 2
         start_drawing()
     if key_code == LEFT_ARROW:

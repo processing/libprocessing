@@ -269,9 +269,9 @@ def draw():
 # ------ interactions ------
 def key_pressed():
     global zoom
-    if key_code == UP:
+    if key_code == UP_ARROW:
         zoom += 20
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         zoom -= 20
 
 

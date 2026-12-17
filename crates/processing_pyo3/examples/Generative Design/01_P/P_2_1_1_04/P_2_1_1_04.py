@@ -137,9 +137,9 @@ def key_pressed():
     if key == "7":
         current_shape = load_shape("data/module_7.svg")  # GAP: load_shape() (SVG) is missing
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         shape_size += 5
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         shape_size = max(shape_size - 5, 5)
     if key_code == LEFT_ARROW:
         shape_angle -= 5

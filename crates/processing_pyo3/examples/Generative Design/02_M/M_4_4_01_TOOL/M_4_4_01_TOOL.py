@@ -683,9 +683,9 @@ def key_pressed():
         target_rotation_y += 0.02
     if key_code == RIGHT_ARROW:
         target_rotation_y -= 0.02
-    if key_code == UP:
+    if key_code == UP_ARROW:
         target_rotation_x -= 0.02
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         target_rotation_x += 0.02
 
     if key == "r" or key == "R":

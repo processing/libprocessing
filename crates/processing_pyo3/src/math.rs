@@ -2,6 +2,7 @@ use std::cell::RefCell;
 
 use bevy::math::{Affine2, EulerRot, Mat2, Quat, Vec2, Vec3, Vec4};
 use pyo3::{
+    IntoPyObjectExt,
     exceptions::{PyAttributeError, PyTypeError},
     prelude::*,
     types::PyTuple,
@@ -75,6 +76,35 @@ pub(crate) fn extract_vec2(args: &Bound<'_, PyTuple>) -> PyResult<Vec2> {
 
 pub(crate) fn extract_vec3(args: &Bound<'_, PyTuple>) -> PyResult<Vec3> {
     Ok(args.extract::<Vec3Arg>()?.into_vec3())
+}
+
+/// A class attribute that reads as a new vector each time, so nothing can change `Vec2.ZERO`.
+#[pyclass(frozen)]
+pub struct VecConstant {
+    size: usize,
+    value: Vec4,
+}
+
+impl VecConstant {
+    fn new(size: usize, value: Vec4) -> Self {
+        Self { size, value }
+    }
+}
+
+#[pymethods]
+impl VecConstant {
+    fn __get__(
+        &self,
+        py: Python<'_>,
+        _instance: &Bound<'_, PyAny>,
+        _owner: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        match self.size {
+            2 => PyVec2(self.value.truncate().truncate()).into_py_any(py),
+            3 => PyVec3(self.value.truncate()).into_py_any(py),
+            _ => PyVec4(self.value).into_py_any(py),
+        }
+    }
 }
 
 // Implements a PyVecN class with the given name, fields, and underlying glam type,
@@ -369,10 +399,10 @@ macro_rules! impl_py_vec {
 }
 
 impl_py_vec!(PyVec2, "Vec2", 2, [(x, set_x, with_x, 0), (y, set_y, with_y, 1)], Vec2, extra {
-    #[classattr] #[allow(non_snake_case)] fn ZERO() -> Self { Self(Vec2::ZERO) }
-    #[classattr] #[allow(non_snake_case)] fn ONE() -> Self { Self(Vec2::ONE) }
-    #[classattr] #[allow(non_snake_case)] fn X() -> Self { Self(Vec2::X) }
-    #[classattr] #[allow(non_snake_case)] fn Y() -> Self { Self(Vec2::Y) }
+    #[classattr] #[allow(non_snake_case)] fn ZERO() -> VecConstant { VecConstant::new(2, Vec2::ZERO.extend(0.0).extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn ONE() -> VecConstant { VecConstant::new(2, Vec2::ONE.extend(0.0).extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn X() -> VecConstant { VecConstant::new(2, Vec2::X.extend(0.0).extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn Y() -> VecConstant { VecConstant::new(2, Vec2::Y.extend(0.0).extend(0.0)) }
 
     fn angle(&self) -> f32 {
         self.0.y.atan2(self.0.x)
@@ -413,11 +443,11 @@ impl_py_vec!(PyVec2, "Vec2", 2, [(x, set_x, with_x, 0), (y, set_y, with_y, 1)], 
 });
 
 impl_py_vec!(PyVec3, "Vec3", 3, [(x, set_x, with_x, 0), (y, set_y, with_y, 1), (z, set_z, with_z, 2)], Vec3, extra {
-    #[classattr] #[allow(non_snake_case)] fn ZERO() -> Self { Self(Vec3::ZERO) }
-    #[classattr] #[allow(non_snake_case)] fn ONE() -> Self { Self(Vec3::ONE) }
-    #[classattr] #[allow(non_snake_case)] fn X() -> Self { Self(Vec3::X) }
-    #[classattr] #[allow(non_snake_case)] fn Y() -> Self { Self(Vec3::Y) }
-    #[classattr] #[allow(non_snake_case)] fn Z() -> Self { Self(Vec3::Z) }
+    #[classattr] #[allow(non_snake_case)] fn ZERO() -> VecConstant { VecConstant::new(3, Vec3::ZERO.extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn ONE() -> VecConstant { VecConstant::new(3, Vec3::ONE.extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn X() -> VecConstant { VecConstant::new(3, Vec3::X.extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn Y() -> VecConstant { VecConstant::new(3, Vec3::Y.extend(0.0)) }
+    #[classattr] #[allow(non_snake_case)] fn Z() -> VecConstant { VecConstant::new(3, Vec3::Z.extend(0.0)) }
 
     fn cross(&self, other: &Self) -> Self {
         Self(self.0.cross(other.0))
@@ -445,12 +475,12 @@ impl_py_vec!(
     [(x, set_x, with_x, 0), (y, set_y, with_y, 1), (z, set_z, with_z, 2), (w, set_w, with_w, 3)],
     Vec4,
     extra {
-        #[classattr] #[allow(non_snake_case)] fn ZERO() -> Self { Self(Vec4::ZERO) }
-        #[classattr] #[allow(non_snake_case)] fn ONE() -> Self { Self(Vec4::ONE) }
-        #[classattr] #[allow(non_snake_case)] fn X() -> Self { Self(Vec4::X) }
-        #[classattr] #[allow(non_snake_case)] fn Y() -> Self { Self(Vec4::Y) }
-        #[classattr] #[allow(non_snake_case)] fn Z() -> Self { Self(Vec4::Z) }
-        #[classattr] #[allow(non_snake_case)] fn W() -> Self { Self(Vec4::W) }
+        #[classattr] #[allow(non_snake_case)] fn ZERO() -> VecConstant { VecConstant::new(4, Vec4::ZERO) }
+        #[classattr] #[allow(non_snake_case)] fn ONE() -> VecConstant { VecConstant::new(4, Vec4::ONE) }
+        #[classattr] #[allow(non_snake_case)] fn X() -> VecConstant { VecConstant::new(4, Vec4::X) }
+        #[classattr] #[allow(non_snake_case)] fn Y() -> VecConstant { VecConstant::new(4, Vec4::Y) }
+        #[classattr] #[allow(non_snake_case)] fn Z() -> VecConstant { VecConstant::new(4, Vec4::Z) }
+        #[classattr] #[allow(non_snake_case)] fn W() -> VecConstant { VecConstant::new(4, Vec4::W) }
 
         fn truncate(&self) -> PyVec3 {
             PyVec3(self.0.truncate())

@@ -101,9 +101,9 @@ def key_released():
     if key == "w" or key == "W":
         loop()
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         point_count = min(point_count + 1, 30)
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         point_count = max(point_count - 1, 1)
 
 

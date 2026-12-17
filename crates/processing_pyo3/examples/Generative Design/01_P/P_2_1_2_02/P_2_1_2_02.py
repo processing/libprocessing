@@ -122,9 +122,9 @@ def key_released():
         module_radius_background = 20
         module_radius_foreground = 10
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         module_radius_background += 2
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         module_radius_background = max(module_radius_background - 2, 10)
     if key_code == LEFT_ARROW:
         module_radius_foreground = max(module_radius_foreground - 2, 5)

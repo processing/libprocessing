@@ -126,9 +126,9 @@ def key_released():
 def key_pressed():
     global mouse_rect
     # mouse_rect ctrls arrowkeys up/down
-    if key_code == UP:
+    if key_code == UP_ARROW:
         mouse_rect += 4
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         mouse_rect -= 4
 
 

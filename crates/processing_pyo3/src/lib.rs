@@ -64,6 +64,27 @@ fn register_window(module: &Bound<'_, PyModule>, window: &Py<Graphics>) -> PyRes
     Ok(())
 }
 
+/// Stop driving windows that have closed.
+fn forget_closed_windows(module: &Bound<'_, PyModule>, main: &Graphics) -> PyResult<()> {
+    let Ok(windows) = module.getattr("_windows") else {
+        return Ok(());
+    };
+    let Ok(list) = windows.cast_into::<PyList>() else {
+        return Ok(());
+    };
+    for index in (0..list.len()).rev() {
+        let window = list
+            .get_item(index)?
+            .cast_into::<Graphics>()
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        let surface = window.borrow().surface.entity;
+        if !main.surface.has_window(surface) {
+            list.del_item(index)?;
+        }
+    }
+    Ok(())
+}
+
 /// All window `Graphics` the run loop should drive: the main canvas (`_graphics`)
 /// followed by any `create_window` results (`_windows`).
 fn collect_windows(module: &Bound<'_, PyModule>) -> PyResult<Vec<Py<Graphics>>> {
@@ -349,10 +370,12 @@ fn dispatch_event_callbacks(
     }
     if input_key_any_just_pressed().map_err(err)? {
         call_event_callback(module, locals, "key_pressed", key_event)?;
-        // Processing's keyTyped: only keys that produce a character
-        if input_key().map_err(err)?.is_some_and(|c| !c.is_control()) {
-            call_event_callback(module, locals, "key_typed", key_event)?;
-        }
+    }
+    // Processing's keyTyped: only text, which an input method can deliver with no key press
+    if input_key_just_typed().map_err(err)?
+        && input_key().map_err(err)?.is_some_and(|c| !c.is_control())
+    {
+        call_event_callback(module, locals, "key_typed", key_event)?;
     }
     if input_key_any_just_released().map_err(err)? {
         call_event_callback(module, locals, "key_released", key_event)?;
@@ -1427,6 +1450,9 @@ pub mod processing_py {
                             LOOP_STATE.set(LoopState::default());
                             processing::prelude::set_frame_count(0)
                                 .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+                            if let Some(mut graphics) = get_graphics_mut(module)? {
+                                graphics.surface.close_added_windows()?;
+                            }
                             if let Err(e) = setup.call0() {
                                 report_live_error(py, e)?;
                             }
@@ -1445,6 +1471,7 @@ pub mod processing_py {
                     if !graphics.surface.poll_events() {
                         break;
                     }
+                    forget_closed_windows(module, &graphics)?;
                 }
 
                 // callbacks read this poll's input, not the last frame's

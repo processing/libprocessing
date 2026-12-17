@@ -795,22 +795,20 @@ impl Image {
 
     /// Resize to `width` x `height` pixels. A 0 for either keeps the aspect ratio.
     pub fn resize(&self, width: u32, height: u32) -> PyResult<()> {
-        let (w, h) = image_size(self.entity).map_err(rt_err)?;
-        let (width, height) = match (width, height) {
-            (0, 0) => return Err(PyValueError::new_err("resize() needs a non-zero size")),
-            (0, height) => ((w as f32 * height as f32 / h as f32).round() as u32, height),
-            (width, 0) => (width, (h as f32 * width as f32 / w as f32).round() as u32),
-            size => size,
-        };
         image_resize(
             self.entity,
             Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
         )
-        .map_err(rt_err)
+        .map_err(|error| match error {
+            processing::prelude::error::ProcessingError::InvalidArgument(_) => {
+                PyValueError::new_err(format!("{error}"))
+            }
+            error => rt_err(error),
+        })
     }
 
     /// Image width in pixels; 0 while a `request_image()` loads, -1 if it failed.
@@ -1247,7 +1245,9 @@ impl Graphics {
             Some(ctx) => ctx,
             None => start_context(asset_path, log_level)?,
         };
-        glfw_ctx.open_window(width, height, transparent);
+        glfw_ctx
+            .open_window(width, height, transparent)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
 
         let surface = glfw_ctx
             .create_surface(width, height, transparent)

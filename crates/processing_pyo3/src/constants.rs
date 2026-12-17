@@ -137,8 +137,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         BACKSPACE,
         INSERT,
         DELETE,
-        UP,
-        DOWN,
+        UP_ARROW,
+        DOWN_ARROW,
         LEFT_ARROW,
         RIGHT_ARROW,
         PAGE_UP,
@@ -156,6 +156,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         CONTEXT_MENU
     );
     add!(m, SHIFT, CONTROL, ALT, SUPER);
+    add!(m, SHIFT_LEFT, CONTROL_LEFT, ALT_LEFT, SUPER_LEFT);
     add!(m, SHIFT_RIGHT, CONTROL_RIGHT, ALT_RIGHT, SUPER_RIGHT);
     add!(
         m, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19,

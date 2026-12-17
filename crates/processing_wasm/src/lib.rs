@@ -1308,6 +1308,11 @@ pub fn js_transform_reset(entity_id: u64) -> Result<(), JsValue> {
     check(transform_reset(entity))
 }
 
+pub const PROCESSING_ARC_DEFAULT: u8 = 0;
+pub const PROCESSING_ARC_OPEN: u8 = 1;
+pub const PROCESSING_ARC_CHORD: u8 = 2;
+pub const PROCESSING_ARC_PIE: u8 = 3;
+
 pub const PROCESSING_ATTR_FORMAT_FLOAT: u8 = 1;
 pub const PROCESSING_ATTR_FORMAT_FLOAT2: u8 = 2;
 pub const PROCESSING_ATTR_FORMAT_FLOAT3: u8 = 3;
@@ -2007,6 +2012,10 @@ pub const PROCESSING_KEY_NUMPAD_SUBTRACT: u32 = 333;
 pub const PROCESSING_KEY_NUMPAD_ADD: u32 = 334;
 pub const PROCESSING_KEY_NUMPAD_ENTER: u32 = 335;
 pub const PROCESSING_KEY_NUMPAD_EQUAL: u32 = 336;
+pub const PROCESSING_KEY_SHIFT: u32 = 16;
+pub const PROCESSING_KEY_CONTROL: u32 = 17;
+pub const PROCESSING_KEY_ALT: u32 = 18;
+pub const PROCESSING_KEY_SUPER: u32 = 157;
 pub const PROCESSING_KEY_SHIFT_LEFT: u32 = 340;
 pub const PROCESSING_KEY_CONTROL_LEFT: u32 = 341;
 pub const PROCESSING_KEY_ALT_LEFT: u32 = 342;
@@ -2053,13 +2062,12 @@ pub fn js_input_key(surface_id: u64, key_code: u32, pressed: bool) -> Result<(),
 }
 
 #[wasm_bindgen(js_name = "inputChar")]
-pub fn js_input_char(surface_id: u64, key_code: u32, codepoint: u32) -> Result<(), JsValue> {
+pub fn js_input_char(codepoint: u32) -> Result<(), JsValue> {
     check((|| {
-        let kc = key_code_from_u32(key_code)?;
         let ch = char::from_u32(codepoint).ok_or_else(|| {
             ProcessingError::InvalidArgument(format!("invalid codepoint: {codepoint}"))
         })?;
-        input_set_char(Entity::from_bits(surface_id), kc, ch)
+        input_set_char(ch)
     })())
 }
 
@@ -2140,18 +2148,12 @@ pub fn js_key_is_pressed() -> Result<bool, JsValue> {
 
 #[wasm_bindgen(js_name = "keyIsDown")]
 pub fn js_key_is_down(key_code: u32) -> Result<bool, JsValue> {
-    check((|| {
-        let kc = key_code_from_u32(key_code)?;
-        input_key_is_down(kc)
-    })())
+    check((|| input_code_is_down(key_code))())
 }
 
 #[wasm_bindgen(js_name = "keyJustPressed")]
 pub fn js_key_just_pressed(key_code: u32) -> Result<bool, JsValue> {
-    check((|| {
-        let kc = key_code_from_u32(key_code)?;
-        input_key_just_pressed(kc)
-    })())
+    check((|| input_code_just_pressed(key_code))())
 }
 
 #[wasm_bindgen(js_name = "key")]

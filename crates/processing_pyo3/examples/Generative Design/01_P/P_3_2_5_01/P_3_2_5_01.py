@@ -198,11 +198,11 @@ def key_pressed():
         draw_mode += 1
         if draw_mode > 4:
             draw_mode = 1
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         point_density -= 1
         if point_density < 4:
             point_density = 4
-    if key_code == UP:
+    if key_code == UP_ARROW:
         point_density += 1
 
 

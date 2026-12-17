@@ -87,9 +87,9 @@ def key_released():
 
 def key_pressed():
     global falloff, octaves
-    if key_code == UP:
+    if key_code == UP_ARROW:
         falloff += 0.05
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         falloff -= 0.05
     if falloff > 1.0:
         falloff = 1.0

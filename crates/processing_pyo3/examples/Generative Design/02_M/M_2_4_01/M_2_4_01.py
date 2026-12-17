@@ -164,9 +164,9 @@ def key_pressed():
     if key_code == RIGHT_ARROW:
         phi_x += 15
 
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         phi_y -= 15
-    if key_code == UP:
+    if key_code == UP_ARROW:
         phi_y += 15
 
     calculate_lissajous_points()

@@ -2003,11 +2003,13 @@ fn material_key_with_color(
 ) -> MaterialKey {
     match key {
         MaterialKey::Color {
+            transparent,
             background_image,
             uv_transform,
             ..
         } => MaterialKey::Color {
-            transparent: color.alpha() < 1.0,
+            // the style's flag says whether its texture has alpha
+            transparent: (background_image.is_some() && *transparent) || color.alpha() < 1.0,
             background_image: background_image.clone(),
             uv_transform: *uv_transform,
             blend_state,
@@ -2070,7 +2072,7 @@ fn vertex_style(state: &RenderState, uv: Option<Vec2>) -> VertexStyle {
         style.fill.color().unwrap_or(Color::NONE)
     };
     let uv = uv.map(|uv| match (state.texture_mode, texture_size) {
-        (TextureMode::Image, Some(size)) => uv / size,
+        (TextureMode::Image, Some(size)) if size.cmpgt(Vec2::ZERO).all() => uv / size,
         _ => uv,
     });
     VertexStyle {
@@ -2487,15 +2489,8 @@ fn draw_mesh3d(
                 (Some(material), tag)
             }
             style_key => {
-                let textured_translucent = matches!(
-                    style_key,
-                    MaterialKey::Color {
-                        transparent: true,
-                        ..
-                    }
-                );
                 let mut key = material_key_with_color(style_key, color, state.style.blend_state);
-                if draw.translucent || textured_translucent {
+                if draw.translucent {
                     key = key.transparent();
                 }
                 let (key, tag) = instance_fill(key, color, draws.quantize_fill);
@@ -2591,4 +2586,54 @@ fn layer_z(draw_index: u32) -> f32 {
 /// Tiebreak for the blended phase's depth sort
 fn sort_bias(draw_index: u32) -> f32 {
     draw_index as f32 * 1e-6
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn color_key(texture: bool, transparent: bool) -> MaterialKey {
+        MaterialKey::Color {
+            transparent,
+            background_image: texture.then(Handle::default),
+            uv_transform: Affine2::IDENTITY,
+            blend_state: None,
+        }
+    }
+
+    fn is_transparent(key: &MaterialKey) -> bool {
+        matches!(
+            key,
+            MaterialKey::Color {
+                transparent: true,
+                ..
+            }
+        )
+    }
+
+    #[test]
+    fn a_texture_with_alpha_stays_transparent_under_an_opaque_color() {
+        let key = material_key_with_color(&color_key(true, true), Color::WHITE, None);
+        assert!(is_transparent(&key));
+    }
+
+    #[test]
+    fn an_opaque_texture_takes_its_transparency_from_the_color() {
+        let style = color_key(true, false);
+        assert!(!is_transparent(&material_key_with_color(
+            &style,
+            Color::WHITE,
+            None
+        )));
+        let faded = Color::srgba(1.0, 1.0, 1.0, 0.5);
+        assert!(is_transparent(&material_key_with_color(
+            &style, faded, None
+        )));
+    }
+
+    #[test]
+    fn the_flag_means_nothing_without_a_texture() {
+        let key = material_key_with_color(&color_key(false, true), Color::WHITE, None);
+        assert!(!is_transparent(&key));
+    }
 }

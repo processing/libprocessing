@@ -7,14 +7,14 @@ use processing_core::error::{ProcessingError, Result};
 
 macro_rules! key_table {
     ($($code:ident => $key:ident),* $(,)?) => {
-        pub fn key_code_from_u32(code: u32) -> Result<KeyCode> {
+        fn physical_from_u32(code: u32) -> Result<KeyCode> {
             match code {
                 $(c::$code => Ok(KeyCode::$key),)*
                 _ => Err(ProcessingError::InvalidArgument(format!("unknown key code: {code}"))),
             }
         }
 
-        pub fn key_code_to_u32(key: KeyCode) -> Option<u32> {
+        fn physical_to_u32(key: KeyCode) -> Option<u32> {
             match key {
                 $(KeyCode::$key => Some(c::$code),)*
                 _ => None,
@@ -80,8 +80,8 @@ key_table! {
     DELETE => Delete,
     RIGHT_ARROW => ArrowRight,
     LEFT_ARROW => ArrowLeft,
-    DOWN => ArrowDown,
-    UP => ArrowUp,
+    DOWN_ARROW => ArrowDown,
+    UP_ARROW => ArrowUp,
     PAGE_UP => PageUp,
     PAGE_DOWN => PageDown,
     HOME => Home,
@@ -133,13 +133,89 @@ key_table! {
     NUMPAD_ADD => NumpadAdd,
     NUMPAD_ENTER => NumpadEnter,
     NUMPAD_EQUAL => NumpadEqual,
-    SHIFT => ShiftLeft,
-    CONTROL => ControlLeft,
-    ALT => AltLeft,
-    SUPER => SuperLeft,
+    SHIFT_LEFT => ShiftLeft,
+    CONTROL_LEFT => ControlLeft,
+    ALT_LEFT => AltLeft,
+    SUPER_LEFT => SuperLeft,
     SHIFT_RIGHT => ShiftRight,
     CONTROL_RIGHT => ControlRight,
     ALT_RIGHT => AltRight,
     SUPER_RIGHT => SuperRight,
     CONTEXT_MENU => ContextMenu,
+}
+
+/// The two keys an either-side modifier code stands for.
+fn sides(code: u32) -> Option<(KeyCode, KeyCode)> {
+    match code {
+        c::SHIFT => Some((KeyCode::ShiftLeft, KeyCode::ShiftRight)),
+        c::CONTROL => Some((KeyCode::ControlLeft, KeyCode::ControlRight)),
+        c::ALT => Some((KeyCode::AltLeft, KeyCode::AltRight)),
+        c::SUPER => Some((KeyCode::SuperLeft, KeyCode::SuperRight)),
+        _ => None,
+    }
+}
+
+/// The key a host reports as `code`; an either-side modifier code is its left key.
+pub fn key_code_from_u32(code: u32) -> Result<KeyCode> {
+    match sides(code) {
+        Some((left, _)) => Ok(left),
+        None => physical_from_u32(code),
+    }
+}
+
+/// The code a sketch reads for `key`; both sides of a modifier read as its either-side code.
+pub fn key_code_to_u32(key: KeyCode) -> Option<u32> {
+    match key {
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(c::SHIFT),
+        KeyCode::ControlLeft | KeyCode::ControlRight => Some(c::CONTROL),
+        KeyCode::AltLeft | KeyCode::AltRight => Some(c::ALT),
+        KeyCode::SuperLeft | KeyCode::SuperRight => Some(c::SUPER),
+        _ => physical_to_u32(key),
+    }
+}
+
+/// The keys `code` asks about: both sides for an either-side modifier code.
+pub fn keys_from_u32(code: u32) -> Result<(KeyCode, Option<KeyCode>)> {
+    match sides(code) {
+        Some((left, right)) => Ok((left, Some(right))),
+        None => physical_from_u32(code).map(|key| (key, None)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_shift_keys_read_as_shift() {
+        assert_eq!(key_code_to_u32(KeyCode::ShiftLeft), Some(c::SHIFT));
+        assert_eq!(key_code_to_u32(KeyCode::ShiftRight), Some(c::SHIFT));
+        assert_eq!(key_code_to_u32(KeyCode::AltRight), Some(c::ALT));
+    }
+
+    #[test]
+    fn a_side_code_asks_about_one_key_and_shift_about_both() {
+        let both = (KeyCode::ShiftLeft, Some(KeyCode::ShiftRight));
+        assert_eq!(keys_from_u32(c::SHIFT).unwrap(), both);
+        assert_eq!(
+            keys_from_u32(c::SHIFT_RIGHT).unwrap(),
+            (KeyCode::ShiftRight, None)
+        );
+        assert_eq!(
+            keys_from_u32(c::SHIFT_LEFT).unwrap(),
+            (KeyCode::ShiftLeft, None)
+        );
+    }
+
+    #[test]
+    fn hosts_report_each_side_by_its_own_code() {
+        assert_eq!(
+            key_code_from_u32(c::CONTROL_LEFT).unwrap(),
+            KeyCode::ControlLeft
+        );
+        assert_eq!(
+            key_code_from_u32(c::CONTROL_RIGHT).unwrap(),
+            KeyCode::ControlRight
+        );
+    }
 }

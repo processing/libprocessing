@@ -220,9 +220,9 @@ def key_pressed():
         new_shape = None
         background(1.0)
 
-    if key_code == UP:
+    if key_code == UP_ARROW:
         linelength += 2
-    if key_code == DOWN:
+    if key_code == DOWN_ARROW:
         linelength -= 2
     if key_code == LEFT_ARROW:
         joints -= 1
