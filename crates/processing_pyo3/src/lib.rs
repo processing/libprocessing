@@ -3196,7 +3196,7 @@ pub mod processing_py {
     ) -> PyResult<osc::PyOscMessage> {
         osc::send(host, port, address, args)
     }
-    /// Every OSC message received since the last call, oldest first.
+    /// The OSC messages received since the last call, oldest first, from at most 1024 datagrams.
     #[pyfunction]
     fn osc_read() -> PyResult<Vec<osc::PyOscMessage>> {
         osc::read()

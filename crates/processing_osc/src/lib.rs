@@ -25,6 +25,10 @@ pub struct ReceivedOscMessage {
 }
 
 const MAX_DATAGRAM: usize = 65536;
+/// Datagrams taken per read; the rest wait for the next one.
+const MAX_DATAGRAMS_PER_READ: usize = 1024;
+/// Bundles inside bundles, or arrays inside arrays.
+const MAX_NESTING: usize = 32;
 
 #[derive(Resource)]
 struct OscState {
@@ -44,6 +48,58 @@ impl Default for OscState {
     }
 }
 
+/// The OSC string starting at `start`, and where the data after its padding starts. Padding is
+/// measured from the start of the datagram, as the decoder measures it.
+fn string_at(datagram: &[u8], start: usize, end: usize) -> Option<(&[u8], usize)> {
+    let len = datagram.get(start..end)?.iter().position(|&b| b == 0)?;
+    let after = (start + len + 4) & !3;
+    (after <= end).then(|| (&datagram[start..start + len], after))
+}
+
+/// Whether a datagram nests bundles or arrays deeper than `MAX_NESTING`. Checked on the raw
+/// bytes, before decoding builds the nested values.
+fn nests_too_deep(datagram: &[u8]) -> bool {
+    let mut pending = vec![(0, datagram.len(), 0)];
+    while let Some((start, end, depth)) = pending.pop() {
+        if depth > MAX_NESTING {
+            return true;
+        }
+        let Some((name, after)) = string_at(datagram, start, end) else {
+            continue;
+        };
+        if name == b"#bundle" {
+            let mut at = after + 8;
+            while let Some(size) = datagram
+                .get(at..end)
+                .and_then(|rest| rest.first_chunk::<4>())
+            {
+                let element = at + 4;
+                let next = element.saturating_add(u32::from_be_bytes(*size) as usize);
+                if next > end {
+                    break;
+                }
+                pending.push((element, next, depth + 1));
+                at = next;
+            }
+        } else if let Some((tags, _)) = string_at(datagram, after, end) {
+            let mut open = 0usize;
+            for tag in tags {
+                match tag {
+                    b'[' => {
+                        open += 1;
+                        if open > MAX_NESTING {
+                            return true;
+                        }
+                    }
+                    b']' => open = open.saturating_sub(1),
+                    _ => {}
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Add the messages in `packet` to `out`, flattening nested bundles.
 fn unfold(packet: OscPacket, from: SocketAddr, out: &mut Vec<ReceivedOscMessage>) {
     match packet {
@@ -57,11 +113,16 @@ fn unfold(packet: OscPacket, from: SocketAddr, out: &mut Vec<ReceivedOscMessage>
 }
 
 impl OscState {
-    /// Bind the receive socket on all interfaces, replacing any previous one.
-    /// Port 0 picks a free port. Returns the port actually bound.
+    /// Bind the receive socket on all interfaces, replacing any previous one once the new
+    /// one is bound. Port 0 picks a free port. Returns the port actually bound.
     fn listen(&mut self, port: u16) -> Result<u16> {
-        self.receiver = None;
         let failed = |e: std::io::Error| ProcessingError::OscListenFailed(port, e.to_string());
+        if port != 0
+            && let Some(receiver) = &self.receiver
+            && receiver.local_addr().map_err(failed)?.port() == port
+        {
+            return Ok(port);
+        }
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(failed)?;
         // Reads happen once per frame and must never stall the sketch.
         socket.set_nonblocking(true).map_err(failed)?;
@@ -74,14 +135,19 @@ impl OscState {
         self.receiver = None;
     }
 
-    /// Drain every pending packet, unfolding bundles into their messages.
     fn read(&mut self) -> Result<Vec<ReceivedOscMessage>> {
+        self.read_up_to(MAX_DATAGRAMS_PER_READ)
+    }
+
+    /// Take up to `limit` pending datagrams, unfolding bundles into their messages. The rest
+    /// stay queued.
+    fn read_up_to(&mut self, limit: usize) -> Result<Vec<ReceivedOscMessage>> {
         let socket = self
             .receiver
             .as_ref()
             .ok_or(ProcessingError::OscNotListening)?;
         let mut received = Vec::new();
-        loop {
+        for _ in 0..limit {
             let (len, from) = match socket.recv_from(&mut self.buf) {
                 Ok(r) => r,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
@@ -89,6 +155,10 @@ impl OscState {
                 Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
                 Err(e) => return Err(ProcessingError::OscReceiveFailed(e.to_string())),
             };
+            if nests_too_deep(&self.buf[..len]) {
+                warn!("Ignoring OSC packet from {from}: nested more than {MAX_NESTING} deep");
+                continue;
+            }
             match decoder::decode_udp(&self.buf[..len]) {
                 Ok((_, packet)) => unfold(packet, from, &mut received),
                 // One bad packet shouldn't hide the ones queued behind it.
@@ -199,8 +269,8 @@ pub fn osc_stop() -> Result<()> {
     })
 }
 
-/// Every message received since the last call, oldest first.
-/// Messages inside bundles are returned individually.
+/// The messages received since the last call, oldest first, from at most 1024 datagrams; any
+/// more wait for the next call. Messages inside bundles are returned individually.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn osc_read() -> Result<Vec<ReceivedOscMessage>> {
     with_state(|state| state.read())
@@ -313,6 +383,150 @@ mod tests {
         unfold(bundle, from, &mut out);
         let addrs: Vec<_> = out.iter().map(|r| r.message.addr.as_str()).collect();
         assert_eq!(addrs, ["/a", "/b"]);
+    }
+
+    fn nested_bundle(depth: usize) -> Vec<u8> {
+        let mut packet = encoder::encode(&OscPacket::Message(msg("/deep", vec![]))).unwrap();
+        for _ in 0..depth {
+            let mut bundle = b"#bundle\0".to_vec();
+            bundle.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+            bundle.extend((packet.len() as u32).to_be_bytes());
+            bundle.extend(packet);
+            packet = bundle;
+        }
+        packet
+    }
+
+    fn nested_array(depth: usize) -> OscType {
+        let mut value = OscType::Int(1);
+        for _ in 0..depth {
+            value = OscType::Array(OscArray {
+                content: vec![value],
+            });
+        }
+        value
+    }
+
+    #[test]
+    fn deep_nesting_is_found_in_the_bytes() {
+        assert!(!nests_too_deep(&nested_bundle(MAX_NESTING)));
+        assert!(nests_too_deep(&nested_bundle(MAX_NESTING + 1)));
+        assert!(nests_too_deep(&nested_bundle(3000)));
+
+        let encode = |depth| {
+            encoder::encode(&OscPacket::Message(msg("/a", vec![nested_array(depth)]))).unwrap()
+        };
+        assert!(!nests_too_deep(&encode(MAX_NESTING)));
+        assert!(nests_too_deep(&encode(MAX_NESTING + 1)));
+
+        assert!(!nests_too_deep(b""));
+        assert!(!nests_too_deep(b"#bundle\0\0\0"));
+        assert!(!nests_too_deep(&[b'/'; 64]));
+    }
+
+    fn bundle_depth(packet: &OscPacket) -> usize {
+        match packet {
+            OscPacket::Message(_) => 0,
+            OscPacket::Bundle(bundle) => {
+                1 + bundle.content.iter().map(bundle_depth).max().unwrap_or(0)
+            }
+        }
+    }
+
+    /// A bundle whose first element has an odd size, so the nested bundle after it starts off
+    /// the four-byte grid and its tag is padded from the start of the datagram.
+    fn misaligned_bundle(depth: usize) -> Vec<u8> {
+        let mut first = encoder::encode(&OscPacket::Message(msg("/a", vec![]))).unwrap();
+        first.push(0);
+        let inner = nested_bundle(depth);
+
+        let mut nested = b"#bundle\0\0\0\0".to_vec();
+        nested.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+        nested.extend((inner.len() as u32).to_be_bytes());
+        nested.extend(inner);
+
+        let mut packet = b"#bundle\0".to_vec();
+        packet.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+        packet.extend((first.len() as u32).to_be_bytes());
+        packet.extend(first);
+        packet.extend((nested.len() as u32).to_be_bytes());
+        packet.extend(nested);
+        packet
+    }
+
+    #[test]
+    fn nesting_is_found_where_the_decoder_finds_it() {
+        let shallow = misaligned_bundle(2);
+        let (_, decoded) = decoder::decode_udp(&shallow).unwrap();
+        assert_eq!(bundle_depth(&decoded), 4);
+        assert!(!nests_too_deep(&shallow));
+
+        let deep = misaligned_bundle(MAX_NESTING);
+        let (_, decoded) = decoder::decode_udp(&deep).unwrap();
+        assert!(bundle_depth(&decoded) > MAX_NESTING);
+        assert!(nests_too_deep(&deep));
+    }
+
+    #[test]
+    fn deeply_nested_packets_are_dropped() {
+        let mut state = OscState::default();
+        let port = state.listen(0).unwrap();
+        let to = (Ipv4Addr::LOCALHOST, port);
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket.send_to(&nested_bundle(400), to).unwrap();
+        let shallow = encoder::encode(&OscPacket::Message(msg("/shallow", vec![]))).unwrap();
+        socket.send_to(&shallow, to).unwrap();
+        let mut got = read_until(&mut state, 1);
+        std::thread::sleep(Duration::from_millis(50));
+        got.extend(state.read().unwrap());
+        let addrs: Vec<_> = got.iter().map(|r| r.message.addr.as_str()).collect();
+        assert_eq!(addrs, ["/shallow"]);
+    }
+
+    #[test]
+    fn a_read_leaves_what_is_over_its_limit_queued() {
+        let mut state = OscState::default();
+        let port = state.listen(0).unwrap();
+        for n in 0..5 {
+            let args = vec![OscType::Int(n)];
+            state.send("127.0.0.1", port, msg("/n", args)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+
+        let first = state.read_up_to(3).unwrap();
+        let rest = state.read_up_to(3).unwrap();
+        let numbers = |got: &[ReceivedOscMessage]| -> Vec<OscType> {
+            got.iter().map(|r| r.message.args[0].clone()).collect()
+        };
+        assert_eq!(numbers(&first), [0, 1, 2].map(OscType::Int));
+        assert_eq!(numbers(&rest), [3, 4].map(OscType::Int));
+    }
+
+    #[test]
+    fn listening_again_on_the_same_port_keeps_the_socket() {
+        let mut state = OscState::default();
+        let port = state.listen(0).unwrap();
+        state
+            .send("127.0.0.1", port, msg("/queued", vec![]))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(state.listen(port).unwrap(), port);
+        let got = state.read().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].message.addr, "/queued");
+    }
+
+    #[test]
+    fn a_failed_listen_keeps_the_old_socket() {
+        let mut state = OscState::default();
+        let port = state.listen(0).unwrap();
+        let taken = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let taken_port = taken.local_addr().unwrap().port();
+        assert!(state.listen(taken_port).is_err());
+        state
+            .send("127.0.0.1", port, msg("/still", vec![]))
+            .unwrap();
+        assert_eq!(read_until(&mut state, 1).len(), 1);
     }
 
     #[test]

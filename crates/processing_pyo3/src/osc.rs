@@ -1,6 +1,6 @@
 use processing::prelude::*;
 use pyo3::{
-    exceptions::{PyRuntimeError, PyTypeError},
+    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
     types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
@@ -41,9 +41,15 @@ pub fn read() -> PyResult<Vec<PyOscMessage>> {
         .map_err(runtime_err)
 }
 
+const MAX_LIST_NESTING: usize = 32;
+
 /// Python value -> OSC argument. `bool` is checked before `int` because
 /// Python's `True`/`False` are ints too.
 fn to_osc(value: &Bound<'_, PyAny>) -> PyResult<OscType> {
+    to_osc_nested(value, 0)
+}
+
+fn to_osc_nested(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<OscType> {
     Ok(if value.is_none() {
         OscType::Nil
     } else if value.is_instance_of::<PyBool>() {
@@ -59,9 +65,14 @@ fn to_osc(value: &Bound<'_, PyAny>) -> PyResult<OscType> {
     } else if let Ok(b) = value.cast::<PyBytes>() {
         OscType::Blob(b.as_bytes().to_vec())
     } else if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
+        if depth == MAX_LIST_NESTING {
+            return Err(PyValueError::new_err(format!(
+                "can't send lists nested more than {MAX_LIST_NESTING} deep over OSC"
+            )));
+        }
         let content = value
             .try_iter()?
-            .map(|item| to_osc(&item?))
+            .map(|item| to_osc_nested(&item?, depth + 1))
             .collect::<PyResult<Vec<_>>>()?;
         OscType::Array(OscArray { content })
     } else {
