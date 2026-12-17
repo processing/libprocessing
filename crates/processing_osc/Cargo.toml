@@ -11,3 +11,6 @@ rosc = "0.11"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+processing_input = { workspace = true }

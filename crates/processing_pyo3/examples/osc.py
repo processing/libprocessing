@@ -1,4 +1,5 @@
 from processing_py import *
+from processing_py.osc import Osc
 
 # OSC out and in example
 # OSC OUT: moving the mouse sends /mouse x y (0-1). Pressing and releasing the mouse sends /click 1 and 0.
@@ -18,25 +19,26 @@ was_pressed = False
 
 
 def setup():
+    global endpoint
     size(640, 480)
     no_stroke()
-    port = osc_listen(LISTEN_PORT)
-    print(f"listening on port {port}, sending to {SEND_HOST}:{SEND_PORT}")
+    endpoint = Osc(LISTEN_PORT)
+    print(f"listening on port {endpoint.port}, sending to {SEND_HOST}:{SEND_PORT}")
 
 
 def draw():
     global latest_in, latest_out, was_pressed
 
     # OSC IN
-    for msg in osc_read():
+    for msg in endpoint.read():
         latest_in = f"{msg}  from {msg.host}:{msg.port}"
 
     # OSC OUT
     if mouse_x != pmouse_x or mouse_y != pmouse_y:
-        sent = osc_send(SEND_HOST, SEND_PORT, "/mouse", mouse_x / width, mouse_y / height)
+        sent = endpoint.send(SEND_HOST, SEND_PORT, "/mouse", mouse_x / width, mouse_y / height)
         latest_out = f"{sent}  to {sent.host}:{sent.port}"
     if mouse_is_pressed != was_pressed:
-        sent = osc_send(SEND_HOST, SEND_PORT, "/click", 1 if mouse_is_pressed else 0)
+        sent = endpoint.send(SEND_HOST, SEND_PORT, "/click", 1 if mouse_is_pressed else 0)
         latest_out = f"{sent}  to {sent.host}:{sent.port}"
         was_pressed = mouse_is_pressed
 

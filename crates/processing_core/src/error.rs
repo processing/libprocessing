@@ -62,8 +62,8 @@ pub enum ProcessingError {
     MidiConnectionFailed(String),
     #[error("Could not listen for OSC on port {0}: {1}")]
     OscListenFailed(u16, String),
-    #[error("Not listening for OSC; call osc_listen() first")]
-    OscNotListening,
+    #[error("OSC endpoint not found")]
+    OscNotFound,
     #[error("OSC receive failed: {0}")]
     OscReceiveFailed(String),
     #[error("Invalid OSC address {0:?}; addresses look like \"/mouse/x\"")]

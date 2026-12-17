@@ -1,3 +1,4 @@
+use bevy::prelude::Entity;
 use processing::prelude::*;
 use pyo3::{
     exceptions::{PyRuntimeError, PyTypeError, PyValueError},
@@ -10,43 +11,76 @@ fn runtime_err(e: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(format!("{e}"))
 }
 
-pub fn listen(port: u16) -> PyResult<u16> {
-    osc_listen(port).map_err(runtime_err)
-}
-pub fn stop() -> PyResult<()> {
-    osc_stop().map_err(runtime_err)
-}
-pub fn send(
-    host: &str,
-    port: u16,
-    address: &str,
-    args: &Bound<'_, PyTuple>,
-) -> PyResult<PyOscMessage> {
-    let args = args
-        .iter()
-        .map(|a| to_osc(&a))
-        .collect::<PyResult<Vec<_>>>()?;
-    let peer = osc_send(host, port, address, args.clone()).map_err(runtime_err)?;
-    Ok(PyOscMessage {
-        message: OscMessage {
-            addr: address.to_string(),
-            args,
-        },
-        peer,
-    })
-}
-pub fn read() -> PyResult<Vec<PyOscMessage>> {
-    osc_read()
-        .map(|msgs| msgs.into_iter().map(PyOscMessage::from).collect())
-        .map_err(runtime_err)
+#[pyclass(module = "processing_py.osc", unsendable)]
+pub struct Osc {
+    entity: Option<Entity>,
 }
 
-const MAX_LIST_NESTING: usize = 32;
+impl Osc {
+    fn endpoint(&self) -> PyResult<Entity> {
+        self.entity
+            .ok_or_else(|| runtime_err("OSC endpoint is closed"))
+    }
+}
 
-/// Python value -> OSC argument. `bool` is checked before `int` because
-/// Python's `True`/`False` are ints too.
-fn to_osc(value: &Bound<'_, PyAny>) -> PyResult<OscType> {
-    to_osc_nested(value, 0)
+#[pymethods]
+impl Osc {
+    #[new]
+    #[pyo3(signature = (port=0))]
+    fn new(port: u16) -> PyResult<Self> {
+        Ok(Self {
+            entity: Some(osc_create(port).map_err(runtime_err)?),
+        })
+    }
+
+    #[getter]
+    fn port(&self) -> PyResult<u16> {
+        osc_port(self.endpoint()?).map_err(runtime_err)
+    }
+
+    fn stop(&mut self) -> PyResult<()> {
+        if let Some(entity) = self.entity.take() {
+            osc_destroy(entity).map_err(runtime_err)?;
+        }
+        Ok(())
+    }
+
+    #[pyo3(signature = (host, port, address, *args))]
+    fn send(
+        &self,
+        host: &str,
+        port: u16,
+        address: &str,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<PyOscMessage> {
+        let endpoint = self.endpoint()?;
+        let args = args
+            .iter()
+            .map(|a| to_osc_nested(&a, 0))
+            .collect::<PyResult<Vec<_>>>()?;
+        let peer = osc_send(endpoint, host, port, address, args.clone()).map_err(runtime_err)?;
+        Ok(PyOscMessage {
+            message: OscMessage {
+                addr: address.into(),
+                args,
+            },
+            peer,
+        })
+    }
+
+    fn read(&self) -> PyResult<Vec<PyOscMessage>> {
+        osc_read(self.endpoint()?)
+            .map(|messages| messages.into_iter().map(PyOscMessage::from).collect())
+            .map_err(runtime_err)
+    }
+}
+
+impl Drop for Osc {
+    fn drop(&mut self) {
+        if let Some(entity) = self.entity.take() {
+            let _ = osc_destroy(entity);
+        }
+    }
 }
 
 fn to_osc_nested(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<OscType> {
@@ -65,9 +99,9 @@ fn to_osc_nested(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<OscType> {
     } else if let Ok(b) = value.cast::<PyBytes>() {
         OscType::Blob(b.as_bytes().to_vec())
     } else if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
-        if depth == MAX_LIST_NESTING {
+        if depth == OSC_MAX_NESTING {
             return Err(PyValueError::new_err(format!(
-                "can't send lists nested more than {MAX_LIST_NESTING} deep over OSC"
+                "can't send lists nested more than {OSC_MAX_NESTING} deep over OSC"
             )));
         }
         let content = value
@@ -138,14 +172,14 @@ fn type_tag(value: &OscType, out: &mut String) {
     }
 }
 
-/// An OSC message: one returned by `osc_read()`, or the one `osc_send()` just sent.
+/// A message from Osc.read() or Osc.send().
 ///
 /// `address` is the message's address pattern, like `"/mouse"`. `args` are
 /// its arguments as Python values, and `typetag` spells out their OSC types,
 /// one letter each (`"ffs"` is two floats and a string). `host` and `port`
 /// are the other side: who sent it for received messages, where it went for
 /// sent ones. `str(msg)` gives a short readable form like `/mouse 0.5 0.25`.
-#[pyclass(name = "OscMessage", frozen)]
+#[pyclass(name = "OscMessage", module = "processing_py.osc", frozen)]
 pub struct PyOscMessage {
     message: OscMessage,
     peer: SocketAddr,
