@@ -1,3 +1,5 @@
+pub mod serial;
+
 use std::cell::RefCell;
 use std::sync::Once;
 
