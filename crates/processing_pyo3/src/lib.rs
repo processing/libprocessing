@@ -595,10 +595,6 @@ pub mod processing_py {
     #[pymodule_export]
     use super::renderer::RendererInfo;
     #[pymodule_export]
-    use super::serial::Serial;
-    #[pymodule_export]
-    use super::serial::SerialIterator;
-    #[pymodule_export]
     use super::surface::Surface;
 
     #[pymodule_init]
@@ -607,6 +603,14 @@ pub mod processing_py {
             PyModule::import(module.py(), "random")?.call_method1("seed", (0,))?;
         }
         super::constants::register(module)
+    }
+
+    #[pymodule]
+    mod _serial {
+        #[pymodule_export]
+        use crate::serial::Serial;
+        #[pymodule_export]
+        use crate::serial::SerialIterator;
     }
 
     #[pymodule]

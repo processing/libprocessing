@@ -11,6 +11,8 @@ import builtins as _builtins
 import sys as _sys
 from . import processing_py as _native
 
+_sys.modules[f"{__name__}._serial"] = _native._serial
+
 _color = getattr(_native, "color", None)
 if _color is not None:
     _sys.modules[f"{__name__}.color"] = _color

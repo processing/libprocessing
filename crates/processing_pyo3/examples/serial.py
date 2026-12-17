@@ -1,6 +1,7 @@
 """Pass a device name on the command line to display newline-delimited readings."""
 import sys
 from processing_py import *
+from processing_py.serial import Serial
 
 if len(sys.argv) < 2:
     print(Serial.list())
