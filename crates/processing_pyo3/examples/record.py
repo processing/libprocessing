@@ -18,7 +18,7 @@ def draw():
         fill(0.5 + 0.5 * cos(angle), 0.4, 0.5 + 0.5 * sin(angle))
         circle(width / 2 + cos(angle) * 120, height / 2 + sin(angle) * 120, 40)
 
-    if frame_count > SECONDS * 60:
+    if frame_count == SECONDS * 60:
         frames = end_record()
         print("wrote", frames, "frames to record.mp4")
         exit_sketch()

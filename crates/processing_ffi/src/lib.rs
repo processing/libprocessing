@@ -10,6 +10,8 @@ use crate::color::Color;
 mod audio;
 mod color;
 mod error;
+#[cfg(feature = "video")]
+mod video;
 
 thread_local! {
     static PENDING_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
@@ -352,7 +354,12 @@ pub extern "C" fn processing_flush(graphics_id: u64) {
 pub extern "C" fn processing_end_draw(graphics_id: u64) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_end_draw(graphics_entity));
+    error::check(|| {
+        graphics_end_draw(graphics_entity)?;
+        #[cfg(feature = "video")]
+        processing_video::record_capture(graphics_entity)?;
+        Ok(())
+    });
 }
 
 /// Shuts down internal resources with given exit code, but does *not* terminate the process.

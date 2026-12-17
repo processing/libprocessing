@@ -6599,6 +6599,7 @@ dependencies = [
  "cbindgen",
  "half",
  "processing",
+ "processing_video",
 ]
 
 [[package]]
@@ -6644,6 +6645,7 @@ dependencies = [
  "napi-derive",
  "processing",
  "processing_glfw",
+ "processing_video",
 ]
 
 [[package]]
