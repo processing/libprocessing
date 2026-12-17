@@ -1,5 +1,5 @@
 pub mod dmx;
-mod serial;
+pub mod serial;
 
 use std::cell::RefCell;
 use std::sync::Once;

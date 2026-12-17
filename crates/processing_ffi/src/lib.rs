@@ -11,9 +11,9 @@ mod audio;
 mod color;
 mod dmx;
 mod error;
+mod serial;
 #[cfg(feature = "video")]
 mod video;
-mod serial;
 
 thread_local! {
     static PENDING_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
