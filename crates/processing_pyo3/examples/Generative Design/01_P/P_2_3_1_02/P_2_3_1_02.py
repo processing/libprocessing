@@ -52,7 +52,7 @@ click_pos_y = 0
 
 def setup():
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
     cursor(CROSS)
 
@@ -75,7 +75,7 @@ def draw():
         translate(x, y)
         rotate(radians(angle))
         if line_module is not None:
-            shape(line_module, 0, 0, line_module_size, line_module_size)  # GAP: shape(s, x, y, w, h)
+            draw_geometry(line_module, 0, 0, line_module_size, line_module_size)
         else:
             line(0, 0, line_module_size, line_module_size)
         angle = angle + angle_speed
@@ -122,15 +122,15 @@ def key_released():
     if key == "5":
         line_module = None
     if key == "6":
-        line_module = load_shape("data/02.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/02.svg").geometry()
     if key == "7":
-        line_module = load_shape("data/03.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/03.svg").geometry()
     if key == "8":
-        line_module = load_shape("data/04.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/04.svg").geometry()
     if key == "9":
-        line_module = load_shape("data/05.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/05.svg").geometry()
     if line_module is not None:
-        line_module.disable_style()  # GAP: Shape.disable_style()
+        line_module.clear_colors()
 
 
 def key_pressed():

@@ -1136,17 +1136,17 @@ impl Particles {
     }
 
     #[staticmethod]
-    pub fn scatter_surface(geometry: &Geometry) -> PyResult<Compute> {
-        let entity = particles_scatter_create(geometry.entity)
+    pub fn scatter_surface(geometry: Bound<'_, Geometry>) -> PyResult<Compute> {
+        let entity = particles_scatter_create(geometry.borrow().entity)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
+        Ok(Compute::from_entity(entity).reading(geometry.unbind()))
     }
 
     #[staticmethod]
-    pub fn scatter_volume(geometry: &Geometry) -> PyResult<Compute> {
-        let entity = particles_scatter_volume_create(geometry.entity)
+    pub fn scatter_volume(geometry: Bound<'_, Geometry>) -> PyResult<Compute> {
+        let entity = particles_scatter_volume_create(geometry.borrow().entity)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
+        Ok(Compute::from_entity(entity).reading(geometry.unbind()))
     }
 }
 

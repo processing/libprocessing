@@ -50,10 +50,10 @@ debug_mode = False
 def setup():
     global font, grid_resolution_x, grid_resolution_y
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     # size(720, 540)
     cursor(CROSS)
-    font = create_font("sans-serif")  # GAP: create_font() raises "Font not found" for the generic family "sans-serif"
+    font = create_font("sans-serif")
     text_font(font)
     text_size(8)
     text_align(CENTER, CENTER)
@@ -66,7 +66,7 @@ def setup():
 
     # load svg modules
     for i in range(16):
-        modules.append(load_shape("data/" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
+        modules.append(load_svg("data/" + str(i).zfill(2) + ".svg").geometry())
 
 
 def draw():
@@ -120,7 +120,6 @@ def draw_grid():
 
 
 def draw_modules():
-    shape_mode(CENTER)  # GAP: shape_mode()
     for grid_y in range(1, grid_resolution_y - 1):
         for grid_x in range(1, grid_resolution_x - 1):
             # use only active tiles
@@ -137,7 +136,8 @@ def draw_modules():
                 pos_x = tile_size * grid_x - tile_size / 2
                 pos_y = tile_size * grid_y - tile_size / 2
                 # decimal_result is the also the index for the shape array
-                shape(modules[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                fill(255)
+                draw_geometry(modules[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
 
                 if debug_mode:
                     fill(150 / 255)
