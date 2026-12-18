@@ -35,6 +35,17 @@ pub struct GlfwContext {
     windows: Vec<ManagedWindow>,
 }
 
+/// The GPU lets go of each window before GLFW destroys it.
+impl Drop for GlfwContext {
+    fn drop(&mut self) {
+        for window in &mut self.windows {
+            if let Some(surface) = window.surface.take() {
+                let _ = processing_render::surface_close(surface);
+            }
+        }
+    }
+}
+
 /// Per-window state. One `GlfwContext` owns many of these on the shared instance.
 struct ManagedWindow {
     window: PWindow,
