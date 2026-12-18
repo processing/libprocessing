@@ -8,7 +8,7 @@ use bevy_naga_reflect::dynamic_shader::DynamicShader;
 use bevy_naga_reflect::reflect::ParameterCategory;
 
 use crate::access::{Bound, ShaderBindings};
-use crate::compute::{Buffer, Compute, MeshBindingRef};
+use crate::compute::{Buffer, Compute, ElementLayout, FlatView, MeshBindingRef};
 use crate::geometry::{Attribute, Geometry};
 use crate::image::Image as PImage;
 use crate::material::custom::{
@@ -66,6 +66,8 @@ struct Binding {
 pub(crate) struct Assignment {
     bindings: Vec<Binding>,
     fields: Vec<(FieldPath, Box<dyn PartialReflect>)>,
+    /// Scalar arrays may view a typed buffer of wider elements.
+    flat: bool,
 }
 
 impl Assignment {
@@ -75,10 +77,12 @@ impl Assignment {
         name: &str,
         value: &ShaderValue,
         bindable: &Bindable,
+        flat: bool,
     ) -> ProcessingResult<Self> {
         let mut assignment = Self {
             bindings: Vec::new(),
             fields: Vec::new(),
+            flat,
         };
         match value {
             ShaderValue::Buffer(entity) => {
@@ -226,6 +230,7 @@ impl Assignment {
             .buffers
             .get(entity)
             .map_err(|_| ProcessingError::BufferNotFound)?;
+        check_elements(shader, name, buffer.layout, self.flat)?;
         let writes = matches!(category, ParameterCategory::Storage { read_only: false });
         self.bind(
             name,
@@ -298,6 +303,61 @@ fn category(shader: &DynamicShader, name: &str) -> ProcessingResult<ParameterCat
         .ok_or_else(|| ProcessingError::UnknownShaderProperty(name.to_string()))
 }
 
+/// A storage array's element stride, and its component count if it's a scalar or vector.
+fn storage_element(shader: &DynamicShader, name: &str) -> Option<(Option<u32>, u32)> {
+    let reflection = shader.reflection();
+    let parameter = reflection.parameter(name)?;
+    let ty = parameter.ty();
+    let &naga::TypeInner::Array { base, stride, .. } = ty.inner() else {
+        return None;
+    };
+    let components = match reflection.module().types[base].inner {
+        naga::TypeInner::Scalar(_) | naga::TypeInner::Atomic(_) => Some(1),
+        naga::TypeInner::Vector { size, .. } => Some(size as u32),
+        _ => None,
+    };
+    Some((components, stride))
+}
+
+fn wgsl_element(components: u32) -> String {
+    match components {
+        1 => "f32".to_string(),
+        n => format!("vec{n}<f32>"),
+    }
+}
+
+/// Whether the array `name` reads a typed buffer's elements where they are stored.
+fn check_elements(
+    shader: &DynamicShader,
+    name: &str,
+    layout: Option<ElementLayout>,
+    flat: bool,
+) -> ProcessingResult<()> {
+    let Some(layout) = layout else {
+        return Ok(());
+    };
+    let Some((components, stride)) = storage_element(shader, name) else {
+        return Ok(());
+    };
+    let held = layout.components();
+    match components {
+        Some(declared) if declared == held => Ok(()),
+        Some(1) if flat => Ok(()),
+        Some(declared) if held <= 4 => Err(ProcessingError::InvalidArgument(format!(
+            "`{name}` is declared `array<{}>`, but the buffer holds `{}` elements. \
+             Declare it `array<{}>`",
+            wgsl_element(declared),
+            wgsl_element(held),
+            wgsl_element(held),
+        ))),
+        None if stride == layout.stride => Ok(()),
+        _ => Err(ProcessingError::InvalidArgument(format!(
+            "the elements of `{name}` take {stride} bytes each, but the buffer's take {}",
+            layout.stride
+        ))),
+    }
+}
+
 fn unsupported(name: &str, kind: &str) -> ProcessingError {
     ProcessingError::InvalidArgument(format!("property `{name}` can't be bound to {kind} here"))
 }
@@ -324,17 +384,18 @@ fn require_read_only_storage(
 /// Sets a compute or filter parameter, returning whether `entity` is either.
 pub fn set_property(
     InRef((entity, name, value)): InRef<(Entity, String, ShaderValue)>,
-    mut computes: Query<(&mut Compute, &mut ShaderBindings)>,
+    mut computes: Query<(&mut Compute, &mut ShaderBindings, Has<FlatView>)>,
     mut filters: Query<(&mut Filter, &mut ShaderBindings), Without<Compute>>,
     bindable: Bindable,
 ) -> ProcessingResult<bool> {
-    if let Ok((mut compute, mut tracked)) = computes.get_mut(*entity) {
+    if let Ok((mut compute, mut tracked, flat)) = computes.get_mut(*entity) {
         let assignment = Assignment::resolve(
             &mut compute.bypass_change_detection().shader,
             Target::Compute,
             name,
             value,
             &bindable,
+            flat,
         )?;
         assignment.commit_to_compute(&mut compute, &mut tracked);
         return Ok(true);
@@ -346,9 +407,65 @@ pub fn set_property(
             name,
             value,
             &bindable,
+            false,
         )?;
         assignment.commit_to_shader(&mut filter.shader, &mut tracked);
         return Ok(true);
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shader(arrays: &str) -> DynamicShader {
+        let source = format!(
+            "struct Pair {{ a: f32, b: f32, c: f32 }}
+            {arrays}
+            @compute @workgroup_size(1) fn main() {{ _ = arrayLength(&position); }}"
+        );
+        DynamicShader::new(naga::front::wgsl::parse_str(&source).unwrap()).unwrap()
+    }
+
+    const FLAT: &str = "@group(0) @binding(0) var<storage, read> position: array<f32>;";
+    const VEC3: &str = "@group(0) @binding(0) var<storage, read> position: array<vec3<f32>>;";
+    const STRUCT: &str = "@group(0) @binding(0) var<storage, read> position: array<Pair>;";
+
+    #[test]
+    fn a_vector_column_binds_to_a_vector_array() {
+        let layout = Some(ElementLayout::of(3));
+        assert!(check_elements(&shader(VEC3), "position", layout, false).is_ok());
+    }
+
+    #[test]
+    fn a_vector_column_does_not_bind_to_a_scalar_array() {
+        let layout = Some(ElementLayout::of(3));
+        let error = check_elements(&shader(FLAT), "position", layout, false).unwrap_err();
+        assert!(error.to_string().contains("array<vec3<f32>>"), "{error}");
+    }
+
+    #[test]
+    fn a_flat_kernel_views_a_vector_column() {
+        let layout = Some(ElementLayout::of(3));
+        assert!(check_elements(&shader(FLAT), "position", layout, true).is_ok());
+    }
+
+    #[test]
+    fn a_scalar_column_does_not_bind_to_a_vector_array() {
+        let layout = Some(ElementLayout::of(1));
+        assert!(check_elements(&shader(VEC3), "position", layout, true).is_err());
+    }
+
+    #[test]
+    fn a_struct_array_needs_the_same_stride() {
+        let layout = Some(ElementLayout::of(3));
+        assert!(check_elements(&shader(STRUCT), "position", layout, false).is_err());
+    }
+
+    #[test]
+    fn raw_bytes_bind_to_anything() {
+        assert!(check_elements(&shader(VEC3), "position", None, false).is_ok());
+        assert!(check_elements(&shader(FLAT), "position", None, false).is_ok());
+    }
 }

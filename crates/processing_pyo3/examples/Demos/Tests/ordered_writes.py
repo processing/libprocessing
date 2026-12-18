@@ -21,8 +21,8 @@ def setup():
     c = create_particles(N * N, attributes=[Attribute.position()])
     q = create_graphics(4, 4)
     copy = create_compute(create_shader("""
-@group(0) @binding(0) var<storage, read> source: array<f32>;
-@group(0) @binding(1) var<storage, read_write> destination: array<f32>;
+@group(0) @binding(0) var<storage, read> source: array<vec3<f32>>;
+@group(0) @binding(1) var<storage, read_write> destination: array<vec3<f32>>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -44,7 +44,7 @@ def draw():
     a.buffer("position").write(grid(150.0, 150.0))
     particles(a)
     a.buffer("position").write(grid(450.0, 150.0))
-    copy.dispatch((N * N * 3 + 63) // 64, 1, 1)
+    copy.dispatch((N * N + 63) // 64, 1, 1)
     a.buffer("position").write(grid(150.0, 450.0))
     particles(b)
     particles(a)

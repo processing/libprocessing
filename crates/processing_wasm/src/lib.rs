@@ -1841,6 +1841,11 @@ pub fn js_buffer_create(size: u64) -> Result<u64, JsValue> {
     check(buffer_create(size)).map(|e| e.to_bits())
 }
 
+#[wasm_bindgen(js_name = "bufferCreateVectors")]
+pub fn js_buffer_create_vectors(components: u32, count: u64) -> Result<u64, JsValue> {
+    check(buffer_create_vectors(components, count)).map(|e| e.to_bits())
+}
+
 #[wasm_bindgen(js_name = "bufferCreateWithData")]
 pub fn js_buffer_create_with_data(data: &[u8]) -> Result<u64, JsValue> {
     check(buffer_create_with_data(data.to_vec())).map(|e| e.to_bits())

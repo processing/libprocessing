@@ -5,8 +5,8 @@ struct Params {
     _pad1: f32,
 }
 
-@group(0) @binding(0) var<storage, read> velocity: array<f32>;
-@group(0) @binding(1) var<storage, read_write> rotation: array<f32>;
+@group(0) @binding(0) var<storage, read> velocity: array<vec3<f32>>;
+@group(0) @binding(1) var<storage, read_write> rotation: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> params: Params;
 
 fn quat_from_to(src: vec3<f32>, dst: vec3<f32>) -> vec4<f32> {
@@ -63,22 +63,13 @@ fn mat3_to_quat(m: mat3x3<f32>) -> vec4<f32> {
     );
 }
 
-fn write_quat(i: u32, q: vec4<f32>) {
-    let ri = i * 4u;
-    rotation[ri]      = q.x;
-    rotation[ri + 1u] = q.y;
-    rotation[ri + 2u] = q.z;
-    rotation[ri + 3u] = q.w;
-}
-
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let count = arrayLength(&velocity) / 3u;
+    let count = arrayLength(&velocity);
     if i >= count { return; }
 
-    let pi = i * 3u;
-    let v = vec3<f32>(velocity[pi], velocity[pi + 1u], velocity[pi + 2u]);
+    let v = velocity[i];
     let v_len2 = dot(v, v);
     if v_len2 < 0.000001 { return; }
     let vel_dir = v * inverseSqrt(v_len2);
@@ -89,7 +80,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let up_param_len2 = dot(params.up, params.up);
     if up_param_len2 < 0.000001 {
-        write_quat(i, quat_from_to(fwd, vel_dir));
+        rotation[i] = quat_from_to(fwd, vel_dir);
         return;
     }
 
@@ -98,7 +89,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var up_target = params.up - dot(params.up, vel_dir) * vel_dir;
     let up_target_len2 = dot(up_target, up_target);
     if up_local_len2 < 0.000001 || up_target_len2 < 0.000001 {
-        write_quat(i, quat_from_to(fwd, vel_dir));
+        rotation[i] = quat_from_to(fwd, vel_dir);
         return;
     }
     up_local = up_local * inverseSqrt(up_local_len2);
@@ -111,5 +102,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let target_col = mat3x3<f32>(vel_dir, up_target, right_target);
     let r = target_col * transpose(local_col);
 
-    write_quat(i, mat3_to_quat(r));
+    rotation[i] = mat3_to_quat(r);
 }

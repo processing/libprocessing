@@ -39,8 +39,8 @@ struct Params {
 @group(0) @binding(4) var<storage, read_write> anchor_normal:   array<f32>;
 @group(0) @binding(5) var<storage, read_write> trail_len_buf:   array<u32>;
 @group(0) @binding(6) var<storage, read_write> trail_head_buf:  array<u32>;
-@group(0) @binding(7) var<storage, read_write> position:        array<f32>;
-@group(0) @binding(8) var<storage, read_write> scale:           array<f32>;
+@group(0) @binding(7) var<storage, read_write> position:        array<vec3<f32>>;
+@group(0) @binding(8) var<storage, read_write> scale:           array<vec3<f32>>;
 @group(0) @binding(9) var<storage, read_write> life:            array<f32>;
 @group(0) @binding(10) var<uniform>            params:          Params;
 
@@ -164,12 +164,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let base = i * params.trail_len_max;
         for (var k = 0u; k < params.trail_len_max; k = k + 1u) {
             let s = base + k;
-            position[s * 3u + 0u] = hp.x;
-            position[s * 3u + 1u] = hp.y;
-            position[s * 3u + 2u] = hp.z;
-            scale[s * 3u + 0u] = 1.0;
-            scale[s * 3u + 1u] = 1.0;
-            scale[s * 3u + 2u] = 1.0;
+            position[s] = hp;
+            scale[s] = vec3<f32>(1.0);
             if k < len_i {
                 life[s] = 1.0;
             } else {
@@ -199,12 +195,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         trail_head_buf[i] = head_slot;
 
         let trail_slot = i * params.trail_len_max + head_slot;
-        position[trail_slot * 3u + 0u] = hp.x;
-        position[trail_slot * 3u + 1u] = hp.y;
-        position[trail_slot * 3u + 2u] = hp.z;
-        scale[trail_slot * 3u + 0u] = 1.0;
-        scale[trail_slot * 3u + 1u] = 1.0;
-        scale[trail_slot * 3u + 2u] = 1.0;
+        position[trail_slot] = hp;
+        scale[trail_slot] = vec3<f32>(1.0);
         life[trail_slot] = 1.0;
     }
 }
@@ -217,7 +209,7 @@ struct Params {
     base_count: u32,
     trail_len_max: u32,
 }
-@group(0) @binding(0) var<storage, read_write> color:          array<f32>;
+@group(0) @binding(0) var<storage, read_write> color:          array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read>       trail_len_buf:  array<u32>;
 @group(0) @binding(2) var<storage, read>       trail_head_buf: array<u32>;
 @group(0) @binding(3) var<uniform>             params:         Params;
@@ -248,10 +240,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let head_c = vec3<f32>(0.2, 0.8, 1.0) * 25.0;
     let tail_c = vec3<f32>(1.0, 0.35, 0.45) * 55.0;
     let c = mix(head_c, tail_c, t);
-    color[s * 4u + 0u] = c.x;
-    color[s * 4u + 1u] = c.y;
-    color[s * 4u + 2u] = c.z;
-    color[s * 4u + 3u] = 1.0;
+    color[s] = vec4<f32>(c, 1.0);
 }
 "#;
 

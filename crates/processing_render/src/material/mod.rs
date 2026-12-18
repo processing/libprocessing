@@ -150,6 +150,7 @@ pub fn set_property(
             &name,
             &value,
             &bindable,
+            false,
         )?;
         assignment.commit_to_shader(&mut mat.shader, &mut tracked);
         return Ok(());

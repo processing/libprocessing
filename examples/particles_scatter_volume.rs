@@ -9,7 +9,7 @@ use processing_render::render::command::DrawCommand;
 const AGE_SHADER: &str = r#"
 struct Params { dt: f32, ttl: f32, _pad0: f32, _pad1: f32 }
 
-@group(0) @binding(0) var<storage, read_write> scale: array<f32>;
+@group(0) @binding(0) var<storage, read_write> scale: array<vec3<f32>>;
 @group(0) @binding(1) var<storage, read_write> age:   array<f32>;
 @group(0) @binding(2) var<storage, read_write> life:  array<f32>;
 @group(0) @binding(3) var<uniform>             params: Params;
@@ -26,9 +26,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rise = clamp(t / 0.05, 0.0, 1.0);
     let fall = clamp((1.0 - t) / 0.6, 0.0, 1.0);
     let s = rise * fall;
-    scale[i * 3u + 0u] = s;
-    scale[i * 3u + 1u] = s;
-    scale[i * 3u + 2u] = s;
+    scale[i] = vec3<f32>(s);
 
     if age[i] > params.ttl { life[i] = 0.0; }
 }

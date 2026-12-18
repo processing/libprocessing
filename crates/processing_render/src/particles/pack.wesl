@@ -11,11 +11,11 @@ struct PackParams {
 }
 
 @group(0) @binding(0) var<storage, read_write> instances: array<GpuMeshInstance>;
-@group(0) @binding(1) var<storage, read> position: array<f32>;
+@group(0) @binding(1) var<storage, read> position: array<vec3<f32>>;
 @if(HAS_ROTATION)
-@group(0) @binding(2) var<storage, read> rotation: array<f32>;
+@group(0) @binding(2) var<storage, read> rotation: array<vec4<f32>>;
 @if(HAS_SCALE)
-@group(0) @binding(3) var<storage, read> scale: array<f32>;
+@group(0) @binding(3) var<storage, read> scale: array<vec3<f32>>;
 @if(HAS_LIFE)
 @group(0) @binding(4) var<storage, read> life: array<f32>;
 @group(0) @binding(5) var<uniform> params: PackParams;
@@ -40,11 +40,7 @@ fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let slot = i;
 
-    let pos = vec3<f32>(
-        position[i * 3u + 0u],
-        position[i * 3u + 1u],
-        position[i * 3u + 2u],
-    );
+    let pos = position[i];
 
     var basis = mat3x3<f32>(
         vec3<f32>(1.0, 0.0, 0.0),
@@ -52,17 +48,12 @@ fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
         vec3<f32>(0.0, 0.0, 1.0),
     );
     @if(HAS_ROTATION) {
-        basis = quat_to_basis(vec4<f32>(
-            rotation[i * 4u + 0u],
-            rotation[i * 4u + 1u],
-            rotation[i * 4u + 2u],
-            rotation[i * 4u + 3u],
-        ));
+        basis = quat_to_basis(rotation[i]);
     }
 
     var s = vec3<f32>(1.0, 1.0, 1.0);
     @if(HAS_SCALE) {
-        s = vec3<f32>(scale[i * 3u + 0u], scale[i * 3u + 1u], scale[i * 3u + 2u]);
+        s = scale[i];
     }
 
     let c0 = basis[0] * s.x;

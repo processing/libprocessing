@@ -2366,12 +2366,19 @@ fn material_set_particles_buffer(
 
     app_mut(|app| {
         access::edit_material(app, entity)?;
-        let buffer_handle = app
+        let buffer = app
             .world()
             .get::<compute::Buffer>(buffer_entity)
-            .ok_or(error::ProcessingError::BufferNotFound)?
-            .handle
-            .clone();
+            .ok_or(error::ProcessingError::BufferNotFound)?;
+        if let Some(layout) = buffer.layout
+            && layout.components() != 4
+        {
+            return Err(error::ProcessingError::InvalidArgument(format!(
+                "particle colors are `vec4<f32>`, but the buffer holds {}-component elements",
+                layout.components()
+            )));
+        }
+        let buffer_handle = buffer.handle.clone();
         let untyped = app
             .world()
             .get::<MaterialHandle>(entity)
@@ -2797,10 +2804,32 @@ pub fn gltf_light(gltf_entity: Entity, index: usize) -> error::Result<Entity> {
 }
 
 pub fn buffer_create(size: u64) -> error::Result<Entity> {
+    buffer_create_stored(size, None)
+}
+
+/// A zeroed buffer of `count` elements.
+pub fn buffer_create_elements(layout: compute::ElementLayout, count: u64) -> error::Result<Entity> {
+    buffer_create_stored(count * layout.stride as u64, Some(layout))
+}
+
+/// A zeroed buffer of `count` scalars or vectors of `components` floats or integers.
+pub fn buffer_create_vectors(components: u32, count: u64) -> error::Result<Entity> {
+    if !(1..=4).contains(&components) {
+        return Err(error::ProcessingError::InvalidArgument(format!(
+            "buffer elements have 1 to 4 components, got {components}"
+        )));
+    }
+    buffer_create_elements(compute::ElementLayout::of(components), count)
+}
+
+fn buffer_create_stored(
+    size: u64,
+    layout: Option<compute::ElementLayout>,
+) -> error::Result<Entity> {
     app_mut(|app| {
         let entity = app
             .world_mut()
-            .run_system_cached_with(compute::create_buffer, size)
+            .run_system_cached_with(compute::create_buffer, (size, layout))
             .unwrap();
         crate::graphics::pump(app);
         Ok(entity)
@@ -2822,23 +2851,83 @@ pub fn buffer_create_with_usage(
 }
 
 pub fn buffer_create_with_data(data: Vec<u8>) -> error::Result<Entity> {
+    buffer_create_with_stored(data, None)
+}
+
+/// A buffer holding the tightly packed elements in `data`.
+pub fn buffer_create_with_elements(
+    layout: compute::ElementLayout,
+    data: Vec<u8>,
+) -> error::Result<Entity> {
+    if !(data.len() as u64).is_multiple_of(layout.size as u64) {
+        return Err(error::ProcessingError::InvalidArgument(format!(
+            "{} bytes is not a whole number of {}-byte elements",
+            data.len(),
+            layout.size
+        )));
+    }
+    buffer_create_with_stored(layout.pad(&data), Some(layout))
+}
+
+fn buffer_create_with_stored(
+    data: Vec<u8>,
+    layout: Option<compute::ElementLayout>,
+) -> error::Result<Entity> {
     app_mut(|app| {
         let entity = app
             .world_mut()
-            .run_system_cached_with(compute::create_buffer_with_data, data)
+            .run_system_cached_with(compute::create_buffer_with_data, (data, layout))
             .unwrap();
         crate::graphics::pump(app);
         Ok(entity)
     })
 }
 
+/// Bytes of data in the buffer, without element spacing.
 pub fn buffer_size(entity: Entity) -> error::Result<u64> {
     app_mut(|app| {
         Ok(app
             .world()
             .get::<compute::Buffer>(entity)
             .ok_or(error::ProcessingError::BufferNotFound)?
-            .size)
+            .data_size())
+    })
+}
+
+pub fn buffer_layout(entity: Entity) -> error::Result<Option<compute::ElementLayout>> {
+    app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<compute::Buffer>(entity)
+            .ok_or(error::ProcessingError::BufferNotFound)?
+            .layout)
+    })
+}
+
+/// Gives a buffer of raw bytes an element layout; its bytes become stored elements.
+pub fn buffer_set_layout(entity: Entity, layout: compute::ElementLayout) -> error::Result<()> {
+    app_mut(|app| {
+        let mut buffer = app
+            .world_mut()
+            .get_mut::<compute::Buffer>(entity)
+            .ok_or(error::ProcessingError::BufferNotFound)?;
+        match buffer.layout {
+            Some(existing) if existing == layout => Ok(()),
+            Some(existing) => Err(error::ProcessingError::InvalidArgument(format!(
+                "the buffer holds {}-byte elements, not {}-byte ones",
+                existing.size, layout.size
+            ))),
+            None if !buffer.size.is_multiple_of(layout.stride as u64) => {
+                Err(error::ProcessingError::InvalidArgument(format!(
+                    "a {}-byte buffer can't hold these elements, which take {} bytes each",
+                    buffer.size, layout.stride
+                )))
+            }
+            None => {
+                buffer.layout = Some(layout);
+                Ok(())
+            }
+        }
     })
 }
 
@@ -2910,13 +2999,11 @@ fn buffer_write_range(
     exact_size: bool,
 ) -> error::Result<()> {
     app_mut(|app| {
-        let (handle, size) = {
-            let buf = app
-                .world()
-                .get::<compute::Buffer>(entity)
-                .ok_or(error::ProcessingError::BufferNotFound)?;
-            (buf.handle.clone(), buf.size)
-        };
+        let buf = app
+            .world()
+            .get::<compute::Buffer>(entity)
+            .ok_or(error::ProcessingError::BufferNotFound)?;
+        let (handle, size, layout) = (buf.handle.clone(), buf.data_size(), buf.layout);
         let end = offset.checked_add(data.len() as u64).ok_or_else(|| {
             error::ProcessingError::InvalidArgument("offset + len overflow".to_string())
         })?;
@@ -2933,6 +3020,11 @@ fn buffer_write_range(
                 data.len()
             )));
         }
+        let (offset, _) = buf.stored_range(offset, data.len() as u64)?;
+        let data = match layout {
+            Some(layout) => layout.pad(&data),
+            None => data,
+        };
         compute::write(
             app,
             entity,
@@ -2956,11 +3048,11 @@ pub fn buffer_read(entity: Entity) -> error::Result<Vec<u8>> {
 
 fn buffer_read_range(entity: Entity, offset: u64, len: u64) -> error::Result<Vec<u8>> {
     app_mut(|app| {
-        let size = app
+        let buf = app
             .world()
             .get::<compute::Buffer>(entity)
-            .ok_or(error::ProcessingError::BufferNotFound)?
-            .size;
+            .ok_or(error::ProcessingError::BufferNotFound)?;
+        let (size, layout) = (buf.data_size(), buf.layout);
         let end = offset.checked_add(len).ok_or_else(|| {
             error::ProcessingError::InvalidArgument("offset + len overflow".to_string())
         })?;
@@ -2969,6 +3061,7 @@ fn buffer_read_range(entity: Entity, offset: u64, len: u64) -> error::Result<Vec
                 "buffer read out of bounds: offset {offset} + len {len} > size {size}"
             )));
         }
+        let (offset, len) = buf.stored_range(offset, len)?;
         ensure_buffer_synced(app, entity)?;
         let handle = app
             .world()
@@ -2983,7 +3076,11 @@ fn buffer_read_range(entity: Entity, offset: u64, len: u64) -> error::Result<Vec
             .get(&handle)
             .and_then(compute::shader_buffer_bytes)
             .ok_or(error::ProcessingError::BufferNotFound)?;
-        Ok(data[offset as usize..(offset + len) as usize].to_vec())
+        let stored = &data[offset as usize..(offset + len) as usize];
+        Ok(match layout {
+            Some(layout) => layout.unpad(stored),
+            None => stored.to_vec(),
+        })
     })
 }
 

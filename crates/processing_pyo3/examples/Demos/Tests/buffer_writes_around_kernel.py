@@ -12,11 +12,11 @@ def setup():
     p = create_particles(3, attributes=[Attribute.position()])
     position = p.buffer("position")
     drop = create_compute(create_shader("""
-@group(0) @binding(0) var<storage, read_write> position: array<f32>;
+@group(0) @binding(0) var<storage, read_write> position: array<vec3<f32>>;
 
 @compute @workgroup_size(1)
 fn main() {
-    position[4] = 150.0;
+    position[1].y = 150.0;
 }
 """))
 

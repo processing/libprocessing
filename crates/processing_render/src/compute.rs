@@ -50,15 +50,138 @@ impl Plugin for ComputePlugin {
     }
 }
 
+/// One buffer element: `size` bytes of data every `stride` bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ElementLayout {
+    pub size: u32,
+    pub stride: u32,
+}
+
+impl ElementLayout {
+    /// `components` 4-byte scalars, spaced as WGSL spaces them in an array.
+    pub fn of(components: u32) -> Self {
+        let size = components * 4;
+        Self {
+            size,
+            stride: if components == 3 { 16 } else { size },
+        }
+    }
+
+    pub fn components(self) -> u32 {
+        self.size / 4
+    }
+
+    pub fn padded(self) -> bool {
+        self.stride != self.size
+    }
+
+    /// Tight elements spaced out to the stride.
+    pub fn pad(self, tight: &[u8]) -> Vec<u8> {
+        if !self.padded() {
+            return tight.to_vec();
+        }
+        let (size, stride) = (self.size as usize, self.stride as usize);
+        let mut stored = vec![0u8; tight.len() / size * stride];
+        for (element, slot) in tight
+            .chunks_exact(size)
+            .zip(stored.chunks_exact_mut(stride))
+        {
+            slot[..size].copy_from_slice(element);
+        }
+        stored
+    }
+
+    /// The stored bytes holding `len` data bytes at `offset`.
+    pub fn stored_range(self, offset: u64, len: u64) -> ProcessingResult<(u64, u64)> {
+        if !self.padded() {
+            return Ok((offset, len));
+        }
+        let size = self.size as u64;
+        if !offset.is_multiple_of(size) || !len.is_multiple_of(size) {
+            return Err(ProcessingError::InvalidArgument(format!(
+                "offset {offset} and length {len} must cover whole {size}-byte elements"
+            )));
+        }
+        let stride = self.stride as u64;
+        Ok((offset / size * stride, len / size * stride))
+    }
+
+    /// Stored elements with the spacing removed.
+    pub fn unpad(self, stored: &[u8]) -> Vec<u8> {
+        if !self.padded() {
+            return stored.to_vec();
+        }
+        let (size, stride) = (self.size as usize, self.stride as usize);
+        stored
+            .chunks_exact(stride)
+            .flat_map(|slot| &slot[..size])
+            .copied()
+            .collect()
+    }
+}
+
+/// A kernel whose scalar arrays index typed buffers by their stride.
+#[derive(Component)]
+pub struct FlatView;
+
 #[derive(Component)]
 #[component(on_insert = access::own_buffer, on_discard = access::disown_buffer)]
 pub struct Buffer {
     pub handle: Handle<ShaderBuffer>,
     pub readback_buffer: WgpuBuffer,
+    /// Bytes in storage.
     pub size: u64,
+    /// `None` for a buffer of raw bytes.
+    pub layout: Option<ElementLayout>,
     pub(crate) synced: bool,
     /// Bytes written to the CPU copy and not yet to the GPU.
     pub(crate) pending: Option<(u64, u64)>,
+}
+
+impl Buffer {
+    /// Bytes of data, without element spacing.
+    pub fn data_size(&self) -> u64 {
+        match self.layout {
+            Some(layout) => self.size / layout.stride as u64 * layout.size as u64,
+            None => self.size,
+        }
+    }
+
+    /// The stored bytes holding `len` data bytes at `offset`.
+    pub fn stored_range(&self, offset: u64, len: u64) -> ProcessingResult<(u64, u64)> {
+        match self.layout {
+            Some(layout) => layout.stored_range(offset, len),
+            None => Ok((offset, len)),
+        }
+    }
+}
+
+/// Lets the scalar arrays of `compute` view typed buffers of wider elements.
+pub(crate) fn view_flat(compute: Entity) -> ProcessingResult<()> {
+    processing_core::app_mut(|app| {
+        app.world_mut().entity_mut(compute).insert(FlatView);
+        Ok(())
+    })
+}
+
+/// The floats of data per element of `buffer` and the floats from one element to the next.
+pub(crate) fn float_spacing(buffer: Entity) -> ProcessingResult<(u32, u32)> {
+    Ok(match crate::buffer_layout(buffer)? {
+        Some(layout) => (layout.components(), layout.stride / 4),
+        None => (1, 1),
+    })
+}
+
+/// The floats from one `components`-wide element of `buffer` to the next.
+pub(crate) fn float_stride(buffer: Entity, components: u32) -> ProcessingResult<u32> {
+    match crate::buffer_layout(buffer)? {
+        None => Ok(components),
+        Some(layout) if layout.components() == components => Ok(layout.stride / 4),
+        Some(layout) => Err(ProcessingError::InvalidArgument(format!(
+            "the buffer holds {}-component elements, not {components}-component ones",
+            layout.components()
+        ))),
+    }
 }
 
 /// Buffers with CPU writes waiting to go to the GPU.
@@ -189,7 +312,7 @@ fn readback_buffer(device: &RenderDevice, size: u64) -> WgpuBuffer {
 }
 
 pub fn create_buffer(
-    In(size): In<u64>,
+    In((size, layout)): In<(u64, Option<ElementLayout>)>,
     mut commands: Commands,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     render_device: Res<RenderDevice>,
@@ -203,6 +326,7 @@ pub fn create_buffer(
             handle,
             readback_buffer: readback_buffer(&render_device, size),
             size,
+            layout,
             synced: true,
             pending: None,
         })
@@ -223,6 +347,7 @@ pub fn create_buffer_with_usage(
             handle,
             readback_buffer: readback_buffer(&render_device, size),
             size,
+            layout: None,
             synced: true,
             pending: None,
         })
@@ -230,7 +355,7 @@ pub fn create_buffer_with_usage(
 }
 
 pub fn create_buffer_with_data(
-    In(data): In<Vec<u8>>,
+    In((data, layout)): In<(Vec<u8>, Option<ElementLayout>)>,
     mut commands: Commands,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     render_device: Res<RenderDevice>,
@@ -242,6 +367,7 @@ pub fn create_buffer_with_data(
             handle,
             readback_buffer: readback_buffer(&render_device, size),
             size,
+            layout,
             synced: true,
             pending: None,
         })
@@ -867,4 +993,46 @@ pub fn resolve_mesh_bindings(
         out.push((name.clone(), resolved));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn floats(values: &[f32]) -> Vec<u8> {
+        values.iter().flat_map(|f| f.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn three_components_take_four() {
+        assert_eq!(ElementLayout::of(1).stride, 4);
+        assert_eq!(ElementLayout::of(2).stride, 8);
+        assert_eq!(ElementLayout::of(3).stride, 16);
+        assert_eq!(ElementLayout::of(4).stride, 16);
+    }
+
+    #[test]
+    fn padding_round_trips() {
+        let layout = ElementLayout::of(3);
+        let tight = floats(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let stored = layout.pad(&tight);
+        assert_eq!(stored, floats(&[1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0]));
+        assert_eq!(layout.unpad(&stored), tight);
+    }
+
+    #[test]
+    fn unpadded_elements_are_stored_as_given() {
+        let layout = ElementLayout::of(2);
+        let tight = floats(&[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(layout.pad(&tight), tight);
+        assert_eq!(layout.stored_range(8, 8).unwrap(), (8, 8));
+    }
+
+    #[test]
+    fn ranges_move_to_where_elements_are_stored() {
+        let layout = ElementLayout::of(3);
+        assert_eq!(layout.stored_range(24, 12).unwrap(), (32, 16));
+        assert!(layout.stored_range(4, 12).is_err());
+        assert!(layout.stored_range(12, 8).is_err());
+    }
 }

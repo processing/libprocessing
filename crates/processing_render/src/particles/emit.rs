@@ -16,6 +16,8 @@ use crate::{buffer_write_element, compute_create, compute_dispatch, compute_set,
 use bevy_naga_reflect::reflect::ParameterCategory;
 
 const WORKGROUP_SIZE: u32 = 64;
+/// The neighbor kernels' count operation.
+const OP_COUNT: u32 = 2;
 
 /// Creates every column `compute_entity` reads or writes that the system doesn't have yet.
 fn ensure_columns(particles_entity: Entity, compute_entity: Entity) -> error::Result<()> {
@@ -248,6 +250,7 @@ fn neighbor_compute() -> error::Result<Entity> {
     }
     let shader = shader_load("embedded://processing_render/particles/kernels/neighbor.wgsl")?;
     let entity = compute_create(shader)?;
+    crate::compute::view_flat(entity)?;
     *guard = Some(entity);
     Ok(entity)
 }
@@ -294,6 +297,12 @@ pub fn particles_gather(
     compute_set(neighbor, "op", ShaderValue::UInt(op))?;
     compute_set(neighbor, "falloff_mode", ShaderValue::UInt(falloff_mode))?;
     compute_set(neighbor, "components", ShaderValue::UInt(components))?;
+    // a count reads no `source`, and its `out` is one float per particle
+    let stride = match op {
+        OP_COUNT => 1,
+        _ => crate::compute::float_stride(source, components)?,
+    };
+    compute_set(neighbor, "stride", ShaderValue::UInt(stride))?;
 
     compute_dispatch(neighbor, capacity.div_ceil(WORKGROUP_SIZE), 1, 1)
 }

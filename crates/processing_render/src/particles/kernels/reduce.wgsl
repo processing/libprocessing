@@ -1,6 +1,10 @@
 struct Params {
     mode: u32,
+    // floats of data in `input`
     count: u32,
+    // `input` holds `components` floats in every `stride`
+    components: u32,
+    stride: u32,
 }
 
 const BLOCK: u32 = 256u;
@@ -31,7 +35,7 @@ fn main(
 ) {
     var v = ident(params.mode);
     if gid.x < params.count {
-        v = input[gid.x];
+        v = input[gid.x / params.components * params.stride + gid.x % params.components];
     }
     sdata[lid.x] = v;
     workgroupBarrier();
