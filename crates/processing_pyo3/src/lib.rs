@@ -29,6 +29,8 @@ mod renderer;
 pub(crate) mod shader;
 mod surface;
 mod time;
+#[cfg(feature = "video")]
+mod video;
 #[cfg(feature = "webcam")]
 mod webcam;
 
@@ -746,6 +748,10 @@ pub mod processing_py {
     #[cfg(feature = "webcam")]
     #[pymodule_export]
     use super::webcam::Webcam;
+
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    use super::video::{Recorder, Video};
 
     #[pyfunction]
     #[pyo3(pass_module)]
@@ -3115,6 +3121,55 @@ pub mod processing_py {
     #[pyo3(pass_module)]
     fn draw_tetrahedron(module: &Bound<'_, PyModule>, radius: f32) -> PyResult<()> {
         graphics!(module).draw_tetrahedron(radius)
+    }
+
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    fn create_video(path: &str) -> PyResult<video::Video> {
+        video::Video::new(path)
+    }
+
+    /// Opens a video file that frames are added to with `add_frame()`.
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    #[pyo3(signature = (path, *, fps=None, codec=video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
+    fn create_recorder(
+        path: &str,
+        fps: Option<f64>,
+        codec: u8,
+        hardware: Option<bool>,
+        crf: Option<u8>,
+        bitrate: Option<u64>,
+        realtime: bool,
+    ) -> PyResult<video::Recorder> {
+        let settings = video::record_settings(fps, codec, hardware, crf, bitrate, realtime)?;
+        video::Recorder::create(path, settings)
+    }
+
+    /// Records the canvas to a video file, one frame per `draw()`, with sketch time stepped to match.
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (path, *, fps=None, codec=video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn begin_record(
+        module: &Bound<'_, PyModule>,
+        path: &str,
+        fps: Option<f64>,
+        codec: u8,
+        hardware: Option<bool>,
+        crf: Option<u8>,
+        bitrate: Option<u64>,
+        realtime: bool,
+    ) -> PyResult<()> {
+        graphics!(module).begin_record(path, fps, codec, hardware, crf, bitrate, realtime)
+    }
+
+    /// Finishes the recording and returns the number of frames in the file.
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn end_record(module: &Bound<'_, PyModule>) -> PyResult<u64> {
+        graphics!(module).end_record()
     }
 
     #[cfg(feature = "webcam")]

@@ -48,6 +48,12 @@ pub enum ProcessingError {
     GltfLoadError(String),
     #[error("Webcam not connected")]
     WebcamNotConnected,
+    #[error("Video not loaded")]
+    VideoNotLoaded,
+    #[error("Video failed to load: {0}")]
+    VideoLoadError(String),
+    #[error("Video recording: {0}")]
+    VideoRecordError(String),
     #[error("Shader compilation error: {0}")]
     ShaderCompilationError(String),
     #[error("Shader not found")]
