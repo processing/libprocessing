@@ -14,6 +14,7 @@ pub use nannou_video::{
 mod record;
 pub use record::{
     RecorderCodec, RecorderPixelFormat, VideoRecordError, VideoRecorder, VideoRecorderConfig,
+    check_container, linked_configuration, linked_license,
 };
 
 use bevy::color::{ColorToPacked, Srgba};
@@ -23,12 +24,49 @@ use processing_core::error::{ProcessingError, Result};
 use std::time::{Duration, Instant};
 
 use processing_render::{
-    clock_lock, clock_step, graphics_has_unrendered, graphics_readback, graphics_readback_raw,
-    image, image_destroy, image_readback, image_size, time::ClockLock,
+    clock_lock, clock_step, graphics_changes, graphics_readback, graphics_readback_raw, image,
+    image_destroy, image_readback, image_size, time::ClockLock,
 };
 
 #[derive(Component)]
 pub struct ProcessingVideo;
+
+/// A video that has shown a decoded frame.
+#[derive(Component)]
+struct FirstFrame;
+
+/// Why a video stopped decoding.
+#[derive(Component)]
+struct Failed(String);
+
+/// Playback through `nannou_video`, with what a video needs to report that it is ready or broken.
+pub struct VideoPlugin;
+
+impl Plugin for VideoPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(NannouVideoPlugin)
+            .add_observer(remember_failure)
+            .add_systems(PostUpdate, mark_first_frames);
+    }
+}
+
+fn remember_failure(event: On<VideoFailed>, mut commands: Commands) {
+    if let Ok(mut entity) = commands.get_entity(event.entity) {
+        entity.try_insert(Failed(event.reason.clone()));
+    }
+}
+
+/// A player's output is there before its first frame is; it changes when a frame arrives.
+fn mark_first_frames(
+    mut commands: Commands,
+    outputs: Query<(Entity, Ref<VideoOutput>), Without<FirstFrame>>,
+) {
+    for (entity, output) in &outputs {
+        if output.is_changed() && !output.is_added() {
+            commands.entity(entity).try_insert(FirstFrame);
+        }
+    }
+}
 
 fn create(In(handle): In<Handle<Video>>, mut commands: Commands) -> Entity {
     commands
@@ -63,8 +101,19 @@ fn create_image(In(entity): In<Entity>, world: &mut World) -> Result<Entity> {
     Ok(child)
 }
 
-fn is_loaded(In(entity): In<Entity>, outputs: Query<&VideoOutput>) -> Result<bool> {
-    Ok(outputs.get(entity).is_ok())
+/// Whether a video has a frame to show; an error if it never will.
+fn is_loaded(In(entity): In<Entity>, world: &mut World) -> Result<bool> {
+    let player = world
+        .get::<VideoPlayer>(entity)
+        .ok_or(ProcessingError::InvalidEntity)?;
+    if let Some(Failed(reason)) = world.get::<Failed>(entity) {
+        return Err(ProcessingError::VideoLoadError(reason.clone()));
+    }
+    let state = world.resource::<AssetServer>().load_state(&player.video);
+    if let bevy::asset::LoadState::Failed(error) = state {
+        return Err(ProcessingError::VideoLoadError(error.to_string()));
+    }
+    Ok(world.get::<FirstFrame>(entity).is_some())
 }
 
 fn resolution(In(entity): In<Entity>, outputs: Query<&VideoOutput>) -> Result<(u32, u32)> {
@@ -257,9 +306,9 @@ pub fn video_destroy(entity: Entity) -> Result<()> {
 pub struct RecordSettings {
     pub fps: f64,
     pub codec: RecorderCodec,
-    /// Encode on the GPU.
-    pub hardware: bool,
-    /// Quality from 0 (lossless) to 51 (worst), for software encoders.
+    /// Encode on the GPU (`true`) or the CPU (`false`); `None` takes the first encoder that opens.
+    pub hardware: Option<bool>,
+    /// Quality from 0 (best) to 51 (worst), for software encoders.
     pub crf: Option<u8>,
     /// Bits per second, for hardware encoders.
     pub bitrate: Option<u64>,
@@ -272,7 +321,7 @@ impl Default for RecordSettings {
         Self {
             fps: 60.0,
             codec: RecorderCodec::default(),
-            hardware: false,
+            hardware: None,
             crf: None,
             bitrate: None,
             realtime: false,
@@ -289,20 +338,26 @@ pub struct Recorder {
     /// opened by the first frame, which gives the file its size
     file: Option<VideoRecorder>,
     started: Option<Instant>,
-    /// the sketch clock is stepped while this records
-    stepping: bool,
+    /// the clock frame this began stepping the sketch clock from, while it does
+    stepping: Option<u64>,
+    /// frames taken from the graphics it records
+    captured: u64,
 }
 
 /// On a graphics: the recorder that takes each of its frames.
 #[derive(Component)]
 #[component(on_remove = close_recorder)]
-struct Recording(Entity);
+struct Recording {
+    recorder: Entity,
+    /// the graphics's change count when its last frame was taken
+    seen: u64,
+}
 
 /// A recorder that stepped the sketch clock hands it back to the wall clock.
 fn release_clock(mut world: DeferredWorld, context: HookContext) {
     let stepping = world
         .get::<Recorder>(context.entity)
-        .is_some_and(|recorder| recorder.stepping);
+        .is_some_and(|recorder| recorder.stepping.is_some());
     if stepping {
         world.commands().queue(|world: &mut World| {
             let _ = world.run_system_cached(processing_render::time::unlock_clock);
@@ -312,7 +367,7 @@ fn release_clock(mut world: DeferredWorld, context: HookContext) {
 
 /// A graphics that goes away while recording finishes its file.
 fn close_recorder(mut world: DeferredWorld, context: HookContext) {
-    if let Some(recorder) = world.get::<Recording>(context.entity).map(|r| r.0) {
+    if let Some(recorder) = world.get::<Recording>(context.entity).map(|r| r.recorder) {
         world.commands().entity(recorder).try_despawn();
     }
 }
@@ -326,6 +381,7 @@ pub fn recorder_create(path: &str, settings: RecordSettings) -> Result<Entity> {
     let mut check = VideoRecorderConfig::new(2, 2, settings.fps);
     check.crf = settings.crf;
     check.validate().map_err(record_error)?;
+    check_container(std::path::Path::new(path), settings.codec).map_err(record_error)?;
     app_mut(|app| {
         Ok(app
             .world_mut()
@@ -334,7 +390,8 @@ pub fn recorder_create(path: &str, settings: RecordSettings) -> Result<Entity> {
                 settings,
                 file: None,
                 started: None,
-                stepping: false,
+                stepping: None,
+                captured: 0,
             })
             .id())
     })
@@ -415,8 +472,8 @@ pub fn recorder_add_frame(recorder: Entity, source: Entity) -> Result<()> {
                 let settings = &state.settings;
                 let mut config = VideoRecorderConfig::new(width, height, settings.fps)
                     .with_pixel_format(format)
-                    .with_codec(settings.codec)
-                    .with_hardware(settings.hardware);
+                    .with_codec(settings.codec);
+                config.hardware = settings.hardware;
                 config.crf = settings.crf;
                 config.bitrate = settings.bitrate;
                 let file = VideoRecorder::new(&state.path, config).map_err(record_error)?;
@@ -458,7 +515,17 @@ pub fn recorder_close(recorder: Entity) -> Result<u64> {
             .map_err(|_| ProcessingError::InvalidEntity)?
             .take::<Recorder>()
             .ok_or(ProcessingError::InvalidEntity)?;
-        app.world_mut().despawn(recorder);
+        let world = app.world_mut();
+        world.despawn(recorder);
+        let recorded: Vec<Entity> = world
+            .query::<(Entity, &Recording)>()
+            .iter(world)
+            .filter(|(_, recording)| recording.recorder == recorder)
+            .map(|(graphics, _)| graphics)
+            .collect();
+        for graphics in recorded {
+            world.entity_mut(graphics).remove::<Recording>();
+        }
         Ok(state)
     })?;
     match state.file.take() {
@@ -484,10 +551,10 @@ pub fn record_begin(graphics: Entity, path: &str, settings: RecordSettings) -> R
     let (realtime, fps) = (settings.realtime, settings.fps);
     let recorder = recorder_create(path, settings)?;
     let stepping = match realtime {
-        true => false,
+        true => None,
         false => match clock_lock(Duration::from_secs_f64(1.0 / fps))? {
-            ClockLock::Held => true,
-            ClockLock::Driven => false,
+            ClockLock::Held(frame) => Some(frame),
+            ClockLock::Driven => None,
             ClockLock::Busy(step) => {
                 let _ = recorder_close(recorder);
                 return Err(ProcessingError::VideoRecordError(format!(
@@ -497,19 +564,22 @@ pub fn record_begin(graphics: Entity, path: &str, settings: RecordSettings) -> R
             }
         },
     };
+    let seen = graphics_changes(graphics)?;
     app_mut(|app| {
         let world = app.world_mut();
         if let Some(mut state) = world.get_mut::<Recorder>(recorder) {
             state.stepping = stepping;
         }
-        world.entity_mut(graphics).insert(Recording(recorder));
+        world
+            .entity_mut(graphics)
+            .insert(Recording { recorder, seen });
         Ok(recorder)
     })
 }
 
 /// The recorder taking the frames of `graphics`, if it is being recorded.
 pub fn record_active(graphics: Entity) -> Result<Option<Entity>> {
-    app_mut(|app| Ok(app.world().get::<Recording>(graphics).map(|r| r.0)))
+    app_mut(|app| Ok(app.world().get::<Recording>(graphics).map(|r| r.recorder)))
 }
 
 /// Adds the frame `graphics` just finished to its recording, if it has one.
@@ -521,14 +591,20 @@ pub fn record_capture(graphics: Entity) -> Result<()> {
         let _ = finish_recording(graphics);
         return Err(error);
     }
-    let stepping = app_mut(|app| {
-        Ok(app
-            .world()
-            .get::<Recorder>(recorder)
-            .is_some_and(|state| state.stepping))
+    let seen = graphics_changes(graphics)?;
+    let step_to = app_mut(|app| {
+        let world = app.world_mut();
+        if let Some(mut recording) = world.get_mut::<Recording>(graphics) {
+            recording.seen = seen;
+        }
+        let Some(mut state) = world.get_mut::<Recorder>(recorder) else {
+            return Ok(None);
+        };
+        state.captured += 1;
+        Ok(state.stepping.map(|from| from + state.captured))
     })?;
-    if stepping {
-        clock_step()?;
+    if let Some(frame) = step_to {
+        clock_step(frame)?;
     }
     Ok(())
 }
@@ -536,12 +612,9 @@ pub fn record_capture(graphics: Entity) -> Result<()> {
 /// Finishes the recording of `graphics` and returns the number of frames in the file. What the
 /// graphics has drawn since its last frame is the recording's last frame.
 pub fn record_end(graphics: Entity) -> Result<u64> {
-    if record_active(graphics)?.is_none() {
-        return Err(ProcessingError::VideoRecordError(
-            "not recording".to_string(),
-        ));
-    }
-    if graphics_has_unrendered(graphics)? {
+    let seen = app_mut(|app| Ok(app.world().get::<Recording>(graphics).map(|r| r.seen)))?
+        .ok_or_else(|| ProcessingError::VideoRecordError("not recording".to_string()))?;
+    if graphics_changes(graphics)? != seen {
         record_capture(graphics)?;
     }
     finish_recording(graphics)

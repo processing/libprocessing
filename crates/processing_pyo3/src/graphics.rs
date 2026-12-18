@@ -3217,14 +3217,14 @@ impl Graphics {
 
     /// Records this graphics to a video file, one frame each time it finishes drawing.
     #[cfg(feature = "video")]
-    #[pyo3(signature = (path, *, fps=None, codec=crate::video::H264, hardware=false, crf=None, bitrate=None, realtime=false))]
+    #[pyo3(signature = (path, *, fps=None, codec=crate::video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn begin_record(
         &self,
         path: &str,
         fps: Option<f64>,
         codec: u8,
-        hardware: bool,
+        hardware: Option<bool>,
         crf: Option<u8>,
         bitrate: Option<u64>,
         realtime: bool,

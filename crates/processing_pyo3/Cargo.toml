@@ -18,6 +18,7 @@ static-link = ["processing_glfw/static-link"]
 x11 = ["processing/x11", "processing_glfw/x11"]
 webcam = ["processing/webcam", "dep:processing_webcam"]
 video = ["processing/video", "dep:processing_video"]
+video-static = ["video", "processing_video/static"]
 cuda = ["dep:processing_cuda", "processing_cuda/cuda", "processing/cuda"]
 
 [dependencies]

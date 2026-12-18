@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Once;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
@@ -51,6 +52,10 @@ pub enum RecorderCodec {
     #[default]
     H264,
     Hevc,
+    /// Royalty-free, with a software encoder in every build.
+    Vp9,
+    /// Royalty-free.
+    Av1,
 }
 
 impl RecorderCodec {
@@ -58,45 +63,64 @@ impl RecorderCodec {
         match self {
             RecorderCodec::H264 => "H.264",
             RecorderCodec::Hevc => "HEVC",
+            RecorderCodec::Vp9 => "VP9",
+            RecorderCodec::Av1 => "AV1",
         }
     }
 
-    /// The ffmpeg encoders to try, in order.
-    fn encoders(self, hardware: bool) -> &'static [&'static str] {
-        match (self, hardware) {
-            (RecorderCodec::H264, false) => {
-                if cfg!(target_os = "windows") {
-                    &["libx264", "libopenh264", "h264_mf"]
-                } else {
-                    &["libx264", "libopenh264"]
-                }
-            }
-            (RecorderCodec::Hevc, false) => &["libx265"],
-            (RecorderCodec::H264, true) => {
-                if cfg!(target_os = "macos") {
-                    &["h264_videotoolbox"]
-                } else if cfg!(target_os = "windows") {
-                    &["h264_nvenc", "h264_qsv", "h264_amf"]
-                } else {
-                    &["h264_nvenc", "h264_vaapi", "h264_qsv", "h264_v4l2m2m"]
-                }
-            }
-            (RecorderCodec::Hevc, true) => {
-                if cfg!(target_os = "macos") {
-                    &["hevc_videotoolbox"]
-                } else if cfg!(target_os = "windows") {
-                    &["hevc_nvenc", "hevc_qsv", "hevc_amf"]
-                } else {
-                    &["hevc_nvenc", "hevc_vaapi", "hevc_qsv", "hevc_v4l2m2m"]
-                }
-            }
+    fn id(self) -> ffi::AVCodecID {
+        match self {
+            RecorderCodec::H264 => ffi::AVCodecID::AV_CODEC_ID_H264,
+            RecorderCodec::Hevc => ffi::AVCodecID::AV_CODEC_ID_HEVC,
+            RecorderCodec::Vp9 => ffi::AVCodecID::AV_CODEC_ID_VP9,
+            RecorderCodec::Av1 => ffi::AVCodecID::AV_CODEC_ID_AV1,
+        }
+    }
+
+    fn software(self) -> &'static [&'static str] {
+        match self {
+            RecorderCodec::H264 if cfg!(target_os = "windows") => &["libx264", "h264_mf"],
+            RecorderCodec::H264 => &["libx264"],
+            RecorderCodec::Hevc => &["libx265"],
+            RecorderCodec::Vp9 => &["libvpx-vp9"],
+            RecorderCodec::Av1 => &["libsvtav1", "libaom-av1"],
+        }
+    }
+
+    fn hardware(self) -> &'static [&'static str] {
+        let (macos, windows) = (cfg!(target_os = "macos"), cfg!(target_os = "windows"));
+        match self {
+            RecorderCodec::H264 if macos => &["h264_videotoolbox"],
+            RecorderCodec::H264 if windows => &["h264_nvenc", "h264_qsv", "h264_amf"],
+            RecorderCodec::H264 => &["h264_nvenc", "h264_vaapi", "h264_qsv", "h264_v4l2m2m"],
+            RecorderCodec::Hevc if macos => &["hevc_videotoolbox"],
+            RecorderCodec::Hevc if windows => &["hevc_nvenc", "hevc_qsv", "hevc_amf"],
+            RecorderCodec::Hevc => &["hevc_nvenc", "hevc_vaapi", "hevc_qsv", "hevc_v4l2m2m"],
+            RecorderCodec::Vp9 if macos || windows => &["vp9_qsv"],
+            RecorderCodec::Vp9 => &["vp9_vaapi", "vp9_qsv"],
+            RecorderCodec::Av1 if macos => &[],
+            RecorderCodec::Av1 if windows => &["av1_nvenc", "av1_qsv", "av1_amf"],
+            RecorderCodec::Av1 => &["av1_nvenc", "av1_vaapi", "av1_qsv"],
         }
     }
 }
 
-/// Whether an encoder is rated by a constant quality factor; the others take a bitrate.
-fn takes_crf(encoder: &str) -> bool {
-    matches!(encoder, "libx264" | "libx265")
+/// How an encoder is rated when no bitrate is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rating {
+    /// a constant quality factor, with this default
+    Quality(u8),
+    Bitrate,
+}
+
+fn rating(encoder: &str) -> Rating {
+    match encoder {
+        "libx264" => Rating::Quality(23),
+        "libx265" => Rating::Quality(28),
+        "libvpx-vp9" => Rating::Quality(31),
+        "libsvtav1" | "libaom-av1" => Rating::Quality(32),
+        _ => Rating::Bitrate,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -106,13 +130,13 @@ pub struct VideoRecorderConfig {
     pub fps: f64,
     pub pixel_format: RecorderPixelFormat,
     pub codec: RecorderCodec,
-    /// Encode on the GPU, with the first hardware encoder that opens.
-    pub hardware: bool,
+    /// Encode on the GPU (`true`) or the CPU (`false`); `None` takes the first encoder that opens.
+    pub hardware: Option<bool>,
     /// Trade compression for encode speed. Software encoders only.
     pub low_latency: bool,
     /// Keyframe interval in frames; `None` is the encoder's default.
     pub keyframe_interval: Option<u64>,
-    /// Quality from 0 (lossless) to 51 (worst); `None` is 23. x264 and x265 only.
+    /// Quality from 0 (best) to 51 (worst), for encoders rated by quality; `None` is each one's default.
     pub crf: Option<u8>,
     /// Speed preset from `ultrafast` to `veryslow`; `None` is `medium`. x264 and x265 only.
     pub preset: Option<String>,
@@ -130,7 +154,7 @@ impl VideoRecorderConfig {
             fps,
             pixel_format: RecorderPixelFormat::Rgba8,
             codec: RecorderCodec::default(),
-            hardware: false,
+            hardware: None,
             low_latency: false,
             keyframe_interval: None,
             crf: None,
@@ -151,7 +175,7 @@ impl VideoRecorderConfig {
     }
 
     pub fn with_hardware(mut self, hardware: bool) -> Self {
-        self.hardware = hardware;
+        self.hardware = Some(hardware);
         self
     }
 
@@ -211,7 +235,7 @@ impl VideoRecorderConfig {
             && crf > 51
         {
             return Err(VideoRecordError::InvalidConfig(format!(
-                "crf must be between 0 (lossless) and 51 (worst), got {crf}"
+                "crf must be between 0 (best) and 51 (worst), got {crf}"
             )));
         }
         Ok(())
@@ -246,6 +270,13 @@ pub enum VideoRecordError {
     },
     #[error("failed to create the video file: {0}")]
     Create(ffmpeg::Error),
+    #[error(
+        "the file could not be started with {codec} video ({source}); its kind may not hold that codec"
+    )]
+    Start {
+        codec: &'static str,
+        source: ffmpeg::Error,
+    },
     #[error("failed to write {path}: {source}")]
     File {
         path: String,
@@ -391,9 +422,6 @@ struct FrameEncoder {
     surfaces: Option<Surfaces>,
 }
 
-// SAFETY: made on the calling thread, then owned by the encoder thread alone.
-unsafe impl Send for FrameEncoder {}
-
 /// An encoder that opened, before it has a file.
 struct OpenEncoder {
     encoder: ffmpeg::codec::encoder::video::Encoder,
@@ -401,41 +429,111 @@ struct OpenEncoder {
     surfaces: Option<Surfaces>,
 }
 
-/// Whether the container the path names keeps codec headers out of the stream.
-fn global_header(path: &Path) -> Result<bool, ffmpeg::Error> {
+/// The container the path names.
+fn muxer(path: &Path) -> Result<*const ffi::AVOutputFormat, ffmpeg::Error> {
     let name = std::ffi::CString::new(path.to_string_lossy().as_bytes())
         .map_err(|_| ffmpeg::Error::InvalidData)?;
     let format = unsafe { ffi::av_guess_format(ptr::null(), name.as_ptr(), ptr::null()) };
     if format.is_null() {
         return Err(ffmpeg::Error::MuxerNotFound);
     }
+    Ok(format)
+}
+
+/// Whether the container the path names keeps codec headers out of the stream.
+fn global_header(path: &Path) -> Result<bool, ffmpeg::Error> {
+    let format = muxer(path)?;
     Ok(unsafe { (*format).flags } & ffi::AVFMT_GLOBALHEADER != 0)
 }
 
+/// Whether a well-known kind of file holds the codec; `None` for a kind we do not know.
+fn known_to_hold(extension: &str, codec: RecorderCodec) -> Option<bool> {
+    use RecorderCodec::*;
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" | "mkv" => true,
+        "mov" => matches!(codec, H264 | Hevc),
+        "webm" => matches!(codec, Vp9 | Av1),
+        _ => return None,
+    })
+}
+
+/// Checks that the file the path names can hold the codec, before anything is opened.
+pub fn check_container(path: &Path, codec: RecorderCodec) -> Result<(), VideoRecordError> {
+    let format = muxer(path).map_err(VideoRecordError::Create)?;
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy());
+    let holds = match extension.as_deref().and_then(|e| known_to_hold(e, codec)) {
+        Some(holds) => holds,
+        // negative means the container cannot say, which the encoder then finds out
+        None => unsafe {
+            ffi::avformat_query_codec(format, codec.id(), ffi::FF_COMPLIANCE_NORMAL) != 0
+        },
+    };
+    if !holds {
+        let kind = match &extension {
+            Some(extension) => format!(".{extension}"),
+            None => "this kind of".to_string(),
+        };
+        return Err(VideoRecordError::InvalidConfig(format!(
+            "a {kind} file cannot hold {}",
+            codec.label()
+        )));
+    }
+    Ok(())
+}
+
 impl FrameEncoder {
+    /// Opens the first encoder for the codec: software before hardware when either will do.
     fn new(path: &Path, config: &VideoRecorderConfig) -> Result<Self, VideoRecordError> {
-        let global_header = global_header(path).map_err(VideoRecordError::Create)?;
         let mut tried = Vec::new();
-        for name in config.codec.encoders(config.hardware) {
-            match Self::open(name, config, global_header) {
-                Ok((codec, open)) => {
-                    return Self::create(path, name, codec, open, config)
-                        .map_err(VideoRecordError::Create);
-                }
-                Err(reason) => tried.push(format!("{name} {reason}")),
+        if config.hardware != Some(true) {
+            let names = config.codec.software();
+            if let Some(encoder) = Self::first(path, config, names, &mut tried)? {
+                return Ok(encoder);
+            }
+        }
+        if config.hardware != Some(false) {
+            let names = config.codec.hardware();
+            if let Some(encoder) = Self::first(path, config, names, &mut tried)? {
+                return Ok(encoder);
             }
         }
         Err(VideoRecordError::NoEncoder {
-            kind: if config.hardware {
-                "hardware"
-            } else {
-                "software"
+            kind: match config.hardware {
+                Some(true) => "hardware",
+                Some(false) => "software",
+                None => "software or hardware",
             },
             codec: config.codec.label(),
             width: config.width,
             height: config.height,
             tried: tried.join("; "),
         })
+    }
+
+    /// The first of `names` that opens, writing `path`; the others are added to `tried`.
+    fn first(
+        path: &Path,
+        config: &VideoRecorderConfig,
+        names: &[&'static str],
+        tried: &mut Vec<String>,
+    ) -> Result<Option<Self>, VideoRecordError> {
+        let global_header = global_header(path).map_err(VideoRecordError::Create)?;
+        for name in names {
+            match Self::open(name, config, global_header) {
+                Ok((codec, open)) => {
+                    return Self::create(path, name, codec, open, config)
+                        .map(Some)
+                        .map_err(|source| VideoRecordError::Start {
+                            codec: config.codec.label(),
+                            source,
+                        });
+                }
+                Err(reason) => tried.push(format!("{name} {reason}")),
+            }
+        }
+        Ok(None)
     }
 
     /// Opens the encoder called `name`, or says why it cannot be used.
@@ -511,20 +609,50 @@ impl FrameEncoder {
         }
 
         let mut options = HashMap::new();
-        if takes_crf(name) {
-            let preset = config.preset.as_deref().unwrap_or("medium");
-            options.insert("preset", preset.to_string());
-            if config.low_latency {
-                options.insert("tune", "zerolatency".to_string());
+        match rating(name) {
+            Rating::Quality(default) => {
+                let crf = config.crf.unwrap_or(default);
+                match name {
+                    "libx264" | "libx265" => {
+                        options.insert("crf", crf.to_string());
+                        let preset = config.preset.as_deref().unwrap_or("medium");
+                        options.insert("preset", preset.to_string());
+                        if config.low_latency {
+                            options.insert("tune", "zerolatency".to_string());
+                        }
+                    }
+                    "libvpx-vp9" => {
+                        // quality alone rates it once the bitrate is zero
+                        video.set_bit_rate(0);
+                        match crf {
+                            0 => options.insert("lossless", "1".to_string()),
+                            crf => options.insert("crf", crf.to_string()),
+                        };
+                        options.insert("row-mt", "1".to_string());
+                        options.insert("cpu-used", "4".to_string());
+                        if config.low_latency {
+                            options.insert("deadline", "realtime".to_string());
+                        }
+                    }
+                    "libsvtav1" => {
+                        // it reads zero as no quality given
+                        options.insert("crf", crf.max(1).to_string());
+                        options.insert("preset", "8".to_string());
+                    }
+                    _ => {
+                        video.set_bit_rate(0);
+                        options.insert("crf", crf.to_string());
+                        options.insert("cpu-used", "6".to_string());
+                        options.insert("row-mt", "1".to_string());
+                    }
+                }
             }
-            if let Some(crf) = config.crf {
-                options.insert("crf", crf.to_string());
-            }
-        } else {
-            let bitrate = config.bitrate.unwrap_or_else(|| config.auto_bitrate());
-            video.set_bit_rate(bitrate as usize);
-            if config.crf.is_some() || config.preset.is_some() {
-                info!("recorder: {name} ignores crf and preset; it is rated by bitrate");
+            Rating::Bitrate => {
+                let bitrate = config.bitrate.unwrap_or_else(|| config.auto_bitrate());
+                video.set_bit_rate(bitrate as usize);
+                if config.crf.is_some() || config.preset.is_some() {
+                    info!("recorder: {name} ignores crf and preset; it is rated by bitrate");
+                }
             }
         }
         let options: ffmpeg::Dictionary = options.iter().map(|(k, v)| (*k, &**v)).collect();
@@ -722,10 +850,7 @@ impl VideoRecorder {
     ) -> Result<Self, VideoRecordError> {
         config.validate()?;
 
-        static FFMPEG_INIT: Once = Once::new();
-        FFMPEG_INIT.call_once(|| {
-            let _ = video_rs::init();
-        });
+        init();
 
         let dest = path.as_ref().to_path_buf();
         if dest.to_str().is_none() {
@@ -734,21 +859,47 @@ impl VideoRecorder {
                 dest.display()
             )));
         }
-        global_header(&dest).map_err(VideoRecordError::Create)?;
-        // written beside the file it becomes, so a recording that fails leaves that file alone
-        let partial = partial_path(&dest);
-        std::fs::File::create(&partial).map_err(|source| VideoRecordError::File {
-            path: partial.display().to_string(),
-            source,
-        })?;
-        let encoder = match FrameEncoder::new(&partial, &config) {
-            Ok(encoder) => encoder,
-            Err(error) => {
-                let _ = std::fs::remove_file(&partial);
+        check_container(&dest, config.codec)?;
+        let partial = Partial::reserve(&dest)?;
+
+        let (frame_tx, frame_rx) = sync_channel(QUEUE_DEPTH);
+        let (opened_tx, opened_rx) = sync_channel(1);
+        let worker_config = config.clone();
+        // the encoder is opened, used and closed on one thread, which some of them require
+        let handle = thread::Builder::new()
+            .name("processing_video_encode".to_string())
+            .spawn(move || {
+                let mut partial = partial;
+                let encoder = match FrameEncoder::new(partial.path(), &worker_config) {
+                    Ok(encoder) => {
+                        let _ = opened_tx.send(Ok(encoder.name));
+                        encoder
+                    }
+                    Err(error) => {
+                        let _ = opened_tx.send(Err(error));
+                        return Err(VideoRecordError::WorkerDied);
+                    }
+                };
+                let frames = encode_main(encoder, worker_config, frame_rx)?;
+                partial.publish(&dest)?;
+                info!("recorder: wrote {frames} frames to {}", dest.display());
+                Ok(frames)
+            })
+            .map_err(|source| VideoRecordError::File {
+                path: "the encoder thread".to_string(),
+                source,
+            })?;
+        let name = match opened_rx.recv() {
+            Ok(Ok(name)) => name,
+            Ok(Err(error)) => {
+                let _ = handle.join();
                 return Err(error);
             }
+            Err(_) => {
+                let _ = handle.join();
+                return Err(VideoRecordError::WorkerDied);
+            }
         };
-        let name = encoder.name;
         info!(
             "recorder: {}x{} at {} fps with {name} to {}",
             config.width,
@@ -756,27 +907,6 @@ impl VideoRecorder {
             config.fps,
             path.as_ref().display()
         );
-
-        let (frame_tx, frame_rx) = sync_channel(QUEUE_DEPTH);
-        let worker_config = config.clone();
-        let handle = thread::Builder::new()
-            .name("processing_video_encode".to_string())
-            .spawn(move || {
-                let frames = encode_main(encoder, worker_config, frame_rx);
-                let frames = frames.and_then(|frames| {
-                    std::fs::rename(&partial, &dest).map_err(|source| VideoRecordError::File {
-                        path: dest.display().to_string(),
-                        source,
-                    })?;
-                    info!("recorder: wrote {frames} frames to {}", dest.display());
-                    Ok(frames)
-                });
-                if frames.is_err() {
-                    let _ = std::fs::remove_file(&partial);
-                }
-                frames
-            })
-            .expect("failed to spawn video encoder thread");
 
         let expected_len =
             config.width as usize * config.height as usize * config.pixel_format.bytes_per_pixel();
@@ -903,15 +1033,100 @@ fn encode_main(
     Ok(frame_index)
 }
 
-/// Where a recording is written until it is complete: `clip.mp4` as `clip.partial.mp4`.
-fn partial_path(dest: &Path) -> PathBuf {
-    let mut name = dest.file_stem().unwrap_or_default().to_os_string();
-    name.push(".partial");
-    if let Some(extension) = dest.extension() {
-        name.push(".");
-        name.push(extension);
+/// The licence of the ffmpeg this build is linked against.
+pub fn linked_license() -> &'static str {
+    ffmpeg::util::license()
+}
+
+/// How the ffmpeg this build is linked against was configured.
+pub fn linked_configuration() -> &'static str {
+    ffmpeg::util::configuration()
+}
+
+/// Starts ffmpeg, once.
+fn init() {
+    static FFMPEG_INIT: Once = Once::new();
+    FFMPEG_INIT.call_once(|| {
+        let _ = video_rs::init();
+    });
+}
+
+/// The file a recording is written to until it is complete: beside the one it becomes, under a
+/// name no other recording has, and removed unless the recording finishes.
+struct Partial {
+    path: PathBuf,
+    published: bool,
+}
+
+impl Partial {
+    /// `clip.mp4` is written as `clip.<id>.partial.mp4`.
+    fn reserve(dest: &Path) -> Result<Self, VideoRecordError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stem = dest.file_stem().unwrap_or_default();
+        let mut failure = None;
+        for _ in 0..16 {
+            let mut name = stem.to_os_string();
+            name.push(format!(
+                ".{}-{}.partial",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            if let Some(extension) = dest.extension() {
+                name.push(".");
+                name.push(extension);
+            }
+            let path = dest.with_file_name(name);
+            // never an existing file, nor through a link to one
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => {
+                    return Ok(Self {
+                        path,
+                        published: false,
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    failure = Some((path, error));
+                }
+                Err(source) => {
+                    return Err(VideoRecordError::File {
+                        path: path.display().to_string(),
+                        source,
+                    });
+                }
+            }
+        }
+        let (path, source) = failure.expect("the loop ran");
+        Err(VideoRecordError::File {
+            path: path.display().to_string(),
+            source,
+        })
     }
-    dest.with_file_name(name)
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Makes the recording the file it was written for.
+    fn publish(&mut self, dest: &Path) -> Result<(), VideoRecordError> {
+        std::fs::rename(&self.path, dest).map_err(|source| VideoRecordError::File {
+            path: dest.display().to_string(),
+            source,
+        })?;
+        self.published = true;
+        Ok(())
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -931,7 +1146,7 @@ mod tests {
 
     #[test]
     fn negotiation_prefers_the_source_format_then_420() {
-        video_rs::init().unwrap();
+        init();
         if let Some(codec) = ffmpeg::encoder::find_by_name("libx264") {
             assert_eq!(
                 negotiate(codec, Pixel::RGBA),
@@ -952,7 +1167,7 @@ mod tests {
 
     #[test]
     fn frames_upload_to_hardware_surfaces() {
-        video_rs::init().unwrap();
+        init();
         let Some(codec) = ffmpeg::encoder::find_by_name("h264_videotoolbox") else {
             return;
         };
@@ -969,21 +1184,23 @@ mod tests {
     /// An encoder that will not open is reported; one that opens must encode.
     #[test]
     fn every_encoder_that_opens_round_trips() {
-        video_rs::init().unwrap();
+        init();
         let dir = tempfile::tempdir().unwrap();
-        let kinds = [
-            (RecorderCodec::H264, false),
-            (RecorderCodec::H264, true),
-            (RecorderCodec::Hevc, false),
-            (RecorderCodec::Hevc, true),
+        let codecs = [
+            RecorderCodec::H264,
+            RecorderCodec::Hevc,
+            RecorderCodec::Vp9,
+            RecorderCodec::Av1,
         ];
-        for (codec, hardware) in kinds {
-            for name in codec.encoders(hardware) {
-                let config = VideoRecorderConfig::new(640, 360, 30.0)
-                    .with_codec(codec)
-                    .with_hardware(hardware);
+        for codec in codecs {
+            for name in [codec.software(), codec.hardware()].concat() {
+                let config = VideoRecorderConfig::new(640, 360, 30.0).with_codec(codec);
                 match FrameEncoder::open(name, &config, true) {
-                    Err(reason) => eprintln!("{name} {reason}"),
+                    Err(reason) => {
+                        let shipped = matches!(name, "libvpx-vp9" | "libsvtav1");
+                        assert!(!(cfg!(feature = "bundled") && shipped), "{name} {reason}");
+                        eprintln!("{name} {reason}");
+                    }
                     Ok((found, open)) => {
                         eprintln!("{name} opened, fed {:?}", open.memory_format);
                         let path = dir.path().join(format!("{name}.mp4"));

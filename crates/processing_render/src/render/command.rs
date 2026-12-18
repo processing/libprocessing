@@ -958,6 +958,8 @@ pub struct CommandBuffer {
     pub references: EntityHashMap<Read>,
     pub(crate) recorded_style: Option<Recorded<crate::render::style::StyleStack>>,
     pub(crate) recorded_transform: Option<Recorded<crate::render::transform::TransformStack>>,
+    /// How many times the canvas has been drawn or written to.
+    pub changes: u64,
 }
 
 /// State after replaying the first `command_count` commands, so queries replay only the rest.
@@ -988,6 +990,7 @@ impl CommandBuffer {
             }
         });
         self.commands.push(cmd);
+        self.changes += 1;
         changed
     }
 

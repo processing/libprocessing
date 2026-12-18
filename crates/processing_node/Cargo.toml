@@ -16,6 +16,7 @@ wayland = ["processing/wayland", "processing_glfw/wayland"]
 x11 = ["processing/x11", "processing_glfw/x11"]
 webcam = ["processing/webcam"]
 video = ["processing/video", "dep:processing_video"]
+video-static = ["video", "processing_video/static"]
 cuda = ["processing/cuda"]
 
 [dependencies]

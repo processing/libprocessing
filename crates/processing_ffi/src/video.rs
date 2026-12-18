@@ -13,6 +13,13 @@ use processing::prelude::error::ProcessingError;
 
 pub const PROCESSING_VIDEO_CODEC_H264: u8 = 0;
 pub const PROCESSING_VIDEO_CODEC_HEVC: u8 = 1;
+pub const PROCESSING_VIDEO_CODEC_VP9: u8 = 2;
+pub const PROCESSING_VIDEO_CODEC_AV1: u8 = 3;
+
+/// The first encoder that opens, software before hardware.
+pub const PROCESSING_VIDEO_ENCODER_ANY: u8 = 0;
+pub const PROCESSING_VIDEO_ENCODER_SOFTWARE: u8 = 1;
+pub const PROCESSING_VIDEO_ENCODER_HARDWARE: u8 = 2;
 
 /// How a recording is encoded and timed.
 #[repr(C)]
@@ -21,9 +28,9 @@ pub struct RecordOptions {
     pub fps: f64,
     /// A `PROCESSING_VIDEO_CODEC_*` value.
     pub codec: u8,
-    /// Encode on the GPU.
-    pub hardware: bool,
-    /// Quality from 0 (lossless) to 51 (worst) for software encoders; negative for the default.
+    /// A `PROCESSING_VIDEO_ENCODER_*` value.
+    pub encoder: u8,
+    /// Quality from 0 (best) to 51 (worst) for software encoders; negative for the default.
     pub crf: i32,
     /// Bits per second for hardware encoders; 0 for the default.
     pub bitrate: u64,
@@ -35,9 +42,21 @@ fn settings(options: RecordOptions) -> Result<RecordSettings, ProcessingError> {
     let codec = match options.codec {
         PROCESSING_VIDEO_CODEC_H264 => RecorderCodec::H264,
         PROCESSING_VIDEO_CODEC_HEVC => RecorderCodec::Hevc,
+        PROCESSING_VIDEO_CODEC_VP9 => RecorderCodec::Vp9,
+        PROCESSING_VIDEO_CODEC_AV1 => RecorderCodec::Av1,
         other => {
             return Err(ProcessingError::InvalidArgument(format!(
                 "unknown video codec {other}"
+            )));
+        }
+    };
+    let hardware = match options.encoder {
+        PROCESSING_VIDEO_ENCODER_ANY => None,
+        PROCESSING_VIDEO_ENCODER_SOFTWARE => Some(false),
+        PROCESSING_VIDEO_ENCODER_HARDWARE => Some(true),
+        other => {
+            return Err(ProcessingError::InvalidArgument(format!(
+                "unknown video encoder kind {other}"
             )));
         }
     };
@@ -50,7 +69,7 @@ fn settings(options: RecordOptions) -> Result<RecordSettings, ProcessingError> {
     Ok(RecordSettings {
         fps: options.fps,
         codec,
-        hardware: options.hardware,
+        hardware,
         crf,
         bitrate: (options.bitrate != 0).then_some(options.bitrate),
         realtime: options.realtime,

@@ -40,6 +40,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     {
         m.add("H264", crate::video::H264)?;
         m.add("HEVC", crate::video::HEVC)?;
+        m.add("VP9", crate::video::VP9)?;
+        m.add("AV1", crate::video::AV1)?;
     }
 
     add!(m, LEFT, RIGHT);
