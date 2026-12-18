@@ -449,7 +449,7 @@ const ALPHA_ADDITIVE: BlendComponent = BlendComponent {
 };
 
 impl BlendMode {
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Blend => "BLEND",
             Self::Add => "ADD",
@@ -485,10 +485,13 @@ impl BlendMode {
     }
 
     /// `None` is the default: alpha blending where a color is translucent.
-    pub fn to_blend(self) -> Option<Blend> {
+    pub const fn to_blend(self) -> Option<Blend> {
         match self {
             Self::Opaque => Some(Blend::Opaque),
-            mode => mode.equation().map(Blend::Equation),
+            mode => match mode.equation() {
+                Some(state) => Some(Blend::Equation(state)),
+                None => None,
+            },
         }
     }
 
@@ -498,15 +501,21 @@ impl BlendMode {
             .unwrap_or(Blend::Equation(BlendState::ALPHA_BLENDING))
     }
 
-    fn equation(self) -> Option<BlendState> {
+    const fn equation(self) -> Option<BlendState> {
         use BlendFactor::*;
         use BlendOperation::*;
 
-        let color = |src_factor, dst_factor, operation| BlendComponent {
-            src_factor,
-            dst_factor,
-            operation,
-        };
+        const fn color(
+            src_factor: BlendFactor,
+            dst_factor: BlendFactor,
+            operation: BlendOperation,
+        ) -> BlendComponent {
+            BlendComponent {
+                src_factor,
+                dst_factor,
+                operation,
+            }
+        }
 
         match self {
             Self::Blend | Self::Opaque => None,

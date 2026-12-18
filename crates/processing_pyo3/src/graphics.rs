@@ -336,7 +336,7 @@ pub struct PyBlendMode {
 }
 
 impl PyBlendMode {
-    pub(crate) fn from_preset(mode: BlendMode) -> Self {
+    pub(crate) const fn from_preset(mode: BlendMode) -> Self {
         Self {
             blend: mode.to_blend(),
             name: Some(mode.name()),
