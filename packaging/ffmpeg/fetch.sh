@@ -39,7 +39,13 @@ if [ ! -d "$root" ]; then
   rm -rf "$root.part"
   mkdir -p "$root.part"
   case "$file" in
-    *.zip) unzip -q "$file" -d "$root.part" ;;
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$file" -d "$root.part"
+      else
+        "$SYSTEMROOT/System32/tar.exe" -xf "$(cygpath -w "$file")" -C "$(cygpath -w "$root.part")"
+      fi
+      ;;
     *) tar -xf "$file" -C "$root.part" ;;
   esac
   mv "$root.part"/* "$root"
