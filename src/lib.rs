@@ -26,6 +26,11 @@ fn create_app(config: Config) -> App {
         );
     }
 
+    let file_path = config
+        .get(ConfigKey::AssetRootPath)
+        .cloned()
+        .unwrap_or_else(|| AssetPlugin::default().file_path);
+
     #[cfg(not(target_arch = "wasm32"))]
     let plugins = DefaultPlugins
         .build()
@@ -35,6 +40,7 @@ fn create_app(config: Config) -> App {
         })
         // a sketch is the user's own code: it may read any file and any URL it names
         .set(AssetPlugin {
+            file_path,
             unapproved_path_mode: UnapprovedPathMode::Allow,
             // sketches have no .meta files; asking a web server for one can return anything
             meta_check: AssetMetaCheck::Never,
@@ -60,6 +66,7 @@ fn create_app(config: Config) -> App {
         .build()
         // a sketch is the user's own code: it may read any file and any URL it names
         .set(AssetPlugin {
+            file_path,
             unapproved_path_mode: UnapprovedPathMode::Allow,
             // sketches have no .meta files; asking a web server for one can return anything
             meta_check: AssetMetaCheck::Never,
