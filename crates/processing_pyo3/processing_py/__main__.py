@@ -8,7 +8,7 @@ from . import processing_py as _native
 from ._shaders import shader_packages, shader_workspace
 
 
-def run_sketch(sketch, sketch_args, hot_reload):
+def run_sketch(sketch, sketch_args, hot_reload, implicit_import):
     path = os.path.abspath(sketch)
     with open(path, "rb") as f:
         code = compile(f.read(), path, "exec")
@@ -23,6 +23,8 @@ def run_sketch(sketch, sketch_args, hot_reload):
     module.__file__ = path
     sys.modules["__main__"] = module
 
+    if implicit_import:
+        exec("from processing_py import *", module.__dict__)
     exec(code, module.__dict__)
 
     # the sketch may have called run() itself; otherwise call it from the sketch's namespace
@@ -40,6 +42,11 @@ def main(argv=None):
         "--hot-reload",
         action="store_true",
         help="patch edits to the sketch into the running window",
+    )
+    run.add_argument(
+        "--implicit-import",
+        action="store_true",
+        help="run the sketch as if it began with `from processing_py import *`",
     )
 
     shaders = commands.add_parser("shaders", help="built-in WESL packages")
@@ -60,7 +67,7 @@ def main(argv=None):
     # anything `run` doesn't recognise belongs to the sketch
     args, extra = parser.parse_known_args(argv)
     if args.command == "run":
-        run_sketch(args.sketch, extra, args.hot_reload)
+        run_sketch(args.sketch, extra, args.hot_reload, args.implicit_import)
         return
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
