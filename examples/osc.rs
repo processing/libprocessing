@@ -32,8 +32,8 @@ fn sketch() -> error::Result<()> {
     let surface = glfw_ctx.create_surface(WIDTH, HEIGHT, false)?;
     let graphics = graphics_create(surface, WIDTH, HEIGHT, TextureFormat::Rgba16Float)?;
 
-    let port = osc_listen(LISTEN_PORT)?;
-    println!("listening on port {port}, sending to {SEND_HOST}:{SEND_PORT}");
+    let osc = osc_bind(LISTEN_PORT)?;
+    println!("listening on port {LISTEN_PORT}, sending to {SEND_HOST}:{SEND_PORT}");
     let out_label = format!("OSC OUT: {SEND_HOST}:{SEND_PORT}");
     let in_label = format!("OSC IN: port {LISTEN_PORT}");
 
@@ -60,7 +60,7 @@ fn sketch() -> error::Result<()> {
         let pressed = input_mouse_is_pressed()?;
 
         // OSC IN
-        for received in osc_read()? {
+        for received in osc_read(osc)? {
             latest_in = format!(
                 "{}  from {}",
                 osc_message_text(&received.message),
@@ -74,7 +74,7 @@ fn sketch() -> error::Result<()> {
                 OscType::Float(mx / WIDTH as f32),
                 OscType::Float(my / HEIGHT as f32),
             ];
-            let to = osc_send(SEND_HOST, SEND_PORT, "/mouse", args.clone())?;
+            let to = osc_send(osc, SEND_HOST, SEND_PORT, "/mouse", args.clone())?;
             latest_out = format!(
                 "{}  to {to}",
                 osc_message_text(&OscMessage {
@@ -85,7 +85,7 @@ fn sketch() -> error::Result<()> {
         }
         if pressed != was_pressed {
             let args = vec![OscType::Int(pressed as i32)];
-            let to = osc_send(SEND_HOST, SEND_PORT, "/click", args.clone())?;
+            let to = osc_send(osc, SEND_HOST, SEND_PORT, "/click", args.clone())?;
             latest_out = format!(
                 "{}  to {to}",
                 osc_message_text(&OscMessage {
@@ -125,6 +125,5 @@ fn sketch() -> error::Result<()> {
         graphics_end_draw(graphics)?;
     }
 
-    osc_stop()?;
-    Ok(())
+    osc_destroy(osc)
 }
