@@ -1,5 +1,5 @@
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::PrimitiveTopology;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::mesh::VertexAttributeValues;
 
@@ -32,8 +32,20 @@ pub fn box_mesh(width: f32, height: f32, depth: f32) -> Mesh {
 pub fn sphere_mesh(radius: f32, sectors: u32, stacks: u32) -> Mesh {
     let sphere = bevy::shape::Sphere::new(radius);
     let mut mesh = sphere.mesh().uv(sectors, stacks);
+    quads_first(&mut mesh, sectors);
     finish(&mut mesh);
     mesh
+}
+
+/// Moves the first pole's row of single triangles to the end, so every pair of triangles
+/// before the poles is one quad.
+fn quads_first(mesh: &mut Mesh, sectors: u32) {
+    let pole = sectors as usize * 3;
+    match mesh.indices_mut() {
+        Some(Indices::U32(indices)) if indices.len() >= pole => indices.rotate_left(pole),
+        Some(Indices::U16(indices)) if indices.len() >= pole => indices.rotate_left(pole),
+        _ => {}
+    }
 }
 
 pub fn cylinder_mesh(radius: f32, height: f32, detail: u32) -> Mesh {
@@ -132,4 +144,21 @@ pub fn plane_mesh(width: f32, height: f32) -> Mesh {
     let mut mesh = plane.mesh().size(width, height).build();
     finish(&mut mesh);
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_odd_sphere_pairs_its_triangles_into_quads() {
+        let (sectors, stacks) = (5, 4);
+        let mesh = sphere_mesh(1.0, sectors, stacks);
+        let indices: Vec<u32> = mesh.indices().unwrap().iter().map(|i| i as u32).collect();
+        let quads = (sectors * (stacks - 2)) as usize;
+        for quad in indices.chunks(6).take(quads) {
+            let shared = quad[..3].iter().filter(|i| quad[3..].contains(i)).count();
+            assert_eq!(shared, 2);
+        }
+    }
 }
