@@ -122,13 +122,26 @@ impl ColorMode {
     /// Scale a raw float value for a given channel to the 0-1 normalized range.
     pub fn scale(&self, value: f32, ch: usize) -> f32 {
         let native = self.space.default_maxes();
-        value / self.max[ch] * native[ch]
+        let scaled = value / self.max[ch] * native[ch];
+        if ch == 3 {
+            scaled.clamp(0.0, native[ch])
+        } else {
+            scaled
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_stays_in_range() {
+        let mode = ColorMode::with_uniform_max(ColorSpace::Srgb, 255.0);
+        assert_eq!(mode.scale(-25.5, 3), 0.0);
+        assert_eq!(mode.scale(510.0, 3), 1.0);
+        assert_eq!(mode.scale(510.0, 0), 2.0);
+    }
 
     #[test]
     fn test_srgb_color() {
