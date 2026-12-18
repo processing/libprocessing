@@ -13,6 +13,10 @@ use crate::{check, ent, id};
 pub const PROCESSING_VIDEO_CODEC_H264: u32 = 0;
 #[napi]
 pub const PROCESSING_VIDEO_CODEC_HEVC: u32 = 1;
+#[napi]
+pub const PROCESSING_VIDEO_CODEC_VP9: u32 = 2;
+#[napi]
+pub const PROCESSING_VIDEO_CODEC_AV1: u32 = 3;
 
 /// How a recording is encoded and timed; what is left out takes its default.
 #[napi(object)]
@@ -20,9 +24,9 @@ pub struct RecordOptions {
     pub fps: Option<f64>,
     /// A `PROCESSING_VIDEO_CODEC_*` value.
     pub codec: Option<u32>,
-    /// Encode on the GPU.
+    /// Encode on the GPU (`true`) or the CPU (`false`); left out, the first encoder that opens.
     pub hardware: Option<bool>,
-    /// Quality from 0 (lossless) to 51 (worst), for software encoders.
+    /// Quality from 0 (best) to 51 (worst), for software encoders.
     pub crf: Option<u32>,
     /// Bits per second, for hardware encoders.
     pub bitrate: Option<BigInt>,
@@ -41,9 +45,11 @@ fn settings(options: Option<RecordOptions>) -> Result<RecordSettings> {
     settings.codec = match options.codec {
         None | Some(PROCESSING_VIDEO_CODEC_H264) => RecorderCodec::H264,
         Some(PROCESSING_VIDEO_CODEC_HEVC) => RecorderCodec::Hevc,
+        Some(PROCESSING_VIDEO_CODEC_VP9) => RecorderCodec::Vp9,
+        Some(PROCESSING_VIDEO_CODEC_AV1) => RecorderCodec::Av1,
         Some(other) => return Err(Error::from_reason(format!("unknown video codec {other}"))),
     };
-    settings.hardware = options.hardware.unwrap_or(false);
+    settings.hardware = options.hardware;
     settings.crf = match options.crf {
         Some(crf) => Some(
             u8::try_from(crf)
@@ -51,7 +57,18 @@ fn settings(options: Option<RecordOptions>) -> Result<RecordSettings> {
         ),
         None => None,
     };
-    settings.bitrate = options.bitrate.map(|bitrate| bitrate.get_u64().1);
+    settings.bitrate = match options.bitrate {
+        Some(bitrate) => {
+            let (negative, value, exact) = bitrate.get_u64();
+            if negative || !exact {
+                return Err(Error::from_reason(
+                    "bitrate must be a whole number of bits per second",
+                ));
+            }
+            Some(value)
+        }
+        None => None,
+    };
     settings.realtime = options.realtime.unwrap_or(false);
     Ok(settings)
 }

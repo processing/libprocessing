@@ -27,7 +27,7 @@ fn sketch() -> error::Result<()> {
     let surface = glfw_ctx.create_surface(width, height)?;
     let graphics = graphics_create(surface, width, height, TextureFormat::Rgba16Float)?;
 
-    let handle = video_load("video/file_example_MP4_640_3MG.mp4")?;
+    let handle = video_load("video/orbit.mp4")?;
     let video = video_create(handle)?;
     let mut image_entity = None;
 

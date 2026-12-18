@@ -7,6 +7,12 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# the ffmpeg linked is the one packaging/ffmpeg provides, which is what we ship
+bundled = []
+# and it is linked into the binary
+static = ["bundled", "dep:ffmpeg-sys-next", "ffmpeg-sys-next/static"]
+
 [dependencies]
 bevy = { workspace = true }
 nannou_video = { git = "https://github.com/tychedelia/nannou", branch = "bevy-020" }
@@ -14,6 +20,7 @@ processing_core = { workspace = true }
 processing_render = { workspace = true }
 thiserror = "2"
 video-rs = "0.11"
+ffmpeg-sys-next = { version = "8.1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

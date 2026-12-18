@@ -6,7 +6,7 @@ movie = None
 def setup():
     global movie
     size(640, 360)
-    movie = create_video("video/file_example_MP4_640_3MG.mp4")
+    movie = create_video("video/orbit.mp4")
     movie.loop()
 
 

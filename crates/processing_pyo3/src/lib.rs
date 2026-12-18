@@ -1191,6 +1191,12 @@ pub mod processing_py {
     #[cfg(feature = "video")]
     #[pymodule_export]
     const HEVC: u8 = crate::video::HEVC;
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    const VP9: u8 = crate::video::VP9;
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    const AV1: u8 = crate::video::AV1;
     #[pymodule_export]
     const BLEND: PyBlendMode = PyBlendMode::from_preset(BlendMode::Blend);
     #[pymodule_export]
@@ -3775,12 +3781,12 @@ pub mod processing_py {
     /// Opens a video file that frames are added to with `add_frame()`.
     #[cfg(feature = "video")]
     #[pyfunction]
-    #[pyo3(signature = (path, *, fps=None, codec=video::H264, hardware=false, crf=None, bitrate=None, realtime=false))]
+    #[pyo3(signature = (path, *, fps=None, codec=video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
     fn create_recorder(
         path: &str,
         fps: Option<f64>,
         codec: u8,
-        hardware: bool,
+        hardware: Option<bool>,
         crf: Option<u8>,
         bitrate: Option<u64>,
         realtime: bool,
@@ -3792,14 +3798,14 @@ pub mod processing_py {
     /// Records the canvas to a video file, one frame per `draw()`, with sketch time stepped to match.
     #[cfg(feature = "video")]
     #[pyfunction]
-    #[pyo3(pass_module, signature = (path, *, fps=None, codec=video::H264, hardware=false, crf=None, bitrate=None, realtime=false))]
+    #[pyo3(pass_module, signature = (path, *, fps=None, codec=video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
     #[allow(clippy::too_many_arguments)]
     fn begin_record(
         module: &Bound<'_, PyModule>,
         path: &str,
         fps: Option<f64>,
         codec: u8,
-        hardware: bool,
+        hardware: Option<bool>,
         crf: Option<u8>,
         bitrate: Option<u64>,
         realtime: bool,

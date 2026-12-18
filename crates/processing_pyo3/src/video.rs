@@ -12,12 +12,18 @@ use pyo3::{
 
 pub const H264: u8 = 0;
 pub const HEVC: u8 = 1;
+pub const VP9: u8 = 2;
+pub const AV1: u8 = 3;
 
 pub(crate) fn codec(value: u8) -> PyResult<RecorderCodec> {
     match value {
         H264 => Ok(RecorderCodec::H264),
         HEVC => Ok(RecorderCodec::Hevc),
-        _ => Err(PyValueError::new_err("codec must be H264 or HEVC")),
+        VP9 => Ok(RecorderCodec::Vp9),
+        AV1 => Ok(RecorderCodec::Av1),
+        _ => Err(PyValueError::new_err(
+            "codec must be H264, HEVC, VP9 or AV1",
+        )),
     }
 }
 
@@ -97,7 +103,7 @@ impl Drop for Video {
 pub(crate) fn record_settings(
     fps: Option<f64>,
     codec: u8,
-    hardware: bool,
+    hardware: Option<bool>,
     crf: Option<u8>,
     bitrate: Option<u64>,
     realtime: bool,

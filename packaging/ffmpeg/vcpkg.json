@@ -1,0 +1,23 @@
+{
+  "name": "processing-ffmpeg",
+  "version-string": "0",
+  "builtin-baseline": "39ec37c17d122da0c98c3279e6a6b0f4efb75c4a",
+  "dependencies": [
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avdevice",
+        "avfilter",
+        "avformat",
+        "dav1d",
+        "svt-av1",
+        "swresample",
+        "swscale",
+        "vpx",
+        "zlib"
+      ]
+    }
+  ]
+}
