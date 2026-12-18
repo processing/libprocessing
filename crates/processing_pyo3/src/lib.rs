@@ -12,6 +12,7 @@ pub(crate) mod color;
 pub(crate) mod compute;
 #[cfg(feature = "cuda")]
 pub(crate) mod cuda;
+mod dmx;
 pub(crate) mod filter;
 mod glfw;
 mod gltf;
@@ -1214,6 +1215,16 @@ pub mod processing_py {
             PyModule::import(py, "random")?.call_method1("seed", (0,))?;
         }
         Ok(())
+    }
+
+    #[pymodule]
+    mod _dmx {
+        #[pymodule_export]
+        use crate::dmx::ArtNet;
+        #[pymodule_export]
+        use crate::dmx::Dmx;
+        #[pymodule_export]
+        use crate::dmx::Sacn;
     }
 
     #[pymodule]

@@ -148,3 +148,9 @@ Particle attributes are typed buffers. `position`, `velocity`, `scale` and `norm
 A buffer of raw bytes is bound as it is, and the shader's declaration decides how its bytes are read. Vertex data
 bound from a geometry is raw and tightly packed, so a shader declares a geometry's positions as `array<f32>` and reads
 three floats per vertex.
+
+### DMX
+
+Import `ArtNet` or `Sacn` from `processing_py.dmx`. Each output holds one universe.
+Set channels 1–512 to values 0–255 with `lights[channel] = value` or `lights.write(start, values)`.
+Call `lights.send()` each frame to transmit. `clear()` zeros the buffer and `stop()` closes the output.
