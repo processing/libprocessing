@@ -131,3 +131,9 @@ itself. Material bindings from 100 up are the engine's; a shader declares its ow
 ### Shader
 
 [//]: # (TODO: Document Shader API object, do we even need this with a sufficiently robust Material API?)
+
+### DMX
+
+Import `ArtNet` or `Sacn` from `processing_py.dmx`. Each output holds one universe.
+Set channels 1–512 to values 0–255 with `lights[channel] = value` or `lights.write(start, values)`.
+Call `lights.send()` each frame to transmit. `clear()` zeros the buffer and `stop()` closes the output.

@@ -9,6 +9,7 @@ use crate::color::Color;
 
 mod audio;
 mod color;
+mod dmx;
 mod error;
 
 thread_local! {
