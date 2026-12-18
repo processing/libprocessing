@@ -120,6 +120,11 @@ impl ElementLayout {
     }
 }
 
+/// `size` rounded up to the whole words the GPU copies in.
+pub fn word_aligned(size: u64) -> u64 {
+    size.next_multiple_of(COPY_BUFFER_ALIGNMENT)
+}
+
 /// A kernel whose scalar arrays index typed buffers by their stride.
 #[derive(Component)]
 pub struct FlatView;
@@ -133,6 +138,8 @@ pub struct Buffer {
     pub size: u64,
     /// `None` for a buffer of raw bytes.
     pub layout: Option<ElementLayout>,
+    /// Bytes past the data that round the stored size up to a whole word.
+    pub pad: u64,
     pub(crate) synced: bool,
     /// Bytes written to the CPU copy and not yet to the GPU.
     pub(crate) pending: Option<(u64, u64)>,
@@ -143,7 +150,7 @@ impl Buffer {
     pub fn data_size(&self) -> u64 {
         match self.layout {
             Some(layout) => self.size / layout.stride as u64 * layout.size as u64,
-            None => self.size,
+            None => self.size - self.pad,
         }
     }
 
@@ -312,11 +319,12 @@ fn readback_buffer(device: &RenderDevice, size: u64) -> WgpuBuffer {
 }
 
 pub fn create_buffer(
-    In((size, layout)): In<(u64, Option<ElementLayout>)>,
+    In((data_size, layout)): In<(u64, Option<ElementLayout>)>,
     mut commands: Commands,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     render_device: Res<RenderDevice>,
 ) -> Entity {
+    let size = word_aligned(data_size);
     let handle = buffers.add(ShaderBuffer::new(
         vec![0u8; size as usize],
         RenderAssetUsages::all(),
@@ -327,6 +335,7 @@ pub fn create_buffer(
             readback_buffer: readback_buffer(&render_device, size),
             size,
             layout,
+            pad: size - data_size,
             synced: true,
             pending: None,
         })
@@ -334,11 +343,12 @@ pub fn create_buffer(
 }
 
 pub fn create_buffer_with_usage(
-    In((size, extra_usage)): In<(u64, BufferUsages)>,
+    In((data_size, extra_usage)): In<(u64, BufferUsages)>,
     mut commands: Commands,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     render_device: Res<RenderDevice>,
 ) -> Entity {
+    let size = word_aligned(data_size);
     let mut shader_buffer = ShaderBuffer::new(vec![0u8; size as usize], RenderAssetUsages::all());
     shader_buffer.buffer_usage |= extra_usage;
     let handle = buffers.add(shader_buffer);
@@ -348,6 +358,7 @@ pub fn create_buffer_with_usage(
             readback_buffer: readback_buffer(&render_device, size),
             size,
             layout: None,
+            pad: size - data_size,
             synced: true,
             pending: None,
         })
@@ -355,12 +366,14 @@ pub fn create_buffer_with_usage(
 }
 
 pub fn create_buffer_with_data(
-    In((data, layout)): In<(Vec<u8>, Option<ElementLayout>)>,
+    In((mut data, layout)): In<(Vec<u8>, Option<ElementLayout>)>,
     mut commands: Commands,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     render_device: Res<RenderDevice>,
 ) -> Entity {
-    let size = data.len() as u64;
+    let data_size = data.len() as u64;
+    let size = word_aligned(data_size);
+    data.resize(size as usize, 0);
     let handle = buffers.add(ShaderBuffer::new(data, RenderAssetUsages::all()));
     commands
         .spawn(Buffer {
@@ -368,6 +381,7 @@ pub fn create_buffer_with_data(
             readback_buffer: readback_buffer(&render_device, size),
             size,
             layout,
+            pad: size - data_size,
             synced: true,
             pending: None,
         })

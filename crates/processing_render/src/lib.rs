@@ -2917,10 +2917,11 @@ pub fn buffer_set_layout(entity: Entity, layout: compute::ElementLayout) -> erro
                 "the buffer holds {}-byte elements, not {}-byte ones",
                 existing.size, layout.size
             ))),
-            None if !buffer.size.is_multiple_of(layout.stride as u64) => {
+            None if !buffer.data_size().is_multiple_of(layout.stride as u64) => {
                 Err(error::ProcessingError::InvalidArgument(format!(
                     "a {}-byte buffer can't hold these elements, which take {} bytes each",
-                    buffer.size, layout.stride
+                    buffer.data_size(),
+                    layout.stride
                 )))
             }
             None => {
@@ -3025,6 +3026,7 @@ fn buffer_write_range(
             Some(layout) => layout.pad(&data),
             None => data,
         };
+        let (offset, data) = whole_words(app, entity, offset, data)?;
         compute::write(
             app,
             entity,
@@ -3035,6 +3037,40 @@ fn buffer_write_range(
             },
         )
     })
+}
+
+/// Widens a write to the whole words the GPU copies in, keeping the bytes around it.
+fn whole_words(
+    app: &mut App,
+    entity: Entity,
+    offset: u64,
+    data: Vec<u8>,
+) -> error::Result<(u64, Vec<u8>)> {
+    let end = offset + data.len() as u64;
+    let (start, stop) = (
+        offset - offset % bevy::render::render_resource::COPY_BUFFER_ALIGNMENT,
+        compute::word_aligned(end),
+    );
+    if (start, stop) == (offset, end) {
+        return Ok((offset, data));
+    }
+    ensure_buffer_synced(app, entity)?;
+    let handle = app
+        .world()
+        .get::<compute::Buffer>(entity)
+        .ok_or(error::ProcessingError::BufferNotFound)?
+        .handle
+        .clone();
+    let mut words = app
+        .world()
+        .resource::<Assets<bevy::render::storage::ShaderBuffer>>()
+        .get(&handle)
+        .and_then(compute::shader_buffer_bytes)
+        .ok_or(error::ProcessingError::BufferNotFound)?[start as usize..stop as usize]
+        .to_vec();
+    let at = (offset - start) as usize;
+    words[at..at + data.len()].copy_from_slice(&data);
+    Ok((start, words))
 }
 
 pub fn buffer_read_element(entity: Entity, offset: u64, len: u64) -> error::Result<Vec<u8>> {

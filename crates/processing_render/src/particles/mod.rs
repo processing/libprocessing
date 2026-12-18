@@ -463,8 +463,11 @@ fn make_buffer(
     extra_usage: BufferUsages,
     layout: Option<compute::ElementLayout>,
 ) -> Entity {
-    let byte_size = initial.len() as u64;
-    let mut shader_buffer = ShaderBuffer::new(initial.to_vec(), RenderAssetUsages::all());
+    let data_size = initial.len() as u64;
+    let byte_size = compute::word_aligned(data_size);
+    let mut stored = initial.to_vec();
+    stored.resize(byte_size as usize, 0);
+    let mut shader_buffer = ShaderBuffer::new(stored, RenderAssetUsages::all());
     shader_buffer.buffer_usage |= extra_usage;
     let handle = shader_buffers.add(shader_buffer);
     let readback = render_device.create_buffer(&BufferDescriptor {
@@ -479,6 +482,7 @@ fn make_buffer(
             readback_buffer: readback,
             size: byte_size,
             layout,
+            pad: byte_size - data_size,
             synced: true,
             pending: None,
         })
