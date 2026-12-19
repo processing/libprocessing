@@ -287,6 +287,7 @@ pub fn particles_kernel_field() -> error::Result<Entity> {
 pub fn particles_kernel_attr_linear() -> error::Result<Entity> {
     let shader = shader_load("embedded://processing_render/particles/kernels/attr_linear.wgsl")?;
     let entity = compute_create(shader)?;
+    crate::compute::view_flat(entity)?;
     compute_set(entity, "scale", ShaderValue::Float(1.0))?;
     compute_set(entity, "offset", ShaderValue::Float(0.0))?;
     Ok(entity)
@@ -295,6 +296,7 @@ pub fn particles_kernel_attr_linear() -> error::Result<Entity> {
 pub fn particles_kernel_attr_combine() -> error::Result<Entity> {
     let shader = shader_load("embedded://processing_render/particles/kernels/attr_combine.wgsl")?;
     let entity = compute_create(shader)?;
+    crate::compute::view_flat(entity)?;
     compute_set(entity, "op", ShaderValue::UInt(COMBINE_ADD))?;
     compute_set(entity, "b_scale", ShaderValue::Float(1.0))?;
     compute_set(entity, "b_offset", ShaderValue::Float(0.0))?;
@@ -304,6 +306,7 @@ pub fn particles_kernel_attr_combine() -> error::Result<Entity> {
 pub fn particles_kernel_attr_mix() -> error::Result<Entity> {
     let shader = shader_load("embedded://processing_render/particles/kernels/attr_mix.wgsl")?;
     let entity = compute_create(shader)?;
+    crate::compute::view_flat(entity)?;
     compute_set(entity, "t_scale", ShaderValue::Float(1.0))?;
     compute_set(entity, "t_offset", ShaderValue::Float(0.0))?;
     compute_set(entity, "t_clamp", ShaderValue::UInt(1))?;

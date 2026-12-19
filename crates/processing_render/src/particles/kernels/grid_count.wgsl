@@ -9,16 +9,16 @@ struct Params {
     _pad: u32,
 }
 
-@group(0) @binding(0) var<storage, read>            position: array<f32>;
+@group(0) @binding(0) var<storage, read>            position: array<vec3<f32>>;
 @group(0) @binding(1) var<storage, read_write>      counts:   array<atomic<u32>>;
 @group(0) @binding(2) var<uniform>                  params:   Params;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let n = arrayLength(&position) / 3u;
+    let n = arrayLength(&position);
     if i >= n { return; }
-    let p = vec3<f32>(position[i * 3u], position[i * 3u + 1u], position[i * 3u + 2u]);
+    let p = position[i];
     let dims = vec3<u32>(params.dims_x, params.dims_y, params.dims_z);
     atomicAdd(&counts[cell_of(p, params.grid_min, params.cell_size, dims)], 1u);
 }

@@ -9,18 +9,17 @@ struct Params {
     _pad: u32,
 }
 
-@group(0) @binding(0) var<storage, read_write> position: array<f32>;
-@group(0) @binding(1) var<storage, read_write> velocity: array<f32>;
+@group(0) @binding(0) var<storage, read_write> position: array<vec3<f32>>;
+@group(0) @binding(1) var<storage, read_write> velocity: array<vec3<f32>>;
 @group(0) @binding(2) var<uniform> params: Params;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let count = arrayLength(&position) / 3u;
+    let count = arrayLength(&position);
     if i >= count { return; }
 
-    let pi = i * 3u;
-    let pos = vec3<f32>(position[pi], position[pi + 1u], position[pi + 2u]);
+    let pos = position[i];
     let diff = pos - params.center;
     let d2 = dot(diff, diff);
     let r2 = params.radius * params.radius;
@@ -34,10 +33,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pos_push = dir * (params.position_kick * fall);
     let vel_push = dir * (params.velocity_kick * fall);
 
-    position[pi]      = position[pi]      + pos_push.x;
-    position[pi + 1u] = position[pi + 1u] + pos_push.y;
-    position[pi + 2u] = position[pi + 2u] + pos_push.z;
-    velocity[pi]      = velocity[pi]      + vel_push.x;
-    velocity[pi + 1u] = velocity[pi + 1u] + vel_push.y;
-    velocity[pi + 2u] = velocity[pi + 2u] + vel_push.z;
+    position[i] = position[i] + pos_push;
+    velocity[i] = velocity[i] + vel_push;
 }

@@ -3350,6 +3350,16 @@ pub extern "C" fn processing_buffer_create(size: u64) -> u64 {
         .unwrap_or(0)
 }
 
+/// A zeroed buffer of `count` elements of `components` (1 to 4) floats or integers each.
+/// Reads and writes use tightly packed elements.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_buffer_create_vectors(components: u32, count: u64) -> u64 {
+    error::clear_error();
+    error::check(|| buffer_create_vectors(components, count))
+        .map(|e| e.to_bits())
+        .unwrap_or(0)
+}
+
 /// # Safety
 /// - `data` is valid for `len` byte reads.
 #[unsafe(no_mangle)]

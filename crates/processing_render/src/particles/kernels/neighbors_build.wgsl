@@ -8,7 +8,7 @@ struct Params {
     max_neighbors: u32,
 }
 
-@group(0) @binding(0) var<storage, read>       position:       array<f32>;
+@group(0) @binding(0) var<storage, read>       position:       array<vec3<f32>>;
 @group(0) @binding(1) var<storage, read>       grid_offsets:   array<u32>;
 @group(0) @binding(2) var<storage, read>       grid_sorted:    array<u32>;
 @group(0) @binding(3) var<uniform>             grid:           Grid;
@@ -16,16 +16,12 @@ struct Params {
 @group(0) @binding(5) var<storage, read_write> neighbor_count: array<u32>;
 @group(0) @binding(6) var<uniform>             params:         Params;
 
-fn load_pos(i: u32) -> vec3<f32> {
-    return vec3<f32>(position[i * 3u], position[i * 3u + 1u], position[i * 3u + 2u]);
-}
-
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     if i >= arrayLength(&neighbor_count) { return; }
 
-    let pos = load_pos(i);
+    let pos = position[i];
     let r2 = params.radius * params.radius;
     let dims = grid.dims;
     let base = cell_coords(pos, grid.origin, grid.cell_size, dims);
@@ -63,7 +59,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     }
                     let j = grid_sorted[s];
                     if j == i { continue; }
-                    let diff = load_pos(j) - pos;
+                    let diff = position[j] - pos;
                     if dot(diff, diff) <= r2 {
                         neighbors[first + found] = j;
                         found += 1u;

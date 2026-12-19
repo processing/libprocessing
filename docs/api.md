@@ -131,3 +131,20 @@ itself. Material bindings from 100 up are the engine's; a shader declares its ow
 ### Shader
 
 [//]: # (TODO: Document Shader API object, do we even need this with a sufficiently robust Material API?)
+
+### Buffer
+
+A buffer is memory on the GPU that a compute shader or material reads and writes as a storage array. A buffer either
+holds raw bytes or has an element type: one to four floats or integers.
+
+A typed buffer stores its elements the way WGSL lays out an array of that type, so a shader declares it by its element
+type: `array<f32>`, `array<vec2<f32>>`, `array<vec3<f32>>` or `array<vec4<f32>>`. A `vec3<f32>` takes 16 bytes in a WGSL
+array. Reads and writes through the API use tightly packed elements, 12 bytes for a `vec3<f32>`, and the library adds
+and removes the spacing. Binding a typed buffer to an array declared with a different element type is an error.
+
+Particle attributes are typed buffers. `position`, `velocity`, `scale` and `normal` are `vec3<f32>`, `rotation` and
+`color` are `vec4<f32>`, and `uv` is `vec2<f32>`.
+
+A buffer of raw bytes is bound as it is, and the shader's declaration decides how its bytes are read. Vertex data
+bound from a geometry is raw and tightly packed, so a shader declares a geometry's positions as `array<f32>` and reads
+three floats per vertex.

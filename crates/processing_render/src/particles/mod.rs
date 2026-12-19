@@ -250,8 +250,13 @@ pub fn create(
             )));
         }
         let initial = tile_seed(&per_element, capacity as usize);
-        let buffer_entity =
-            make_buffer(&mut commands, &mut shader_buffers, &render_device, &initial);
+        let buffer_entity = make_column(
+            &mut commands,
+            &mut shader_buffers,
+            &render_device,
+            &initial,
+            attr.format,
+        );
         buffers.insert(attr_entity, buffer_entity);
     }
 
@@ -310,8 +315,13 @@ pub fn create_from_geometry(
                 }
             });
 
-        let buffer_entity =
-            make_buffer(&mut commands, &mut shader_buffers, &render_device, &initial);
+        let buffer_entity = make_column(
+            &mut commands,
+            &mut shader_buffers,
+            &render_device,
+            &initial,
+            attr.format,
+        );
         buffers.insert(attr_entity, buffer_entity);
     }
 
@@ -409,18 +419,22 @@ pub fn particles_reset_indices(particles_entity: Entity) -> error::Result<()> {
     crate::buffer_write(indirect, u32s_to_bytes(&[0, 1, 0, 0, 0]))
 }
 
-fn make_buffer(
+/// A column buffer holding the tightly packed `initial` elements.
+fn make_column(
     commands: &mut Commands,
     shader_buffers: &mut Assets<ShaderBuffer>,
     render_device: &RenderDevice,
     initial: &[u8],
+    format: AttributeFormat,
 ) -> Entity {
-    make_buffer_with_usage(
+    let layout = format.layout();
+    make_buffer(
         commands,
         shader_buffers,
         render_device,
-        initial,
+        &layout.pad(initial),
         BufferUsages::empty(),
+        Some(layout),
     )
 }
 
@@ -431,8 +445,29 @@ fn make_buffer_with_usage(
     initial: &[u8],
     extra_usage: BufferUsages,
 ) -> Entity {
-    let byte_size = initial.len() as u64;
-    let mut shader_buffer = ShaderBuffer::new(initial.to_vec(), RenderAssetUsages::all());
+    make_buffer(
+        commands,
+        shader_buffers,
+        render_device,
+        initial,
+        extra_usage,
+        None,
+    )
+}
+
+fn make_buffer(
+    commands: &mut Commands,
+    shader_buffers: &mut Assets<ShaderBuffer>,
+    render_device: &RenderDevice,
+    initial: &[u8],
+    extra_usage: BufferUsages,
+    layout: Option<compute::ElementLayout>,
+) -> Entity {
+    let data_size = initial.len() as u64;
+    let byte_size = compute::word_aligned(data_size);
+    let mut stored = initial.to_vec();
+    stored.resize(byte_size as usize, 0);
+    let mut shader_buffer = ShaderBuffer::new(stored, RenderAssetUsages::all());
     shader_buffer.buffer_usage |= extra_usage;
     let handle = shader_buffers.add(shader_buffer);
     let readback = render_device.create_buffer(&BufferDescriptor {
@@ -446,6 +481,8 @@ fn make_buffer_with_usage(
             handle,
             readback_buffer: readback,
             size: byte_size,
+            layout,
+            pad: byte_size - data_size,
             synced: true,
             pending: None,
         })
@@ -610,7 +647,13 @@ pub fn materialize_attribute(
         (AttributeSeed::Declare(Some(_)), _) | (_, None) => tile_seed(&per_element, capacity),
         (_, Some(bytes)) => bytes,
     };
-    let buffer_entity = make_buffer(&mut commands, &mut shader_buffers, &render_device, &initial);
+    let buffer_entity = make_column(
+        &mut commands,
+        &mut shader_buffers,
+        &render_device,
+        &initial,
+        attr.format,
+    );
     particles_q
         .get_mut(particles_entity)
         .map_err(|_| ProcessingError::ParticlesNotFound)?

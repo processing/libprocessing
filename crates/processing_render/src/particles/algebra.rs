@@ -4,6 +4,7 @@ use bevy::prelude::Entity;
 
 use processing_core::error::{ProcessingError, Result};
 
+use crate::compute::{float_stride, view_flat};
 use crate::shader_value::ShaderValue;
 use crate::{buffer_size, compute_dispatch_no_update, compute_set, shader_create_with_features};
 
@@ -31,6 +32,8 @@ struct Params {
     op: u32,
     p0: f32,
     p1: f32,
+    // floats from one element to the next
+    stride: u32,
 }
 
 @if(in_place)  @group(0) @binding(0) var<storage, read_write> a:   array<f32>;
@@ -60,12 +63,12 @@ fn apply_op(x: f32) -> f32 {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let n = arrayLength(&a) / params.components;
+    let n = arrayLength(&a) / params.stride;
     if i >= n { return; }
     // normalize and limit scale the whole vector by its length
     var len2 = 0.0;
     for (var c = 0u; c < params.components; c = c + 1u) {
-        let x = a[i * params.components + c];
+        let x = a[i * params.stride + c];
         len2 += x * x;
     }
     let len = sqrt(len2);
@@ -76,7 +79,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         k = clamp(len, params.p0, params.p1) / len;
     }
     for (var c = 0u; c < params.components; c = c + 1u) {
-        let idx = i * params.components + c;
+        let idx = i * params.stride + c;
         var r = a[idx] * k;
         if params.op < 13u { r = apply_op(a[idx]); }
         @if(in_place)  { a[idx] = r; }
@@ -102,6 +105,8 @@ fn variants(cache: &Mutex<Option<(Entity, Entity)>>, src: &str) -> Result<Varian
     let in_place = shader_create_with_features(src, &[("in_place", true)])?;
     let out_of_place = crate::compute_create(out_of_place)?;
     let in_place = crate::compute_create(in_place)?;
+    view_flat(out_of_place)?;
+    view_flat(in_place)?;
     *guard = Some((out_of_place, in_place));
     Ok(Variants {
         out_of_place,
@@ -125,6 +130,16 @@ fn check_components(verb: &str, components: u32) -> Result<()> {
     Ok(())
 }
 
+/// Whether `buffer` spaces its `components`-wide elements as the first operand does.
+fn same_stride(verb: &str, buffer: Entity, components: u32, stride: u32) -> Result<()> {
+    if float_stride(buffer, components)? != stride {
+        return Err(ProcessingError::InvalidArgument(format!(
+            "{verb}: the buffers space their elements differently"
+        )));
+    }
+    Ok(())
+}
+
 fn ensure_no_alias(verb: &str, rw: Entity, reads: &[Entity]) -> Result<()> {
     if reads.contains(&rw) {
         return Err(ProcessingError::InvalidArgument(format!(
@@ -139,10 +154,12 @@ pub fn map(dst: Entity, a: Entity, components: u32, op: u32, p0: f32, p1: f32) -
     check_components("map", components)?;
     let v = variants(&MAP, MAP_SRC)?;
     let floats = buffer_size(a)? / 4;
+    let stride = float_stride(a, components)?;
 
     if dst == a {
         let c = v.in_place;
         compute_set(c, "a", ShaderValue::Buffer(a))?;
+        compute_set(c, "stride", ShaderValue::UInt(stride))?;
         compute_set(c, "components", ShaderValue::UInt(components))?;
         compute_set(c, "op", ShaderValue::UInt(op))?;
         compute_set(c, "p0", ShaderValue::Float(p0))?;
@@ -150,8 +167,10 @@ pub fn map(dst: Entity, a: Entity, components: u32, op: u32, p0: f32, p1: f32) -
         dispatch_particles(c, floats, components)
     } else {
         let c = v.out_of_place;
+        same_stride("map", dst, components, stride)?;
         compute_set(c, "a", ShaderValue::Buffer(a))?;
         compute_set(c, "dst", ShaderValue::Buffer(dst))?;
+        compute_set(c, "stride", ShaderValue::UInt(stride))?;
         compute_set(c, "components", ShaderValue::UInt(components))?;
         compute_set(c, "op", ShaderValue::UInt(op))?;
         compute_set(c, "p0", ShaderValue::Float(p0))?;
@@ -168,6 +187,8 @@ struct Params {
     b_offset: f32,
     // 1 = one `b` per particle, applied to every component
     b_components: u32,
+    // floats from one element to the next
+    stride: u32,
 }
 
 @if(in_place)  @group(0) @binding(0) var<storage, read_write> a:   array<f32>;
@@ -192,10 +213,10 @@ fn combine_op(x: f32, y: f32) -> f32 {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let n = arrayLength(&a) / params.components;
+    let n = arrayLength(&a) / params.stride;
     if i >= n { return; }
     for (var c = 0u; c < params.components; c = c + 1u) {
-        let idx = i * params.components + c;
+        let idx = i * params.stride + c;
         let b_idx = select(idx, i, params.b_components == 1u);
         let r = combine_op(a[idx], b[b_idx] * params.b_scale + params.b_offset);
         @if(in_place)  { a[idx] = r; }
@@ -229,11 +250,16 @@ pub fn combine(
         )));
     };
 
+    let stride = float_stride(a, components)?;
+    if b_components != 1 {
+        same_stride("combine", b, components, stride)?;
+    }
     let c = if dst == a {
         ensure_no_alias("combine", a, &[b])?;
         v.in_place
     } else {
         ensure_no_alias("combine", dst, &[a, b])?;
+        same_stride("combine", dst, components, stride)?;
         compute_set(v.out_of_place, "a", ShaderValue::Buffer(a))?;
         compute_set(v.out_of_place, "dst", ShaderValue::Buffer(dst))?;
         v.out_of_place
@@ -247,6 +273,7 @@ pub fn combine(
     compute_set(c, "b_scale", ShaderValue::Float(b_scale))?;
     compute_set(c, "b_offset", ShaderValue::Float(b_offset))?;
     compute_set(c, "b_components", ShaderValue::UInt(b_components))?;
+    compute_set(c, "stride", ShaderValue::UInt(stride))?;
     dispatch_particles(c, floats, components)
 }
 
@@ -256,6 +283,8 @@ struct Params {
     t_clamp: u32,
     t_scale: f32,
     t_offset: f32,
+    // floats from one element to the next
+    stride: u32,
 }
 
 @if(in_place)  @group(0) @binding(0) var<storage, read_write> a:   array<f32>;
@@ -268,13 +297,13 @@ struct Params {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let n = arrayLength(&a) / params.components;
+    let n = arrayLength(&a) / params.stride;
     if i >= n { return; }
     // t is one value per particle, broadcast across the components.
     var tv = t[i] * params.t_scale + params.t_offset;
     if params.t_clamp != 0u { tv = clamp(tv, 0.0, 1.0); }
     for (var c = 0u; c < params.components; c = c + 1u) {
-        let idx = i * params.components + c;
+        let idx = i * params.stride + c;
         let r = mix(a[idx], b[idx], tv);
         @if(in_place)  { a[idx] = r; }
         @if(!in_place) { dst[idx] = r; }
@@ -298,11 +327,14 @@ pub fn mix(
     let v = variants(&MIX, MIX_SRC)?;
     let floats = buffer_size(a)? / 4;
 
+    let stride = float_stride(a, components)?;
+    same_stride("mix", b, components, stride)?;
     let c = if dst == a {
         ensure_no_alias("mix", a, &[b, t])?;
         v.in_place
     } else {
         ensure_no_alias("mix", dst, &[a, b, t])?;
+        same_stride("mix", dst, components, stride)?;
         compute_set(v.out_of_place, "a", ShaderValue::Buffer(a))?;
         compute_set(v.out_of_place, "dst", ShaderValue::Buffer(dst))?;
         v.out_of_place
@@ -316,6 +348,7 @@ pub fn mix(
     compute_set(c, "t_scale", ShaderValue::Float(t_scale))?;
     compute_set(c, "t_offset", ShaderValue::Float(t_offset))?;
     compute_set(c, "t_clamp", ShaderValue::UInt(t_clamp as u32))?;
+    compute_set(c, "stride", ShaderValue::UInt(stride))?;
     dispatch_particles(c, floats, components)
 }
 
@@ -370,6 +403,7 @@ fn single_pipeline(cache: &Mutex<Option<Entity>>, src: &str) -> Result<Entity> {
         return Ok(e);
     }
     let compute = crate::compute_create(crate::shader_create(src)?)?;
+    view_flat(compute)?;
     *guard = Some(compute);
     Ok(compute)
 }
@@ -415,7 +449,7 @@ pub const REDUCE_SUMSQ: u32 = 4;
 pub const REDUCE_MEAN: u32 = 5;
 
 const REDUCE_SRC: &str = r#"
-struct Params { components: u32, op: u32 }
+struct Params { components: u32, op: u32, stride: u32 }
 
 @group(0) @binding(0) var<storage, read>       src: array<f32>;
 @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
@@ -426,7 +460,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     let n = arrayLength(&dst);
     if i >= n { return; }
-    let base = i * params.components;
+    let base = i * params.stride;
     var s = 0.0;
     var ss = 0.0;
     var mn = src[base];
@@ -459,13 +493,18 @@ pub fn reduce_components(dst: Entity, src: Entity, components: u32, op: u32) -> 
     compute_set(c, "src", ShaderValue::Buffer(src))?;
     compute_set(c, "dst", ShaderValue::Buffer(dst))?;
     compute_set(c, "components", ShaderValue::UInt(components))?;
+    compute_set(
+        c,
+        "stride",
+        ShaderValue::UInt(float_stride(src, components)?),
+    )?;
     compute_set(c, "op", ShaderValue::UInt(op))?;
     let n = (buffer_size(dst)? / 4) as u32;
     compute_dispatch_no_update(c, n.div_ceil(WG), 1, 1)
 }
 
 const EXTRACT_SRC: &str = r#"
-struct Params { components: u32, index: u32 }
+struct Params { stride: u32, index: u32 }
 
 @group(0) @binding(0) var<storage, read>       src: array<f32>;
 @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
@@ -476,7 +515,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     let n = arrayLength(&dst);
     if i >= n { return; }
-    dst[i] = src[i * params.components + params.index];
+    dst[i] = src[i * params.stride + params.index];
 }
 "#;
 
@@ -493,14 +532,18 @@ pub fn extract(dst: Entity, src: Entity, components: u32, index: u32) -> Result<
     let c = single_pipeline(&EXTRACT, EXTRACT_SRC)?;
     compute_set(c, "src", ShaderValue::Buffer(src))?;
     compute_set(c, "dst", ShaderValue::Buffer(dst))?;
-    compute_set(c, "components", ShaderValue::UInt(components))?;
+    compute_set(
+        c,
+        "stride",
+        ShaderValue::UInt(float_stride(src, components)?),
+    )?;
     compute_set(c, "index", ShaderValue::UInt(index))?;
     let n = (buffer_size(dst)? / 4) as u32;
     compute_dispatch_no_update(c, n.div_ceil(WG), 1, 1)
 }
 
 const PACK_SRC: &str = r#"
-struct Params { components: u32 }
+struct Params { stride: u32 }
 
 @group(0) @binding(0) var<storage, read> s0: array<f32>;
 @group(0) @binding(1) var<storage, read> s1: array<f32>;
@@ -514,7 +557,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     let n = arrayLength(&s0);
     if i >= n { return; }
-    let c = params.components;
+    let c = params.stride;
     dst[i * c + 0u] = s0[i];
     dst[i * c + 1u] = s1[i];
     @if(ge3) { dst[i * c + 2u] = s2[i]; }
@@ -539,6 +582,9 @@ fn pack_pipeline(components: u32) -> Result<Entity> {
             PACK_SRC,
             &[("ge3", true), ("ge4", true)],
         )?)?;
+        for compute in [p2, p3, p4] {
+            view_flat(compute)?;
+        }
         *guard = Some([p2, p3, p4]);
     }
     Ok(guard.unwrap()[(components - 2) as usize])
@@ -563,7 +609,11 @@ pub fn pack(dst: Entity, sources: &[Entity]) -> Result<()> {
         compute_set(c, "s3", ShaderValue::Buffer(sources[3]))?;
     }
     compute_set(c, "dst", ShaderValue::Buffer(dst))?;
-    compute_set(c, "components", ShaderValue::UInt(components))?;
+    compute_set(
+        c,
+        "stride",
+        ShaderValue::UInt(float_stride(dst, components)?),
+    )?;
     let n = (buffer_size(sources[0])? / 4) as u32;
     compute_dispatch_no_update(c, n.div_ceil(WG), 1, 1)
 }
@@ -579,6 +629,8 @@ struct Params {
     seed: u32,
     scale: f32,
     offset: f32,
+    // floats from one element to the next
+    stride: u32,
 }
 
 @group(0) @binding(0) var<storage, read_write> dst: array<f32>;
@@ -601,7 +653,7 @@ fn rnd(x: u32) -> f32 {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let n = arrayLength(&dst) / params.components;
+    let n = arrayLength(&dst) / params.stride;
     if i >= n { return; }
     for (var c = 0u; c < params.components; c = c + 1u) {
         let id = i * params.components + c;
@@ -616,7 +668,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             default: { v = rnd(base); }
         }
-        dst[id] = v * params.scale + params.offset;
+        dst[i * params.stride + c] = v * params.scale + params.offset;
     }
 }
 "#;
@@ -639,6 +691,11 @@ pub fn generate(
     compute_set(c, "seed", ShaderValue::UInt(seed))?;
     compute_set(c, "scale", ShaderValue::Float(scale))?;
     compute_set(c, "offset", ShaderValue::Float(offset))?;
+    compute_set(
+        c,
+        "stride",
+        ShaderValue::UInt(float_stride(dst, components)?),
+    )?;
     let floats = buffer_size(dst)? / 4;
     dispatch_particles(c, floats, components)
 }

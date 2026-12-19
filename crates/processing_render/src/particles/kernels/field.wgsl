@@ -9,18 +9,17 @@ struct Params {
     _pad2: u32,
 }
 
-@group(0) @binding(0) var<storage, read> position: array<f32>;
+@group(0) @binding(0) var<storage, read> position: array<vec3<f32>>;
 @group(0) @binding(1) var<storage, read_write> weight: array<f32>;
 @group(0) @binding(2) var<uniform> params: Params;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let count = arrayLength(&position) / 3u;
+    let count = arrayLength(&position);
     if i >= count { return; }
 
-    let pi = i * 3u;
-    let pos = vec3<f32>(position[pi], position[pi + 1u], position[pi + 2u]);
+    let pos = position[i];
     let diff = pos - params.center;
     let d2 = dot(diff, diff);
     let r2 = params.radius * params.radius;

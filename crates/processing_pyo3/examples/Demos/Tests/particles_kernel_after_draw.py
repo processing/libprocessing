@@ -27,17 +27,17 @@ struct Params {
     dy: f32,
 }
 
-@group(0) @binding(0) var<storage, read_write> position: array<f32>;
+@group(0) @binding(0) var<storage, read_write> position: array<vec3<f32>>;
 @group(0) @binding(1) var<uniform> params: Params;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    if i >= arrayLength(&position) / 3u {
+    if i >= arrayLength(&position) {
         return;
     }
-    position[i * 3u + 0u] += params.dx;
-    position[i * 3u + 1u] += params.dy;
+    position[i].x += params.dx;
+    position[i].y += params.dy;
 }
 """))
 

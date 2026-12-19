@@ -26,6 +26,7 @@ fn reduce_compute() -> Result<Entity> {
         return Ok(e);
     }
     let compute = compute_create(shader_load(SHADER)?)?;
+    crate::compute::view_flat(compute)?;
     *guard = Some(compute);
     Ok(compute)
 }
@@ -58,6 +59,7 @@ pub fn reduce(values: Entity, op: u32) -> Result<f32> {
     }
 
     let compute = reduce_compute()?;
+    let (mut components, mut stride) = crate::compute::float_spacing(values)?;
     let mut cur = values;
     let mut cur_n = n;
     let mut level = 0usize;
@@ -70,6 +72,8 @@ pub fn reduce(values: Entity, op: u32) -> Result<f32> {
         compute_set(compute, "output", ShaderValue::Buffer(out))?;
         compute_set(compute, "mode", ShaderValue::UInt(op))?;
         compute_set(compute, "count", ShaderValue::UInt(cur_n))?;
+        compute_set(compute, "components", ShaderValue::UInt(components))?;
+        compute_set(compute, "stride", ShaderValue::UInt(stride))?;
         compute_dispatch(compute, num_wg, 1, 1)?;
 
         if num_wg == 1 {
@@ -78,6 +82,7 @@ pub fn reduce(values: Entity, op: u32) -> Result<f32> {
         }
         cur = out;
         cur_n = num_wg;
+        (components, stride) = (1, 1);
         level += 1;
     }
 }

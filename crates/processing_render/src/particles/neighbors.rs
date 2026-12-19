@@ -16,6 +16,8 @@ use crate::{
 const BUILD_SHADER: &str = "embedded://processing_render/particles/kernels/neighbors_build.wgsl";
 const REDUCE_SHADER: &str = "embedded://processing_render/particles/kernels/neighbors_reduce.wgsl";
 const WG: u32 = 64;
+/// The neighbor kernels' count operation.
+const OP_COUNT: u32 = 2;
 
 static COMPUTES: Mutex<Option<(Entity, Entity)>> = Mutex::new(None);
 
@@ -26,6 +28,7 @@ fn computes() -> Result<(Entity, Entity)> {
     }
     let build = compute_create(shader_load(BUILD_SHADER)?)?;
     let reduce = compute_create(shader_load(REDUCE_SHADER)?)?;
+    crate::compute::view_flat(reduce)?;
     *guard = Some((build, reduce));
     Ok((build, reduce))
 }
@@ -131,6 +134,12 @@ pub fn particles_neighbor_reduce(
     compute_set(reduce, "op", ShaderValue::UInt(op))?;
     compute_set(reduce, "falloff_mode", ShaderValue::UInt(falloff_mode))?;
     compute_set(reduce, "components", ShaderValue::UInt(components))?;
+    // a count reads no `source`, and its `out` is one float per particle
+    let stride = match op {
+        OP_COUNT => 1,
+        _ => crate::compute::float_stride(source, components)?,
+    };
+    compute_set(reduce, "stride", ShaderValue::UInt(stride))?;
     compute_set(reduce, "relative", ShaderValue::UInt(relative as u32))?;
     compute_dispatch_no_update(reduce, capacity.div_ceil(WG), 1, 1)
 }

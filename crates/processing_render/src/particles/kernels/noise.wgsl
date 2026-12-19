@@ -5,7 +5,7 @@ struct Params {
     divergence_free: u32,
 }
 
-@group(0) @binding(0) var<storage, read_write> position: array<f32>;
+@group(0) @binding(0) var<storage, read_write> position: array<vec3<f32>>;
 @group(0) @binding(1) var<uniform> params: Params;
 
 fn hash(p: vec3<f32>) -> f32 {
@@ -66,15 +66,11 @@ fn curl_noise(p: vec3<f32>, eps: f32) -> vec3<f32> {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let count = arrayLength(&position) / 3u;
+    let count = arrayLength(&position);
     if i >= count {
         return;
     }
-    let p = vec3<f32>(
-        position[i * 3u + 0u],
-        position[i * 3u + 1u],
-        position[i * 3u + 2u],
-    );
+    let p = position[i];
     let sample = p * params.scale + vec3<f32>(params.time, params.time * 0.7, params.time * 1.3);
     var n: vec3<f32>;
     if params.divergence_free == 1u {
@@ -83,8 +79,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else {
         n = noise3(sample);
     }
-    let new_p = p + n * params.strength;
-    position[i * 3u + 0u] = new_p.x;
-    position[i * 3u + 1u] = new_p.y;
-    position[i * 3u + 2u] = new_p.z;
+    position[i] = p + n * params.strength;
 }

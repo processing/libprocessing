@@ -2294,6 +2294,11 @@ pub fn js_buffer_create(size: i64) -> Result<BigInt> {
     check(buffer_create(size as u64)).map(id)
 }
 
+#[napi(js_name = "bufferCreateVectors")]
+pub fn js_buffer_create_vectors(components: u32, count: i64) -> Result<BigInt> {
+    check(buffer_create_vectors(components, count as u64)).map(id)
+}
+
 #[napi(js_name = "bufferCreateWithData")]
 pub fn js_buffer_create_with_data(data: Uint8Array) -> Result<BigInt> {
     check(buffer_create_with_data(data.to_vec())).map(id)

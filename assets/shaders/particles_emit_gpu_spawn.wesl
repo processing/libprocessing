@@ -3,10 +3,10 @@ struct Spawn {
     speed: vec4<f32>,
 }
 
-@group(0) @binding(0) var<storage, read_write> position: array<f32>;
-@group(0) @binding(1) var<storage, read_write> velocity: array<f32>;
-@group(0) @binding(2) var<storage, read_write> color: array<f32>;
-@group(0) @binding(3) var<storage, read_write> scale: array<f32>;
+@group(0) @binding(0) var<storage, read_write> position: array<vec3<f32>>;
+@group(0) @binding(1) var<storage, read_write> velocity: array<vec3<f32>>;
+@group(0) @binding(2) var<storage, read_write> color: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> scale: array<vec3<f32>>;
 @group(0) @binding(4) var<storage, read_write> age: array<f32>;
 @group(0) @binding(5) var<storage, read_write> life: array<f32>;
 @group(0) @binding(6) var<uniform> spawn: Spawn;
@@ -42,23 +42,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dy    = -(0.7 + 0.3 * hash_unit(seed * 3u + 7u));
     let v     = vec3<f32>(dirxz.x, dy, dirxz.y) * spawn.speed.x;
 
-    position[slot * 3u + 0u] = spawn.pos.x;
-    position[slot * 3u + 1u] = spawn.pos.y;
-    position[slot * 3u + 2u] = spawn.pos.z;
+    position[slot] = spawn.pos.xyz;
 
-    velocity[slot * 3u + 0u] = v.x;
-    velocity[slot * 3u + 1u] = v.y;
-    velocity[slot * 3u + 2u] = v.z;
+    velocity[slot] = v;
 
     let h = fract(hash_unit(seed * 5u + 11u));
-    color[slot * 4u + 0u] = 0.5 + 0.5 * sin(h * 6.28);
-    color[slot * 4u + 1u] = 0.5 + 0.5 * sin(h * 6.28 + 2.094);
-    color[slot * 4u + 2u] = 0.5 + 0.5 * sin(h * 6.28 + 4.189);
-    color[slot * 4u + 3u] = 1.0;
+    color[slot] = vec4<f32>(
+        0.5 + 0.5 * sin(h * 6.28),
+        0.5 + 0.5 * sin(h * 6.28 + 2.094),
+        0.5 + 0.5 * sin(h * 6.28 + 4.189),
+        1.0,
+    );
 
-    scale[slot * 3u + 0u] = 1.0;
-    scale[slot * 3u + 1u] = 1.0;
-    scale[slot * 3u + 2u] = 1.0;
+    scale[slot] = vec3<f32>(1.0);
 
     age[slot]  = 0.0;
     life[slot] = 1.0;

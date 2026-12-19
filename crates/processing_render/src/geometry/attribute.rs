@@ -161,6 +161,11 @@ impl AttributeFormat {
         self.byte_size() / 4
     }
 
+    /// How a particle column of this format is stored.
+    pub fn layout(self) -> crate::compute::ElementLayout {
+        crate::compute::ElementLayout::of(self.components() as u32)
+    }
+
     pub fn from_u8(value: u8) -> Option<Self> {
         match value {
             1 => Some(Self::Float),

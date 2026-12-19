@@ -5,7 +5,7 @@ use processing::prelude::*;
 use processing_render::render::command::DrawCommand;
 
 const SPIN_SHADER: &str = r#"
-@group(0) @binding(0) var<storage, read_write> rotation: array<f32>;
+@group(0) @binding(0) var<storage, read_write> rotation: array<vec4<f32>>;
 @group(0) @binding(1) var<uniform> params: vec4<f32>;  // x = dt
 
 fn quat_mul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
@@ -18,24 +18,16 @@ fn quat_mul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    let count = arrayLength(&rotation) / 4u;
+    let count = arrayLength(&rotation);
     if i >= count {
         return;
     }
     let dt = params.x;
-    let q = vec4<f32>(
-        rotation[i * 4u + 0u],
-        rotation[i * 4u + 1u],
-        rotation[i * 4u + 2u],
-        rotation[i * 4u + 3u],
-    );
+    let q = rotation[i];
     let half_angle = dt * 0.5;
     let dq = vec4<f32>(0.0, sin(half_angle), 0.0, cos(half_angle));
     let q_new = quat_mul(q, dq);
-    rotation[i * 4u + 0u] = q_new.x;
-    rotation[i * 4u + 1u] = q_new.y;
-    rotation[i * 4u + 2u] = q_new.z;
-    rotation[i * 4u + 3u] = q_new.w;
+    rotation[i] = q_new;
 }
 "#;
 

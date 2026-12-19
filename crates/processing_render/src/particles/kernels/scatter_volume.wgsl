@@ -16,8 +16,8 @@ struct EmitRange {
 
 @group(0) @binding(0) var<storage, read>       source_position: array<f32>;
 @group(0) @binding(1) var<storage, read>       source_indices:  array<u32>;
-@group(0) @binding(2) var<storage, read_write> position:        array<f32>;
-@group(0) @binding(3) var<storage, read_write> scale:           array<f32>;
+@group(0) @binding(2) var<storage, read_write> position:        array<vec3<f32>>;
+@group(0) @binding(3) var<storage, read_write> scale:           array<vec3<f32>>;
 @group(0) @binding(4) var<storage, read_write> age:             array<f32>;
 @group(0) @binding(5) var<storage, read_write> life:            array<f32>;
 @group(0) @binding(6) var<uniform>             params:          Params;
@@ -108,12 +108,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     if !found { return; }
 
-    position[slot * 3u + 0u] = p.x;
-    position[slot * 3u + 1u] = p.y;
-    position[slot * 3u + 2u] = p.z;
-    scale[slot * 3u + 0u] = 1.0;
-    scale[slot * 3u + 1u] = 1.0;
-    scale[slot * 3u + 2u] = 1.0;
+    position[slot] = p;
+    scale[slot] = vec3<f32>(1.0);
     age[slot] = 0.0;
     life[slot] = 1.0;
 }

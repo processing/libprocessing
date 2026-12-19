@@ -16,17 +16,14 @@ use crate::shader::Shader;
 pub struct Buffer {
     pub(crate) entity: Entity,
     element_type: Option<ShaderValue>,
-    size: u64,
     borrowed: bool,
 }
 
 impl Buffer {
     pub(crate) fn from_entity(entity: Entity, element_type: Option<ShaderValue>) -> Self {
-        let size = buffer_size(entity).unwrap_or(0);
         Self {
             entity,
             element_type,
-            size,
             borrowed: true,
         }
     }
@@ -41,22 +38,22 @@ impl Buffer {
 
 impl Buffer {
     pub(crate) fn create(size: Option<u64>, data: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-        let (entity, size, element_type) = if let Some(data) = data {
+        let (entity, element_type) = if let Some(data) = data {
             let (bytes, element_type) = shader_values_to_bytes(data)?;
-            let size = bytes.len() as u64;
-            let entity = buffer_create_with_data(bytes)
-                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-            (entity, size, element_type)
+            let entity = match element_type.as_ref().and_then(layout_of) {
+                Some(layout) => buffer_create_with_elements(layout, bytes),
+                None => buffer_create_with_data(bytes),
+            }
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+            (entity, element_type)
         } else {
-            let size = size.unwrap_or(0);
-            let entity =
-                buffer_create(size).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-            (entity, size, None)
+            let entity = buffer_create(size.unwrap_or(0))
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+            (entity, None)
         };
         Ok(Self {
             entity,
             element_type,
-            size,
             borrowed: false,
         })
     }
@@ -70,12 +67,10 @@ impl Buffer {
     }
 
     pub fn __len__(&self) -> usize {
-        match &self.element_type {
-            Some(et) => et
-                .byte_size()
-                .map(|s| self.size as usize / s)
-                .unwrap_or(self.size as usize),
-            None => self.size as usize,
+        let size = buffer_size(self.entity).unwrap_or(0) as usize;
+        match self.element_type.as_ref().and_then(|et| et.byte_size()) {
+            Some(element) => size / element,
+            None => size,
         }
     }
 
@@ -184,7 +179,12 @@ impl Buffer {
                 .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
         }
         let (bytes, element_type) = shader_values_to_bytes(values)?;
-        self.element_type = element_type;
+        // a typed buffer also takes its elements as flat components
+        if self.element_type.is_none()
+            && let Some(element_type) = &element_type
+        {
+            self.check_element_type(element_type)?;
+        }
         buffer_write(self.entity, bytes).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -241,6 +241,10 @@ impl Buffer {
             }
             Some(_) => Ok(()),
             None => {
+                if let Some(layout) = layout_of(sv) {
+                    buffer_set_layout(self.entity, layout)
+                        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+                }
                 self.element_type = Some(sv.clone());
                 Ok(())
             }
@@ -264,6 +268,12 @@ impl Drop for Buffer {
             let _ = buffer_destroy(self.entity);
         }
     }
+}
+
+/// How elements of `sv`'s type are stored.
+fn layout_of(sv: &ShaderValue) -> Option<processing_render::compute::ElementLayout> {
+    let components = sv.byte_size()? as u32 / 4;
+    Some(processing_render::compute::ElementLayout::of(components))
 }
 
 fn slice_positions(indices: &PySliceIndices) -> impl Iterator<Item = isize> + use<> {
