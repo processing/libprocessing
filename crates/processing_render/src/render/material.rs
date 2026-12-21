@@ -31,7 +31,7 @@ pub enum MaterialKey {
         albedo: [u8; 4],
         roughness: u8,
         metallic: u8,
-        emissive: [u8; 4],
+        emissive: [f32; 3],
         base_color_texture: Option<Handle<Image>>,
         uv_transform: Affine2,
         blend_state: Option<BlendState>,
@@ -139,7 +139,7 @@ impl Hash for MaterialKey {
                 albedo.hash(state);
                 roughness.hash(state);
                 metallic.hash(state);
-                emissive.hash(state);
+                emissive.map(f32::to_bits).hash(state);
                 base_color_texture.hash(state);
                 uv_transform.to_cols_array().map(f32::to_bits).hash(state);
                 blend_state.hash(state);
@@ -157,11 +157,18 @@ impl Hash for MaterialKey {
     }
 }
 
+pub fn emissive_radiance(color: Color) -> [f32; 3] {
+    color
+        .to_linear()
+        .to_f32_array_no_alpha()
+        .map(|c| c.max(0.0) + 0.0)
+}
+
 pub struct PbrFields {
     pub albedo: [u8; 4],
     pub roughness: u8,
     pub metallic: u8,
-    pub emissive: [u8; 4],
+    pub emissive: [f32; 3],
     pub base_color_texture: Option<Handle<Image>>,
     pub uv_transform: Affine2,
     pub blend_state: Option<BlendState>,
@@ -175,7 +182,7 @@ impl Default for PbrFields {
             albedo: [255, 255, 255, 255],
             roughness: 128,
             metallic: 0,
-            emissive: [0, 0, 0, 0],
+            emissive: [0.0; 3],
             base_color_texture: None,
             uv_transform: Affine2::IDENTITY,
             blend_state: None,
@@ -423,12 +430,7 @@ impl MaterialKey {
                     ),
                     perceptual_roughness: *roughness as f32 / 255.0,
                     metallic: *metallic as f32 / 255.0,
-                    emissive: LinearRgba::new(
-                        emissive[0] as f32 / 255.0,
-                        emissive[1] as f32 / 255.0,
-                        emissive[2] as f32 / 255.0,
-                        emissive[3] as f32 / 255.0,
-                    ),
+                    emissive: LinearRgba::from_f32_array_no_alpha(*emissive),
                     base_color_texture: base_color_texture.clone(),
                     uv_transform: *uv_transform,
                     ..default()
