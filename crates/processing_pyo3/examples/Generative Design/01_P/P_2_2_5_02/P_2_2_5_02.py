@@ -65,8 +65,8 @@ def setup():
     no_fill()
     cursor(CROSS)
 
-    module1 = load_shape("data/01.svg")  # GAP: load_shape() (SVG) is missing
-    module2 = load_shape("data/02.svg")  # GAP: load_shape() (SVG) is missing
+    module1 = load_svg("data/01.svg").geometry()
+    module2 = load_svg("data/02.svg").geometry()
 
     # first circle
     x[0] = 200
@@ -77,7 +77,6 @@ def setup():
 
 def draw():
     global current_count
-    shape_mode(CENTER)  # GAP: shape_mode() is missing
     ellipse_mode(CENTER)
     background(1.0)
 
@@ -135,10 +134,12 @@ def draw():
 
         if show_svg:
             # draw SVGs
+            fill(255)
             if r[i] == max_radius:
-                shape(module1, 0, 0, r[i] * 2, r[i] * 2)  # GAP: shape(s, x, y, w, h)
+                draw_geometry(module1, -r[i], -r[i], r[i] * 2, r[i] * 2)
             else:
-                shape(module2, 0, 0, r[i] * 2, r[i] * 2)  # GAP: shape(s, x, y, w, h)
+                draw_geometry(module2, -r[i], -r[i], r[i] * 2, r[i] * 2)
+            no_fill()
         if show_circle:
             # draw circles
             stroke(0.0)

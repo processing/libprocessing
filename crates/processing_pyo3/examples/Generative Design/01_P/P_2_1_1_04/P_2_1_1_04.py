@@ -36,6 +36,7 @@ from datetime import datetime
 from processing_py import *
 
 current_shape = None
+plain_shape = None
 
 tile_count = 10
 tile_width = 0
@@ -59,7 +60,16 @@ def setup():
     tile_height = height / float(tile_count)
     max_dist = sqrt(sq(width) + sq(height))
 
-    current_shape = load_shape("data/module_1.svg")  # GAP: load_shape() (SVG) is missing
+    load_module("data/module_1.svg")
+
+
+def load_module(path):
+    global current_shape, plain_shape
+    doc = load_svg(path)
+    current_shape = doc.geometry()
+    # a second copy without the colors in the SVG
+    plain_shape = doc.geometry()
+    plain_shape.clear_colors()
 
 
 def draw():
@@ -82,32 +92,32 @@ def draw():
                 new_shape_size = remap(dist(mouse_x, mouse_y, pos_x, pos_y), 0, 500, 5, shape_size)
 
             if fill_mode == 0:
-                current_shape.enable_style()  # GAP: Shape.enable_style()
+                module = current_shape
+                fill(255)
             if fill_mode == 1:
-                current_shape.disable_style()  # GAP: Shape.disable_style(); ignore the colors in the SVG
+                module = plain_shape
                 fill(shape_color)
             if fill_mode == 2:
-                current_shape.disable_style()  # GAP: Shape.disable_style(); ignore the colors in the SVG
+                module = plain_shape
                 a = remap(dist(mouse_x, mouse_y, pos_x, pos_y), 0, max_dist, 1.0, 0.0)
                 fill(shape_color.with_alpha(a))
             if fill_mode == 3:
-                current_shape.disable_style()  # GAP: Shape.disable_style(); ignore the colors in the SVG
+                module = plain_shape
                 a = remap(dist(mouse_x, mouse_y, pos_x, pos_y), 0, max_dist, 0.0, 1.0)
                 fill(shape_color.with_alpha(a))
 
             push_matrix()
             translate(pos_x, pos_y)
             rotate(angle)
-            shape_mode(CENTER)  # GAP: shape_mode() is missing
 
             no_stroke()
-            shape(current_shape, 0, 0, new_shape_size, new_shape_size)  # GAP: shape(s, x, y, w, h)
+            draw_geometry(module, -new_shape_size / 2, -new_shape_size / 2, new_shape_size, new_shape_size)
             pop_matrix()
 
 
 def key_pressed():
     global fill_mode, size_mode, tile_count, tile_width, tile_height
-    global current_shape, shape_size, shape_angle
+    global shape_size, shape_angle
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key == "c" or key == "C":
@@ -123,19 +133,19 @@ def key_pressed():
         tile_height = height / float(tile_count)
 
     if key == "1":
-        current_shape = load_shape("data/module_1.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_1.svg")
     if key == "2":
-        current_shape = load_shape("data/module_2.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_2.svg")
     if key == "3":
-        current_shape = load_shape("data/module_3.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_3.svg")
     if key == "4":
-        current_shape = load_shape("data/module_4.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_4.svg")
     if key == "5":
-        current_shape = load_shape("data/module_5.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_5.svg")
     if key == "6":
-        current_shape = load_shape("data/module_6.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_6.svg")
     if key == "7":
-        current_shape = load_shape("data/module_7.svg")  # GAP: load_shape() (SVG) is missing
+        load_module("data/module_7.svg")
 
     if key_code == UP_ARROW:
         shape_size += 5

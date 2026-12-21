@@ -1028,6 +1028,12 @@ pub struct Geometry {
     pub(crate) entity: Entity,
 }
 
+impl Drop for Geometry {
+    fn drop(&mut self) {
+        let _ = geometry_destroy(self.entity);
+    }
+}
+
 impl Geometry {
     pub(crate) fn create(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         let topology = match kwargs.and_then(|k| k.get_item("topology").ok().flatten()) {
@@ -1050,6 +1056,21 @@ impl Geometry {
     /// Opaque id for this object.
     pub fn id(&self) -> u64 {
         self.entity.to_bits()
+    }
+
+    /// Records the drawing inside a `with` block into this geometry, replacing what it held.
+    fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
+        let entity = slf.borrow().entity;
+        graphics_begin_geometry(main_graphics(slf.py())?, Some(entity))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(slf)
+    }
+
+    #[pyo3(signature = (*_args))]
+    fn __exit__(slf: Bound<'_, Self>, _args: &Bound<'_, PyTuple>) -> PyResult<bool> {
+        graphics_end_geometry(main_graphics(slf.py())?)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(false)
     }
 
     #[pyo3(signature = (*args))]
@@ -1084,6 +1105,55 @@ impl Geometry {
     pub fn set_vertex(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let v = extract_vec3(args)?;
         geometry_set_vertex(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the normal of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_normal(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let v = extract_vec3(args)?;
+        geometry_set_normal(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the color of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_color(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
+        let color = bevy::color::ColorToComponents::to_vec4(color.to_linear());
+        geometry_set_color(self.entity, i, color)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the texture coordinate of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_uv(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let v = extract_vec2(args)?;
+        geometry_set_uv(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// The width it is scaled from: an SVG's page width, otherwise the width of its vertices.
+    #[getter]
+    pub fn width(&self) -> PyResult<f32> {
+        let size =
+            geometry_size(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(size.x)
+    }
+
+    /// The height it is scaled from: an SVG's page height, otherwise the height of its vertices.
+    #[getter]
+    pub fn height(&self) -> PyResult<f32> {
+        let size =
+            geometry_size(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(size.y)
+    }
+
+    /// Makes every vertex white, so the fill alone colors the geometry.
+    pub fn clear_colors(&self) -> PyResult<()> {
+        geometry_clear_colors(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets every normal from the triangles around its vertex.
+    pub fn compute_normals(&self) -> PyResult<()> {
+        geometry_compute_normals(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn vertex_count(&self) -> PyResult<u32> {
@@ -1126,6 +1196,8 @@ pub struct Graphics {
     /// Cached `pixels` list populated by `load_pixels()` and written back by
     /// `update_pixels()`, mirroring Processing's `pixels[]`.
     pixel_cache: Mutex<Option<Py<PyList>>>,
+    /// the caller's geometry while one of theirs is being recorded into
+    recording_into: Mutex<Option<Py<Geometry>>>,
 }
 
 impl Drop for Graphics {
@@ -1179,6 +1251,7 @@ impl Graphics {
             width,
             height,
             pixel_cache: Mutex::new(None),
+            recording_into: Mutex::new(None),
         })
     }
 
@@ -1272,6 +1345,7 @@ impl Graphics {
             width,
             height,
             pixel_cache: Mutex::new(None),
+            recording_into: Mutex::new(None),
         })
     }
 
@@ -2974,8 +3048,51 @@ impl Graphics {
         self.unlit()
     }
 
-    pub fn draw_geometry(&self, geometry: &Geometry) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
+    /// Stores the drawing that follows in a geometry, a new one unless one is given.
+    #[pyo3(signature = (geometry=None))]
+    pub fn begin_geometry(&self, py: Python<'_>, geometry: Option<Py<Geometry>>) -> PyResult<()> {
+        let entity = geometry.as_ref().map(|geometry| geometry.borrow(py).entity);
+        graphics_begin_geometry(self.entity, entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        *self.recording_into.lock().unwrap() = geometry;
+        Ok(())
+    }
+
+    /// Ends the recording and returns the geometry that holds it.
+    pub fn end_geometry(&self, py: Python<'_>) -> PyResult<Py<Geometry>> {
+        let entity = graphics_end_geometry(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        match self.recording_into.lock().unwrap().take() {
+            Some(geometry) => Ok(geometry),
+            None => Py::new(py, Geometry { entity }),
+        }
+    }
+
+    /// Draws a geometry, at a position if one is given, stretched to a width and height if given.
+    #[pyo3(signature = (geometry, x=None, y=None, w=None, h=None))]
+    pub fn draw_geometry(
+        &self,
+        geometry: &Geometry,
+        x: Option<f32>,
+        y: Option<f32>,
+        w: Option<f32>,
+        h: Option<f32>,
+    ) -> PyResult<()> {
+        let size = match (w, h) {
+            (Some(w), Some(h)) => Some(bevy::math::Vec2::new(w, h)),
+            (None, None) => None,
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "give both a width and a height",
+                ));
+            }
+        };
+        if x.is_none() && y.is_none() && size.is_none() {
+            return graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
+        }
+        let position = bevy::math::Vec2::new(x.unwrap_or(0.0), y.unwrap_or(0.0));
+        graphics_draw_geometry_at(self.entity, geometry.entity, position, size)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -3623,6 +3740,14 @@ impl Graphics {
     pub fn update_from(&self, obj: &Bound<'_, pyo3::PyAny>) -> PyResult<()> {
         cuda_import_from_interface(self.entity, obj)
     }
+}
+
+/// The sketch's own graphics, which the global drawing functions draw to.
+fn main_graphics(py: Python<'_>) -> PyResult<Entity> {
+    let module = PyModule::import(py, "processing_py.processing_py")?;
+    get_graphics(&module)?
+        .map(|graphics| graphics.entity)
+        .ok_or_else(|| PyRuntimeError::new_err("call size() first"))
 }
 
 pub fn get_graphics<'py>(module: &Bound<'py, PyModule>) -> PyResult<Option<PyRef<'py, Graphics>>> {

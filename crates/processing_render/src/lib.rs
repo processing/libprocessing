@@ -14,12 +14,14 @@ pub mod graphics;
 pub mod image;
 pub mod light;
 pub mod material;
+pub mod model;
 pub mod monitor;
 pub mod particles;
 pub mod render;
 pub mod shader_property;
 pub mod shader_value;
 pub mod surface;
+pub mod svg;
 pub mod text;
 pub mod time;
 pub mod transform;
@@ -892,6 +894,16 @@ pub fn graphics_get_color_mode(graphics_entity: Entity) -> error::Result<color::
 pub fn graphics_record_command(graphics_entity: Entity, cmd: DrawCommand) -> error::Result<()> {
     // no system dispatch: called once per draw command
     app_mut(|app| {
+        if let Some(what) = cmd.unrecordable()
+            && app
+                .world()
+                .get::<geometry::RecordingInto>(graphics_entity)
+                .is_some()
+        {
+            return Err(error::ProcessingError::InvalidArgument(format!(
+                "{what} cannot be recorded into a geometry"
+            )));
+        }
         if let DrawCommand::Particles {
             particles,
             geometry: Some(_),
@@ -910,6 +922,53 @@ pub fn graphics_record_command(graphics_entity: Entity, cmd: DrawCommand) -> err
         }
         Ok(())
     })
+}
+
+/// Stores the draws that follow in `geometry`, or in a new one, instead of drawing them.
+pub fn graphics_begin_geometry(
+    graphics_entity: Entity,
+    geometry: Option<Entity>,
+) -> error::Result<Entity> {
+    let recording = app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<geometry::RecordingInto>(graphics_entity)
+            .is_some())
+    })?;
+    if recording {
+        return Err(error::ProcessingError::InvalidArgument(
+            "a geometry is already being recorded".to_string(),
+        ));
+    }
+    let geometry = match geometry {
+        Some(geometry) => geometry,
+        None => geometry_create(geometry::Topology::TriangleList)?,
+    };
+    graphics_record_command(graphics_entity, DrawCommand::BeginGeometry(geometry))?;
+    app_mut(|app| {
+        app.world_mut()
+            .get_entity_mut(graphics_entity)
+            .map_err(|_| error::ProcessingError::GraphicsNotFound)?
+            .insert(geometry::RecordingInto(geometry));
+        Ok(geometry)
+    })
+}
+
+/// Ends the recording and returns its geometry, which then holds what was drawn.
+pub fn graphics_end_geometry(graphics_entity: Entity) -> error::Result<Entity> {
+    let geometry = app_mut(|app| {
+        app.world_mut()
+            .get_entity_mut(graphics_entity)
+            .map_err(|_| error::ProcessingError::GraphicsNotFound)?
+            .take::<geometry::RecordingInto>()
+            .map(|recording| recording.0)
+            .ok_or_else(|| {
+                error::ProcessingError::InvalidArgument("no geometry is being recorded".to_string())
+            })
+    })?;
+    graphics_record_command(graphics_entity, DrawCommand::EndGeometry)?;
+    app_mut(|app| graphics::close(app, graphics_entity))?;
+    Ok(geometry)
 }
 
 pub fn graphics_mode_3d(graphics_entity: Entity) -> error::Result<()> {
@@ -2148,6 +2207,66 @@ pub fn geometry_set_vertex(entity: Entity, index: u32, position: Vec3) -> error:
     })
 }
 
+/// The size a geometry is scaled from.
+pub fn geometry_size(entity: Entity) -> error::Result<Vec2> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(geometry::size, entity)
+            .unwrap()
+    })
+}
+
+/// Draws a geometry moved to `position`, scaled to `size` if one is given.
+pub fn graphics_draw_geometry_at(
+    graphics_entity: Entity,
+    geometry: Entity,
+    position: Vec2,
+    size: Option<Vec2>,
+) -> error::Result<()> {
+    let scale = match size {
+        Some(size) => {
+            let extent = geometry_size(geometry)?;
+            if extent.x > 0.0 && extent.y > 0.0 {
+                size / extent
+            } else {
+                Vec2::ONE
+            }
+        }
+        None => Vec2::ONE,
+    };
+    let commands = [
+        DrawCommand::PushMatrix,
+        DrawCommand::Translate(position.extend(0.0)),
+        DrawCommand::Scale(scale.extend(1.0)),
+        DrawCommand::Geometry(geometry),
+        DrawCommand::PopMatrix,
+    ];
+    for command in commands {
+        graphics_record_command(graphics_entity, command)?;
+    }
+    Ok(())
+}
+
+/// Makes every vertex white, so the fill alone colors the geometry.
+pub fn geometry_clear_colors(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        access::structural(app, entity)?;
+        app.world_mut()
+            .run_system_cached_with(geometry::clear_colors, entity)
+            .unwrap()
+    })
+}
+
+/// Sets a triangle geometry's normals from its faces.
+pub fn geometry_compute_normals(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        access::edit_mesh(app, entity)?;
+        app.world_mut()
+            .run_system_cached_with(geometry::compute_normals, entity)
+            .unwrap()
+    })
+}
+
 pub fn geometry_set_normal(entity: Entity, index: u32, normal: Vec3) -> error::Result<()> {
     app_mut(|app| {
         access::edit_mesh(app, entity)?;
@@ -2162,7 +2281,13 @@ pub fn geometry_set_color(entity: Entity, index: u32, color: Vec4) -> error::Res
         access::edit_mesh(app, entity)?;
         app.world_mut()
             .run_system_cached_with(geometry::set_color, (entity, index, color))
-            .unwrap()
+            .unwrap()?;
+        if color.w < 1.0
+            && let Some(mut geometry) = app.world_mut().get_mut::<geometry::Geometry>(entity)
+        {
+            geometry.translucent = true;
+        }
+        Ok(())
     })
 }
 
@@ -2728,6 +2853,153 @@ pub fn elapsed_time() -> error::Result<f32> {
             .world_mut()
             .run_system_cached(time::elapsed_secs)
             .unwrap())
+    })
+}
+
+/// Reads an OBJ or STL file or URL as a geometry; an OBJ's material file colors its vertices.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn model_load(path: &str) -> error::Result<Entity> {
+    let failed = |e: &dyn std::fmt::Display| error::ProcessingError::ModelLoadError(e.to_string());
+    let locate = |path: &str| {
+        app_mut(|app| {
+            let world = app.world();
+            Ok((
+                world.resource::<AssetServer>().clone(),
+                asset::asset_path(world.resource::<processing_core::config::Config>(), path),
+            ))
+        })
+    };
+    let read = |path: &str| {
+        let (server, path) = locate(path)?;
+        bevy::tasks::block_on(svg::read(server, path)).map_err(|e| failed(&e))
+    };
+    let name = path.split(['?', '#']).next().unwrap_or(path);
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let data = read(path)?;
+    let mesh = match extension.as_deref() {
+        Some("obj") => {
+            // a material file is named relative to the model
+            let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+            model::obj_mesh(&data, |file| {
+                let sibling = match folder {
+                    "" => file.to_string(),
+                    folder => format!("{folder}/{file}"),
+                };
+                read(&sibling).ok()
+            })?
+        }
+        Some("stl") => model::stl_mesh(&data)?,
+        _ => {
+            return Err(failed(&format!("{path}: a model is an .obj or .stl file")));
+        }
+    };
+    let translucent = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+        Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) => {
+            colors.iter().any(|color| color[3] < 1.0)
+        }
+        _ => false,
+    };
+    let geometry = geometry_create_from_mesh(mesh)?;
+    app_mut(|app| {
+        if let Some(mut geometry) = app.world_mut().get_mut::<geometry::Geometry>(geometry) {
+            geometry.translucent = translucent;
+        }
+        Ok(geometry)
+    })
+}
+
+/// Parses an SVG document.
+pub fn svg_create(data: &[u8]) -> error::Result<Entity> {
+    let svg = svg::parse(data)?;
+    app_mut(|app| Ok(app.world_mut().spawn(svg).id()))
+}
+
+/// Reads and parses the SVG file or URL at `path`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn svg_load(path: &str) -> error::Result<Entity> {
+    let (server, path) = app_mut(|app| {
+        let world = app.world();
+        Ok((
+            world.resource::<AssetServer>().clone(),
+            asset::asset_path(world.resource::<processing_core::config::Config>(), path),
+        ))
+    })?;
+    let data = bevy::tasks::block_on(svg::read(server, path))?;
+    svg_create(&data)
+}
+
+/// The document's width and height.
+pub fn svg_size(entity: Entity) -> error::Result<(f32, f32)> {
+    app_mut(|app| {
+        let svg = app
+            .world()
+            .get::<svg::Svg>(entity)
+            .ok_or(error::ProcessingError::InvalidEntity)?;
+        Ok((svg.width, svg.height))
+    })
+}
+
+/// The ids of the document's elements, in order.
+pub fn svg_names(entity: Entity) -> error::Result<Vec<String>> {
+    app_mut(|app| {
+        let svg = app
+            .world()
+            .get::<svg::Svg>(entity)
+            .ok_or(error::ProcessingError::InvalidEntity)?;
+        Ok(svg.names())
+    })
+}
+
+/// A geometry of the whole document, or of the element with id `name`.
+pub fn svg_geometry(entity: Entity, name: Option<&str>) -> error::Result<Entity> {
+    let meshes = app_mut(|app| {
+        app.world()
+            .get::<svg::Svg>(entity)
+            .ok_or(error::ProcessingError::InvalidEntity)?
+            .meshes(name)
+    })?;
+    let translucent = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+        Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) => {
+            colors.iter().any(|color| color[3] < 1.0)
+        }
+        _ => false,
+    };
+    let fill_translucent = translucent(&meshes.fill);
+    let stroke_translucent = translucent(&meshes.stroke);
+    let stroked = meshes.stroke.count_vertices() > 0;
+    let page = Vec2::from(svg_size(entity)?);
+    let geometry = geometry_create_from_mesh(meshes.fill)?;
+    app_mut(|app| {
+        let strokes = stroked.then(|| geometry::StrokeMesh {
+            mesh: app
+                .world_mut()
+                .resource_mut::<Assets<Mesh>>()
+                .add(meshes.stroke),
+            translucent: stroke_translucent,
+            colored: true,
+        });
+        if let Some(mut geometry) = app.world_mut().get_mut::<geometry::Geometry>(geometry) {
+            geometry.translucent = fill_translucent;
+            geometry.edges = geometry::Edges::None;
+            geometry.size = Some(page);
+            geometry.strokes = strokes;
+            geometry.layers = meshes.layers.max(1);
+            geometry.unpainted = Some(Box::new((meshes.unpainted_fill, meshes.unpainted_stroke)));
+        }
+        Ok(geometry)
+    })
+}
+
+pub fn svg_destroy(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        let world = app.world_mut();
+        if world.get::<svg::Svg>(entity).is_none() {
+            return Err(error::ProcessingError::InvalidEntity);
+        }
+        world.despawn(entity);
+        Ok(())
     })
 }
 

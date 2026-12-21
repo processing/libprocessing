@@ -57,10 +57,10 @@ def setup():
     # make window resizable
     window_resizable(True)
 
-    module1 = load_shape("data/A_01.svg")  # GAP: load_shape() (SVG) is missing
-    module2 = load_shape("data/A_02.svg")  # GAP: load_shape() (SVG) is missing
-    module1.disable_style()  # GAP: Shape.disable_style(); ignore the colors in the SVG
-    module2.disable_style()  # GAP: Shape.disable_style()
+    module1 = load_svg("data/A_01.svg").geometry()
+    module2 = load_svg("data/A_02.svg").geometry()
+    module1.clear_colors()
+    module2.clear_colors()
 
     # load a truetype font
     font = load_font("data/FreeSans.ttf")
@@ -72,7 +72,6 @@ def draw():
     global do_save
     background(1.0)
     no_stroke()
-    shape_mode(CENTER)  # GAP: shape_mode() is missing
 
     # margin border
     translate(60, 300)
@@ -94,7 +93,8 @@ def draw():
                 translate(pnts[i][0], pnts[i][1])
                 rotate(angle)
                 rotate(radians(-mouse_x))
-                shape(module1, 0, 0, diameter + (mouse_y / 2.5), diameter + (mouse_y / 2.5))  # GAP: shape(s, x, y, w, h)
+                module_size = diameter + (mouse_y / 2.5)
+                draw_geometry(module1, -module_size / 2, -module_size / 2, module_size, module_size)
                 pop_matrix()
 
         # module2
@@ -109,7 +109,8 @@ def draw():
                 translate(pnts[i][0], pnts[i][1])
                 rotate(angle)
                 rotate(radians(mouse_x))
-                shape(module2, 0, 0, diameter + (mouse_y / 2.5), diameter + (mouse_y / 2.5))  # GAP: shape(s, x, y, w, h)
+                module_size = diameter + (mouse_y / 2.5)
+                draw_geometry(module2, -module_size / 2, -module_size / 2, module_size, module_size)
                 pop_matrix()
 
         if do_save:
@@ -135,19 +136,19 @@ def key_pressed():
     if key_code == ALT:
         shape_set = (shape_set + 1) % 4
         if shape_set == 0:
-            module1 = load_shape("data/A_01.svg")  # GAP: load_shape() (SVG) is missing
-            module2 = load_shape("data/A_02.svg")  # GAP: load_shape() (SVG) is missing
+            module1 = load_svg("data/A_01.svg").geometry()
+            module2 = load_svg("data/A_02.svg").geometry()
         elif shape_set == 1:
-            module1 = load_shape("data/B_01.svg")  # GAP: load_shape() (SVG) is missing
-            module2 = load_shape("data/B_02.svg")  # GAP: load_shape() (SVG) is missing
+            module1 = load_svg("data/B_01.svg").geometry()
+            module2 = load_svg("data/B_02.svg").geometry()
         elif shape_set == 2:
-            module1 = load_shape("data/C_01.svg")  # GAP: load_shape() (SVG) is missing
-            module2 = load_shape("data/C_02.svg")  # GAP: load_shape() (SVG) is missing
+            module1 = load_svg("data/C_01.svg").geometry()
+            module2 = load_svg("data/C_02.svg").geometry()
         elif shape_set == 3:
-            module1 = load_shape("data/D_01.svg")  # GAP: load_shape() (SVG) is missing
-            module2 = load_shape("data/D_02.svg")  # GAP: load_shape() (SVG) is missing
-        module1.disable_style()  # GAP: Shape.disable_style()
-        module2.disable_style()  # GAP: Shape.disable_style()
+            module1 = load_svg("data/D_01.svg").geometry()
+            module2 = load_svg("data/D_02.svg").geometry()
+        module1.clear_colors()
+        module2.clear_colors()
 
 
 # timestamp
