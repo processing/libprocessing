@@ -1,4 +1,4 @@
-use crate::color::{ColorMode, ColorSpace, extract_color_with_mode, parse_numeric};
+use crate::color::{ColorMode, convert_channel, extract_color_with_mode, parse_numeric};
 use crate::glfw::GlfwContext;
 use crate::input;
 use crate::math::{Vec3Like, extract_vec2, extract_vec3};
@@ -55,8 +55,7 @@ fn pyseq_to_pixels(seq: &Bound<'_, PyAny>) -> PyResult<Vec<LinearRgba>> {
         let color = if let Ok(c) = item.extract::<crate::color::PyColor>() {
             c.0
         } else {
-            // bare components follow the default color mode: ints 0-255, floats 0-1
-            let space = ColorSpace::Srgb;
+            let mode = ColorMode::default();
             let parts: Vec<Bound<'_, PyAny>> = item
                 .try_iter()
                 .and_then(|it| it.collect())
@@ -66,9 +65,9 @@ fn pyseq_to_pixels(seq: &Bound<'_, PyAny>) -> PyResult<Vec<LinearRgba>> {
             }
             let mut c = [1.0f32; 4];
             for (ch, part) in parts.iter().enumerate() {
-                c[ch] = parse_numeric(&space, part, ch).map_err(|_| pixel_item_error())?;
+                c[ch] = convert_channel(&mode, part, ch).map_err(|_| pixel_item_error())?;
             }
-            space.color(c[0], c[1], c[2], c[3])
+            mode.space.color(c[0], c[1], c[2], c[3])
         };
         out.push(LinearRgba::from(color));
     }
@@ -1634,66 +1633,60 @@ impl Graphics {
         .map(crate::color::PyColor::from)
     }
 
-    pub fn red(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::red(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn red(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::red(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn green(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::green(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn green(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::green(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn blue(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::blue(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn blue(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::blue(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn alpha(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::alpha(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn alpha(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::alpha(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn hue(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::hue(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn hue(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::hue(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn saturation(&self, color: crate::color::ColorLike) -> PyResult<f32> {
+    pub fn saturation(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
         Ok(crate::color::saturation(
-            color.into_color()?,
-            &self.current_color_mode()?,
+            color.into_color(py, &mode)?,
+            &mode,
         ))
     }
 
-    pub fn brightness(&self, color: crate::color::ColorLike) -> PyResult<f32> {
+    pub fn brightness(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
         Ok(crate::color::brightness(
-            color.into_color()?,
-            &self.current_color_mode()?,
+            color.into_color(py, &mode)?,
+            &mode,
         ))
     }
 
     pub fn lerp_color(
         &self,
+        py: Python<'_>,
         from: crate::color::ColorLike,
         to: crate::color::ColorLike,
         amount: f32,
     ) -> PyResult<crate::color::PyColor> {
+        let mode = self.current_color_mode()?;
         let color = crate::color::lerp_color(
-            from.into_color()?,
-            to.into_color()?,
+            from.into_color(py, &mode)?,
+            to.into_color(py, &mode)?,
             amount,
-            &self.current_color_mode()?,
+            &mode,
         );
         Ok(color.into())
     }
@@ -3273,32 +3266,23 @@ impl Graphics {
     ) -> PyResult<()> {
         let space = crate::color::ColorSpace::parse(mode)
             .ok_or_else(|| PyValueError::new_err(format!("unknown color space: {mode:?}")))?;
-        let parse =
-            |obj: &Bound<'py, PyAny>, ch: usize| crate::color::parse_numeric(&space, obj, ch);
+        let parse = |obj: &Bound<'py, PyAny>| parse_numeric(obj);
         let new_mode = match (max1, max2, max3, max_alpha) {
-            // color_mode(MODE)
             (None, _, _, _) => ColorMode::with_defaults(space),
-            // color_mode(MODE, max)
-            (Some(m), None, _, _) => ColorMode::with_uniform_max(space, parse(m, 0)?),
-            // color_mode(MODE, max1, max2, max3)
-            (Some(m1), Some(m2), Some(m3), None) => {
-                let defaults = space.default_maxes();
-                ColorMode::new(
-                    space,
-                    parse(m1, 0)?,
-                    parse(m2, 1)?,
-                    parse(m3, 2)?,
-                    defaults[3],
-                )
-            }
-            // color_mode(MODE, max1, max2, max3, maxA)
-            (Some(m1), Some(m2), Some(m3), Some(ma)) => ColorMode::new(
+            (Some(m), None, _, _) => ColorMode::with_uniform_max(space, parse(m)?),
+            // the alpha range stays as it was
+            (Some(m1), Some(m2), Some(m3), None) => ColorMode {
                 space,
-                parse(m1, 0)?,
-                parse(m2, 1)?,
-                parse(m3, 2)?,
-                parse(ma, 3)?,
-            ),
+                max: [
+                    Some(parse(m1)?),
+                    Some(parse(m2)?),
+                    Some(parse(m3)?),
+                    self.current_color_mode()?.max[3],
+                ],
+            },
+            (Some(m1), Some(m2), Some(m3), Some(ma)) => {
+                ColorMode::new(space, parse(m1)?, parse(m2)?, parse(m3)?, parse(ma)?)
+            }
             _ => return Err(PyRuntimeError::new_err("expected 1, 2, 4, or 5 arguments")),
         };
         graphics_set_color_mode(self.entity, new_mode)
@@ -3698,16 +3682,7 @@ impl Graphics {
 impl Graphics {
     /// A light's color, written like the arguments of `fill()`; several channels go in a tuple.
     fn light_color(&self, color: &Bound<'_, PyAny>) -> PyResult<bevy::color::Color> {
-        let args = match color.cast::<PyTuple>() {
-            Ok(channels) => channels.clone(),
-            Err(_) => match color.cast::<pyo3::types::PyList>() {
-                Ok(channels) => channels.to_tuple(),
-                Err(_) => PyTuple::new(color.py(), [color])?,
-            },
-        };
-        let mode = graphics_get_color_mode(self.entity)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        extract_color_with_mode(&args, &mode)
+        crate::color::extract_color(color, &self.current_color_mode()?)
     }
 
     fn add_light(

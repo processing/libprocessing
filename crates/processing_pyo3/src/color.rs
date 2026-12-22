@@ -2,99 +2,107 @@ use bevy::color::{
     Alpha, Color, Gray, Hsla, Hsva, Hue, Hwba, Laba, Lcha, LinearRgba, Luminance, Mix, Oklaba,
     Oklcha, Saturation, Srgba, Xyza, color_difference::EuclideanDistance,
 };
-use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyFloat, PyInt, PyList, PyString, PyTuple},
+};
 
 use crate::math::{PyVec3, PyVec4, PyVecIter};
 
 pub use processing::prelude::color::{ColorMode, ColorSpace};
 
-fn int_maxes(space: &ColorSpace) -> [f32; 4] {
-    match space {
-        ColorSpace::Srgb | ColorSpace::Linear => [255.0, 255.0, 255.0, 255.0],
-        ColorSpace::Hsl | ColorSpace::Hsv | ColorSpace::Hwb => [360.0, 100.0, 100.0, 255.0],
-        ColorSpace::Oklch => [100.0, 100.0, 360.0, 255.0],
-        ColorSpace::Oklab => [100.0, 100.0, 100.0, 255.0],
-        ColorSpace::Lab => [100.0, 100.0, 100.0, 255.0],
-        ColorSpace::Lch => [100.0, 100.0, 360.0, 255.0],
-        ColorSpace::Xyz => [100.0, 100.0, 100.0, 255.0],
-    }
-}
-
-/// Parse a Python int or float into an f32 for a given channel.
-pub(crate) fn parse_numeric(
-    space: &ColorSpace,
-    obj: &Bound<'_, PyAny>,
-    ch: usize,
-) -> PyResult<f32> {
-    if let Ok(v) = obj.extract::<i64>() {
-        let native = space.default_maxes();
-        let imax = int_maxes(space);
-        return Ok(v as f32 / imax[ch] * native[ch]);
-    }
+/// A plain number, as written.
+pub(crate) fn parse_numeric(obj: &Bound<'_, PyAny>) -> PyResult<f32> {
     if let Ok(v) = obj.extract::<f64>() {
         return Ok(v as f32);
     }
     Err(PyTypeError::new_err("expected int or float"))
 }
 
-fn convert_channel(mode: &ColorMode, obj: &Bound<'_, PyAny>, ch: usize) -> PyResult<f32> {
-    let v = parse_numeric(&mode.space, obj, ch)?;
-    Ok(mode.scale(v, ch))
+pub(crate) fn convert_channel(
+    mode: &ColorMode,
+    obj: &Bound<'_, PyAny>,
+    ch: usize,
+) -> PyResult<f32> {
+    if let Ok(v) = obj.extract::<i64>() {
+        return Ok(mode.scale_int(v as f32, ch));
+    }
+    Ok(mode.scale(parse_numeric(obj)?, ch))
 }
 
-// Accepts a varags of color-like arguments and extracts a Color, applying the provided ColorMode.
+fn sequence<'py>(obj: &Bound<'py, PyAny>) -> Option<Vec<Bound<'py, PyAny>>> {
+    if let Ok(tuple) = obj.cast::<PyTuple>() {
+        return Some(tuple.iter().collect());
+    }
+    obj.cast::<PyList>().ok().map(|list| list.iter().collect())
+}
+
+fn from_channels(channels: &[Bound<'_, PyAny>], mode: &ColorMode) -> PyResult<Color> {
+    let space = mode.space;
+    let opaque = space.default_maxes()[3];
+    let ch = |i: usize, slot: usize| convert_channel(mode, &channels[i], slot);
+    match channels.len() {
+        1 => Ok(space.gray(ch(0, 0)?, opaque)),
+        2 => Ok(space.gray(ch(0, 0)?, ch(1, 3)?)),
+        3 => Ok(space.color(ch(0, 0)?, ch(1, 1)?, ch(2, 2)?, opaque)),
+        4 => Ok(space.color(ch(0, 0)?, ch(1, 1)?, ch(2, 2)?, ch(3, 3)?)),
+        _ => Err(PyTypeError::new_err("expected 1-4 color values")),
+    }
+}
+
+/// One object as a color: a `Color`, a hex string, a vector, a tuple or list of values, or a number.
+pub(crate) fn extract_color(obj: &Bound<'_, PyAny>, mode: &ColorMode) -> PyResult<Color> {
+    if let Ok(c) = obj.extract::<PyRef<PyColor>>() {
+        return Ok(c.0);
+    }
+    if let Ok(s) = obj.extract::<String>() {
+        return parse_hex(&s);
+    }
+    let space = mode.space;
+    let scale = |v: f32, ch: usize| mode.scale(v, ch);
+    if let Ok(v) = obj.extract::<PyRef<PyVec4>>() {
+        let [x, y, z, w] = v.0.to_array();
+        return Ok(space.color(scale(x, 0), scale(y, 1), scale(z, 2), scale(w, 3)));
+    }
+    if let Ok(v) = obj.extract::<PyRef<PyVec3>>() {
+        let [x, y, z] = v.0.to_array();
+        let opaque = space.default_maxes()[3];
+        return Ok(space.color(scale(x, 0), scale(y, 1), scale(z, 2), opaque));
+    }
+    match sequence(obj) {
+        Some(channels) => from_channels(&channels, mode),
+        None => from_channels(std::slice::from_ref(obj), mode),
+    }
+}
+
+/// Color arguments as a color: one object, an object and an alpha, or the values themselves.
 pub(crate) fn extract_color_with_mode(
     args: &Bound<'_, PyTuple>,
     mode: &ColorMode,
 ) -> PyResult<Color> {
-    let space = mode.space;
-    let native = space.default_maxes();
-    match args.len() {
-        0 => Err(PyTypeError::new_err("expected at least 1 argument")),
-        1 => {
-            let first = args.get_item(0)?;
-            if let Ok(c) = first.extract::<PyRef<PyColor>>() {
-                return Ok(c.0);
+    let args: Vec<_> = args.iter().collect();
+    match args.as_slice() {
+        [] => Err(PyTypeError::new_err("expected at least 1 argument")),
+        [one] => extract_color(one, mode),
+        [first, alpha] => {
+            if let Some(mut channels) = sequence(first) {
+                if channels.len() != 3 {
+                    return Err(PyTypeError::new_err(
+                        "expected 3 color values before the alpha",
+                    ));
+                }
+                channels.push(alpha.clone());
+                return from_channels(&channels, mode);
             }
-            if let Ok(s) = first.extract::<String>() {
-                return parse_hex(&s);
-            }
-            if let Ok(v) = first.extract::<PyRef<PyVec4>>() {
-                return Ok(space.color(v.0.x, v.0.y, v.0.z, v.0.w));
-            }
-            if let Ok(v) = first.extract::<PyRef<PyVec3>>() {
-                return Ok(space.color(v.0.x, v.0.y, v.0.z, native[3]));
-            }
-            let v = convert_channel(mode, &first, 0)?;
-            Ok(space.gray(v, native[3]))
-        }
-        2 => {
-            let first = args.get_item(0)?;
-            let a = convert_channel(mode, &args.get_item(1)?, 3)?;
             // a color with its alpha replaced, e.g. `fill(c, 128)`
-            if let Ok(c) = first.extract::<PyRef<PyColor>>() {
-                return Ok(c.0.with_alpha(a));
+            if first.extract::<PyRef<PyColor>>().is_ok() || first.extract::<String>().is_ok() {
+                let a = convert_channel(mode, alpha, 3)?;
+                return Ok(extract_color(first, mode)?.with_alpha(a));
             }
-            if let Ok(s) = first.extract::<String>() {
-                return Ok(parse_hex(&s)?.with_alpha(a));
-            }
-            let v = convert_channel(mode, &first, 0)?;
-            Ok(space.gray(v, a))
+            from_channels(&args, mode)
         }
-        3 => {
-            let c1 = convert_channel(mode, &args.get_item(0)?, 0)?;
-            let c2 = convert_channel(mode, &args.get_item(1)?, 1)?;
-            let c3 = convert_channel(mode, &args.get_item(2)?, 2)?;
-            Ok(space.color(c1, c2, c3, native[3]))
-        }
-        4 => {
-            let c1 = convert_channel(mode, &args.get_item(0)?, 0)?;
-            let c2 = convert_channel(mode, &args.get_item(1)?, 1)?;
-            let c3 = convert_channel(mode, &args.get_item(2)?, 2)?;
-            let ca = convert_channel(mode, &args.get_item(3)?, 3)?;
-            Ok(space.color(c1, c2, c3, ca))
-        }
-        _ => Err(PyTypeError::new_err("expected 1-4 arguments")),
+        channels => from_channels(channels, mode),
     }
 }
 
@@ -160,7 +168,6 @@ fn components_no_alpha(color: &Color) -> [f32; 3] {
 
 #[pymethods]
 impl PyColor {
-    // Varargs ctor for positional calls like color(255, 0, 0). ColorLike handles single-value extraction.
     #[new]
     #[pyo3(signature = (*args))]
     pub fn py_new(args: &Bound<'_, PyTuple>) -> PyResult<Self> {
@@ -441,24 +448,32 @@ impl PyColor {
     }
 }
 
+/// One argument that stands for a color.
 #[derive(FromPyObject)]
 pub enum ColorLike {
-    Instance(PyColor),
-    HexString(String),
-    Vec4(PyVec4),
-    Tuple4((f32, f32, f32, f32)),
-    Tuple3((f32, f32, f32)),
+    Instance(Py<PyColor>),
+    HexString(Py<PyString>),
+    Vec4(Py<PyVec4>),
+    Vec3(Py<PyVec3>),
+    Tuple(Py<PyTuple>),
+    List(Py<PyList>),
+    Int(Py<PyInt>),
+    Float(Py<PyFloat>),
 }
 
 impl ColorLike {
-    pub fn into_color(self) -> PyResult<Color> {
-        match self {
-            ColorLike::Instance(c) => Ok(c.0),
-            ColorLike::HexString(s) => parse_hex(&s),
-            ColorLike::Vec4(v) => Ok(Color::srgba(v.0.x, v.0.y, v.0.z, v.0.w)),
-            ColorLike::Tuple4((r, g, b, a)) => Ok(Color::srgba(r, g, b, a)),
-            ColorLike::Tuple3((r, g, b)) => Ok(Color::srgba(r, g, b, 1.0)),
-        }
+    pub fn into_color(self, py: Python<'_>, mode: &ColorMode) -> PyResult<Color> {
+        let obj = match self {
+            ColorLike::Instance(o) => o.into_any(),
+            ColorLike::HexString(o) => o.into_any(),
+            ColorLike::Vec4(o) => o.into_any(),
+            ColorLike::Vec3(o) => o.into_any(),
+            ColorLike::Tuple(o) => o.into_any(),
+            ColorLike::List(o) => o.into_any(),
+            ColorLike::Int(o) => o.into_any(),
+            ColorLike::Float(o) => o.into_any(),
+        };
+        extract_color(obj.bind(py), mode)
     }
 }
 
@@ -466,7 +481,7 @@ impl ColorLike {
 /// space's native range when the mode is a different space.
 fn channel_in_mode(mode: &ColorMode, space: ColorSpace, value: f32, ch: usize) -> f32 {
     if mode.space == space {
-        value / space.default_maxes()[ch] * mode.max[ch]
+        value / space.default_maxes()[ch] * mode.range(ch)
     } else {
         value
     }
@@ -485,7 +500,7 @@ pub fn blue(color: Color, mode: &ColorMode) -> f32 {
 }
 
 pub fn alpha(color: Color, mode: &ColorMode) -> f32 {
-    color.alpha() * mode.max[3]
+    color.alpha() * mode.range(3)
 }
 
 pub fn hue(color: Color, mode: &ColorMode) -> f32 {

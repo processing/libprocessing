@@ -60,6 +60,16 @@ impl ColorSpace {
         }
     }
 
+    /// The range a whole number is read on when `color_mode` set none.
+    pub fn int_maxes(&self) -> [f32; 4] {
+        match self {
+            Self::Srgb | Self::Linear => [255.0, 255.0, 255.0, 255.0],
+            Self::Hsl | Self::Hsv | Self::Hwb => [360.0, 100.0, 100.0, 255.0],
+            Self::Oklch | Self::Lch => [100.0, 100.0, 360.0, 255.0],
+            Self::Oklab | Self::Lab | Self::Xyz => [100.0, 100.0, 100.0, 255.0],
+        }
+    }
+
     pub fn color(self, c1: f32, c2: f32, c3: f32, alpha: f32) -> Color {
         match self {
             Self::Srgb => Color::Srgba(Srgba::new(c1, c2, c3, alpha)),
@@ -88,7 +98,8 @@ impl ColorSpace {
 #[derive(Debug, Clone, Copy, Component)]
 pub struct ColorMode {
     pub space: ColorSpace,
-    pub max: [f32; 4],
+    /// A channel's range, or `None` to read it on the default ranges.
+    pub max: [Option<f32>; 4],
 }
 
 impl Default for ColorMode {
@@ -101,32 +112,57 @@ impl ColorMode {
     pub fn new(space: ColorSpace, max1: f32, max2: f32, max3: f32, max_alpha: f32) -> Self {
         Self {
             space,
-            max: [max1, max2, max3, max_alpha],
+            max: [max1, max2, max3, max_alpha].map(Some),
         }
     }
 
     pub fn with_defaults(space: ColorSpace) -> Self {
         Self {
             space,
-            max: space.default_maxes(),
+            max: [None; 4],
         }
     }
 
     pub fn with_uniform_max(space: ColorSpace, max: f32) -> Self {
-        Self {
-            space,
-            max: [max, max, max, max],
+        Self::new(space, max, max, max, max)
+    }
+
+    /// The range a channel is read back on.
+    pub fn range(&self, ch: usize) -> f32 {
+        self.max[ch].unwrap_or(self.space.default_maxes()[ch])
+    }
+
+    /// A fractional number as the channel's stored value.
+    pub fn scale(&self, value: f32, ch: usize) -> f32 {
+        self.stored(value, ch, self.space.default_maxes()[ch])
+    }
+
+    /// A whole number as the channel's stored value.
+    pub fn scale_int(&self, value: f32, ch: usize) -> f32 {
+        self.stored(value, ch, self.space.int_maxes()[ch])
+    }
+
+    fn stored(&self, value: f32, ch: usize, default_range: f32) -> f32 {
+        let native = self.space.default_maxes()[ch];
+        let scaled = value / self.max[ch].unwrap_or(default_range) * native;
+        if ch == 3 {
+            scaled.clamp(0.0, native)
+        } else {
+            scaled
         }
     }
 
-    /// Scale a raw float value for a given channel to the 0-1 normalized range.
-    pub fn scale(&self, value: f32, ch: usize) -> f32 {
-        let native = self.space.default_maxes();
-        let scaled = value / self.max[ch] * native[ch];
-        if ch == 3 {
-            scaled.clamp(0.0, native[ch])
-        } else {
-            scaled
+    pub fn validate(&self) -> crate::error::Result<()> {
+        match self
+            .max
+            .iter()
+            .flatten()
+            .find(|m| !(m.is_finite() && **m > 0.0))
+        {
+            Some(max) => Err(crate::error::ProcessingError::InvalidArgument(format!(
+                "a color range must be above zero, got {max}"
+            ))),
+            None => Ok(()),
         }
     }
 }
@@ -141,6 +177,55 @@ mod tests {
         assert_eq!(mode.scale(-25.5, 3), 0.0);
         assert_eq!(mode.scale(510.0, 3), 1.0);
         assert_eq!(mode.scale(510.0, 0), 2.0);
+    }
+
+    #[test]
+    fn without_a_range_whole_numbers_are_8_bit_and_fractions_are_stored() {
+        let mode = ColorMode::default();
+        assert_eq!(mode.scale_int(255.0, 0), 1.0);
+        assert_eq!(mode.scale(0.5, 0), 0.5);
+        assert_eq!(mode.scale(255.0, 0), 255.0);
+    }
+
+    #[test]
+    fn with_a_range_every_number_is_on_it() {
+        let mode = ColorMode::with_uniform_max(ColorSpace::Srgb, 100.0);
+        assert_eq!(mode.scale_int(50.0, 0), 0.5);
+        assert_eq!(mode.scale(50.0, 0), 0.5);
+    }
+
+    #[test]
+    fn a_range_is_per_channel() {
+        let mut mode = ColorMode::new(ColorSpace::Hsv, 100.0, 100.0, 100.0, 1.0);
+        mode.max[3] = None;
+        assert_eq!(mode.scale_int(50.0, 0), 180.0);
+        assert_eq!(mode.scale(50.0, 1), 0.5);
+        assert_eq!(mode.scale_int(255.0, 3), 1.0);
+        assert_eq!(mode.scale(0.5, 3), 0.5);
+        assert_eq!(mode.range(0), 100.0);
+        assert_eq!(mode.range(3), 1.0);
+    }
+
+    #[test]
+    fn whole_hues_are_degrees_without_a_range() {
+        let mode = ColorMode::with_defaults(ColorSpace::Hsv);
+        assert_eq!(mode.scale_int(180.0, 0), 180.0);
+        assert_eq!(mode.scale_int(50.0, 1), 0.5);
+    }
+
+    #[test]
+    fn a_range_must_be_above_zero() {
+        assert!(
+            ColorMode::with_uniform_max(ColorSpace::Srgb, 0.0)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            ColorMode::with_uniform_max(ColorSpace::Srgb, f32::NAN)
+                .validate()
+                .is_err()
+        );
+        assert!(ColorMode::default().validate().is_ok());
     }
 
     #[test]
