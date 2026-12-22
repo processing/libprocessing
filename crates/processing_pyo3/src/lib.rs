@@ -2390,63 +2390,70 @@ pub mod processing_py {
     #[pyfunction]
     #[pyo3(pass_module)]
     fn red(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::red(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn green(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::green(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn blue(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::blue(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn alpha(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::alpha(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn hue(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::hue(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn saturation(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::saturation(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn brightness(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::brightness(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
@@ -2459,7 +2466,9 @@ pub mod processing_py {
         amount: f32,
     ) -> PyResult<super::color::PyColor> {
         let mode = current_color_mode(module)?;
-        Ok(super::color::lerp_color(from.into_color()?, to.into_color()?, amount, &mode).into())
+        let py = module.py();
+        let (from, to) = (from.into_color(py, &mode)?, to.into_color(py, &mode)?);
+        Ok(super::color::lerp_color(from, to, amount, &mode).into())
     }
 
     #[pyfunction(name = "color")]

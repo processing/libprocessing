@@ -867,6 +867,7 @@ pub fn graphics_set_color_mode(
     graphics_entity: Entity,
     mode: color::ColorMode,
 ) -> error::Result<()> {
+    mode.validate()?;
     app_mut(|app| {
         graphics::close(app, graphics_entity)?;
         let mut entity = app
