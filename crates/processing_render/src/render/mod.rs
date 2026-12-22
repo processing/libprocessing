@@ -26,7 +26,7 @@ use bevy::{
 };
 use command::{Blend, CommandBuffer, DrawCommand, ShapeMode, TextureMode};
 use line::{LineEnd, LineMaterial, LineMaterials, LineMesh};
-use material::{Depth, MaterialKey, ProcessingExtendedMaterial};
+use material::{Depth, MaterialKey, ProcessingExtendedMaterial, emissive_radiance};
 use pool::{DrawCaches, DrawPool, MaterialDesc, PooledDraw, ShapeKey, WireframeKey};
 use primitive::{
     PathSink, ShapeBuilder, TessellationMode, VertexStyle, VertexType, arc_fill, arc_stroke,
@@ -482,7 +482,7 @@ pub fn flush_draw_commands(
                 }
                 DrawCommand::Emissive(color) => {
                     let mut pbr = state.style.material_key.as_pbr();
-                    pbr.emissive = color.to_srgba().to_u8_array();
+                    pbr.emissive = emissive_radiance(color);
                     pbr.blend_state = None;
                     state.style.material_key = pbr.into();
                 }
@@ -3044,6 +3044,39 @@ mod tests {
                 ..
             }
         )
+    }
+
+    fn emissive_of(color: Color) -> LinearRgba {
+        let key: MaterialKey = material::PbrFields {
+            emissive: emissive_radiance(color),
+            ..default()
+        }
+        .into();
+        key.to_standard_material(Depth::default()).emissive
+    }
+
+    #[test]
+    fn emissive_keeps_values_brighter_than_white() {
+        let emissive = emissive_of(Color::linear_rgb(4.0, 2.0, 0.5));
+        assert_eq!(
+            [emissive.red, emissive.green, emissive.blue],
+            [4.0, 2.0, 0.5]
+        );
+    }
+
+    #[test]
+    fn emissive_decodes_the_color() {
+        let emissive = emissive_of(Color::srgb(0.5, 0.5, 0.5));
+        assert!((emissive.red - 0.214).abs() < 0.001);
+    }
+
+    #[test]
+    fn emissive_is_never_negative_or_nan() {
+        let emissive = emissive_of(Color::linear_rgb(-1.0, f32::NAN, -0.0));
+        assert_eq!(
+            [emissive.red, emissive.green, emissive.blue].map(f32::to_bits),
+            [0.0f32; 3].map(f32::to_bits)
+        );
     }
 
     #[test]
