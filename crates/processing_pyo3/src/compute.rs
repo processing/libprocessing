@@ -4,7 +4,7 @@ use processing::prelude::*;
 use pyo3::{
     exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
-    types::{PyBytes, PyList, PySlice, PySliceIndices},
+    types::{PyBytes, PyList, PySlice, slice::PySliceIndices},
 };
 
 use shader_value::ShaderValue;

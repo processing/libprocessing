@@ -6686,8 +6686,8 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "pyo3"
-version = "0.29.2"
-source = "git+https://github.com/PyO3/pyo3?branch=main#dfdbc468faf92dbf1594bdeb31bd96fb7c1ef06b"
+version = "0.30.0"
+source = "git+https://github.com/PyO3/pyo3?branch=main#36518aada10072d58f85b8161f1a0499349f20b6"
 dependencies = [
  "inventory",
  "libc",
@@ -6700,16 +6700,16 @@ dependencies = [
 
 [[package]]
 name = "pyo3-build-config"
-version = "0.29.2"
-source = "git+https://github.com/PyO3/pyo3?branch=main#dfdbc468faf92dbf1594bdeb31bd96fb7c1ef06b"
+version = "0.30.0"
+source = "git+https://github.com/PyO3/pyo3?branch=main#36518aada10072d58f85b8161f1a0499349f20b6"
 dependencies = [
  "target-lexicon",
 ]
 
 [[package]]
 name = "pyo3-ffi"
-version = "0.29.2"
-source = "git+https://github.com/PyO3/pyo3?branch=main#dfdbc468faf92dbf1594bdeb31bd96fb7c1ef06b"
+version = "0.30.0"
+source = "git+https://github.com/PyO3/pyo3?branch=main#36518aada10072d58f85b8161f1a0499349f20b6"
 dependencies = [
  "libc",
  "pyo3-build-config",
@@ -6717,19 +6717,20 @@ dependencies = [
 
 [[package]]
 name = "pyo3-introspection"
-version = "0.29.2"
-source = "git+https://github.com/PyO3/pyo3?branch=main#dfdbc468faf92dbf1594bdeb31bd96fb7c1ef06b"
+version = "0.30.0"
+source = "git+https://github.com/PyO3/pyo3?branch=main#36518aada10072d58f85b8161f1a0499349f20b6"
 dependencies = [
  "anyhow",
  "goblin",
  "serde",
  "serde_json",
+ "wasmparser",
 ]
 
 [[package]]
 name = "pyo3-macros"
-version = "0.29.2"
-source = "git+https://github.com/PyO3/pyo3?branch=main#dfdbc468faf92dbf1594bdeb31bd96fb7c1ef06b"
+version = "0.30.0"
+source = "git+https://github.com/PyO3/pyo3?branch=main#36518aada10072d58f85b8161f1a0499349f20b6"
 dependencies = [
  "proc-macro2",
  "pyo3-macros-backend",
@@ -6739,8 +6740,8 @@ dependencies = [
 
 [[package]]
 name = "pyo3-macros-backend"
-version = "0.29.2"
-source = "git+https://github.com/PyO3/pyo3?branch=main#dfdbc468faf92dbf1594bdeb31bd96fb7c1ef06b"
+version = "0.30.0"
+source = "git+https://github.com/PyO3/pyo3?branch=main#36518aada10072d58f85b8161f1a0499349f20b6"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -8703,6 +8704,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ef64dbcc55df09c7e5a46182d181c2cfa3e925f3da937ea764728b4bbb9dcbf"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.258.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe9269dd817e0e7021bf534ccd9761bc2d64778b6708e41228b8439d75eaa0b1"
+dependencies = [
+ "bitflags 2.13.1",
 ]
 
 [[package]]
