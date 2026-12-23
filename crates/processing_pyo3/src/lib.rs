@@ -25,6 +25,7 @@ mod monitor;
 mod osc;
 pub(crate) mod particles;
 mod renderer;
+mod serial;
 pub(crate) mod shader;
 mod surface;
 mod svg;
@@ -316,6 +317,8 @@ fn dispatch_event_callbacks(
     use processing::prelude::*;
     let err =
         |e: processing::prelude::error::ProcessingError| PyRuntimeError::new_err(format!("{e}"));
+
+    serial::dispatch(locals)?;
 
     let update_events = |f: &dyn Fn(&mut EventState)| {
         EVENT_STATE.with(|s| {
@@ -1222,6 +1225,14 @@ pub mod processing_py {
         use crate::osc::Osc;
         #[pymodule_export]
         use crate::osc::PyOscMessage;
+    }
+
+    #[pymodule]
+    mod _serial {
+        #[pymodule_export]
+        use crate::serial::Serial;
+        #[pymodule_export]
+        use crate::serial::SerialIterator;
     }
 
     #[pymodule]
