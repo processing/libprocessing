@@ -1760,9 +1760,14 @@ pub fn image_update_region(
 pub fn image_set_sampler(entity: Entity, filter: u8, wrap_x: u8, wrap_y: u8) -> error::Result<()> {
     app_mut(|app| {
         access::structural(app, entity)?;
+        // the edit uploads the CPU copy again, so it must hold the current pixels
+        image::sync_cpu(app, entity)?;
         app.world_mut()
             .run_system_cached_with(image::set_sampler, (entity, filter, wrap_x, wrap_y))
-            .unwrap()
+            .unwrap()?;
+        // uploaded now, before a later write can change what goes up
+        graphics::pump(app);
+        Ok(())
     })
 }
 

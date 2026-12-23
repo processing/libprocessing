@@ -6574,7 +6574,6 @@ dependencies = [
  "processing_webcam",
  "pyo3",
  "rand 0.10.2",
- "rand_distr",
 ]
 
 [[package]]

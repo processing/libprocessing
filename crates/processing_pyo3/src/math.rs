@@ -1,5 +1,3 @@
-use std::cell::RefCell;
-
 use bevy::math::{Affine2, EulerRot, Mat2, Quat, Vec2, Vec3, Vec4};
 use pyo3::{
     IntoPyObjectExt,
@@ -7,19 +5,17 @@ use pyo3::{
     prelude::*,
     types::PyTuple,
 };
-use rand::{SeedableRng, rngs::StdRng};
-use rand_distr::Distribution;
 
-thread_local! {
-    static CI_RNG: RefCell<Option<StdRng>> =
-        RefCell::new(processing_render::ci::enabled().then(|| StdRng::seed_from_u64(0)));
+/// A number in [0, 1) from Python's `random`, so `random_seed()` covers it.
+fn random_unit(py: Python<'_>) -> PyResult<f32> {
+    py.import("random")?.call_method0("random")?.extract()
 }
 
-fn sample<T>(dist: impl Distribution<T>) -> T {
-    CI_RNG.with_borrow_mut(|rng| match rng {
-        Some(rng) => dist.sample(rng),
-        None => dist.sample(&mut rand::rng()),
-    })
+/// The point of the unit sphere for two numbers in [0, 1), spread evenly over its surface.
+fn on_unit_sphere(u: f32, v: f32) -> Vec3 {
+    let z = u * 2.0 - 1.0;
+    let around = Vec2::from_angle(v * std::f32::consts::TAU);
+    (around * (1.0 - z * z).sqrt()).extend(z)
 }
 
 #[derive(FromPyObject)]
@@ -432,9 +428,9 @@ impl_py_vec!(PyVec2, "Vec2", 2, [(x, set_x, with_x, 0), (y, set_y, with_y, 1)], 
     }
 
     #[staticmethod]
-    fn random() -> Self {
-        let [x, y]: [f32; 2] = sample(rand_distr::UnitCircle);
-        Self(Vec2::new(x, y))
+    fn random(py: Python<'_>) -> PyResult<Self> {
+        let angle = random_unit(py)? * std::f32::consts::TAU;
+        Ok(Self(Vec2::from_angle(angle)))
     }
 
     fn extend(&self, z: f32) -> PyVec3 {
@@ -454,9 +450,8 @@ impl_py_vec!(PyVec3, "Vec3", 3, [(x, set_x, with_x, 0), (y, set_y, with_y, 1), (
     }
 
     #[staticmethod]
-    fn random() -> Self {
-        let [x, y, z]: [f32; 3] = sample(rand_distr::UnitSphere);
-        Self(Vec3::new(x, y, z))
+    fn random(py: Python<'_>) -> PyResult<Self> {
+        Ok(Self(on_unit_sphere(random_unit(py)?, random_unit(py)?)))
     }
 
     fn extend(&self, w: f32) -> PyVec4 {
@@ -1039,18 +1034,12 @@ mod tests {
     }
 
     #[test]
-    fn test_vec2_random_is_unit() {
-        for _ in 0..32 {
-            let v = PyVec2::random();
-            assert!((v.0.length() - 1.0).abs() < 1e-5);
-        }
-    }
-
-    #[test]
     fn test_vec3_random_is_unit() {
-        for _ in 0..32 {
-            let v = PyVec3::random();
-            assert!((v.0.length() - 1.0).abs() < 1e-5);
+        for i in 0..32 {
+            for j in 0..32 {
+                let v = on_unit_sphere(i as f32 / 32.0, j as f32 / 32.0);
+                assert!((v.length() - 1.0).abs() < 1e-5);
+            }
         }
     }
 
