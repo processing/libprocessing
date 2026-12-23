@@ -64,6 +64,14 @@ pub enum ProcessingError {
     MidiInputNotConnected,
     #[error("MIDI connection failed: {0}")]
     MidiConnectionFailed(String),
+    #[error("DMX output not found")]
+    DmxNotFound,
+    #[error("DMX channel {0} with {1} values exceeds channels 1–512")]
+    DmxChannelRange(u16, usize),
+    #[error("Could not open DMX output: {0}")]
+    DmxOpenFailed(String),
+    #[error("Could not send DMX: {0}")]
+    DmxSendFailed(String),
     #[error("Could not listen for OSC on port {0}: {1}")]
     OscListenFailed(u16, String),
     #[error("OSC endpoint not found")]
