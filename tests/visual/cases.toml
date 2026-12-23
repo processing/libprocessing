@@ -310,6 +310,18 @@ name = "py_image_ops_after_draw"
 python = "Demos/Tests/image_ops_after_draw.py"
 frame = 3
 
+# the same checks twice, soft then hard-edged
+[[case]]
+name = "py_sampler_after_filter"
+python = "Demos/Tests/sampler_after_filter.py"
+frame = 3
+
+# the green square covers part of the red outline
+[[case]]
+name = "py_stroke_order_3d"
+python = "Demos/Tests/stroke_order_3d.py"
+frame = 3
+
 [[case]]
 name = "py_shared_image_writes_interleaved"
 python = "Demos/Tests/shared_image_writes_interleaved.py"

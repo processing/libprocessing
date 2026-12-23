@@ -352,7 +352,7 @@ pub fn flush_draw_commands(
     p_windows: Query<&Window>,
     p_images: Query<&Image>,
     p_geometries: Query<(&Geometry, Option<&GltfNodeTransform>)>,
-    p_material_handles: Query<&MaterialHandle>,
+    p_material_handles: Query<Ref<MaterialHandle>>,
     mut p_particles: Query<&mut Particles>,
     p_particle_buffers: Query<&crate::compute::Buffer>,
     builtin_attributes: Res<crate::geometry::attribute::BuiltinAttributes>,
@@ -361,11 +361,8 @@ pub fn flush_draw_commands(
     p_lights: Query<(&ProcessingLight, &Transform)>,
     frame: Res<crate::time::ProcessingFrame>,
 ) {
-    let materials_changed = res.custom_materials.is_changed();
-    res.custom_variants
-        .begin(materials_changed, &res.custom_materials);
-    let materials_changed = res.materials.is_changed();
-    res.pbr_variants.begin(materials_changed, &res.materials);
+    res.custom_variants.begin(&res.custom_materials);
+    res.pbr_variants.begin(&res.materials);
 
     'pass: {
         let Ok((graphics_entity, mut cmd_buffer, mut state, presents, target, color_mode, view)) =
@@ -664,7 +661,8 @@ pub fn flush_draw_commands(
                                 color,
                                 weight,
                             };
-                            line_batch(&mut res, &mut batch, &state).segment(end(from), end(to));
+                            line_batch(&mut res, &mut batch, &state, &p_material_handles)
+                                .segment(end(from), end(to));
                         }
                     } else {
                         let stroke_config = state.style.stroke_config;
@@ -800,11 +798,13 @@ pub fn flush_draw_commands(
                     if state.three_d || at.z != 0.0 {
                         // a point in space is a dot that faces the camera
                         if let Some((color, weight)) = state.style.stroke() {
-                            line_batch(&mut res, &mut batch, &state).point(LineEnd {
-                                position: at,
-                                color,
-                                weight,
-                            });
+                            line_batch(&mut res, &mut batch, &state, &p_material_handles).point(
+                                LineEnd {
+                                    position: at,
+                                    color,
+                                    weight,
+                                },
+                            );
                         }
                     } else if let Some((color, d)) = state.style.stroke()
                         && let Some(material_key) = material_key_with_colors(&state, &[color])
@@ -1016,7 +1016,7 @@ pub fn flush_draw_commands(
                         if state.style.stroke_color.is_some() && in_space {
                             // in space a stroke faces the camera
                             build_shape_lines(
-                                line_batch(&mut res, &mut batch, &state),
+                                line_batch(&mut res, &mut batch, &state, &p_material_handles),
                                 &sb,
                                 close,
                                 matrix_scale,
@@ -1243,6 +1243,7 @@ pub fn flush_draw_commands(
                             &state,
                             lines,
                             node_transform.map(|nt| nt.0),
+                            &p_material_handles,
                         );
                     }
                 }
@@ -1366,7 +1367,7 @@ pub fn flush_draw_commands(
                                 };
                                 material_variant(
                                     &mut res,
-                                    &untyped.0,
+                                    &untyped,
                                     *blend_state,
                                     state.depth,
                                     false,
@@ -1847,7 +1848,7 @@ fn spawn_mesh(
     batch: &mut BatchState,
     mesh: Mesh,
     z_offset: f32,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     let Some(key) = &batch.material_key else {
         return;
@@ -1867,7 +1868,7 @@ fn spawn_mesh(
                 return;
             };
             takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
-            material_variant(res, &untyped.0, *blend_state, batch.depth, takes_fill)
+            material_variant(res, &untyped, *blend_state, batch.depth, takes_fill)
         }
         _ => {
             let depth_bias = sort_bias(batch.draw_index);
@@ -1898,6 +1899,24 @@ fn spawn_mesh(
     );
 }
 
+/// In 2D an opaque draw goes in the blended batch it follows; layers keep the order.
+fn joined_key(batch: &BatchState, state: &RenderState, key: MaterialKey) -> MaterialKey {
+    // the OPAQUE blend mode keeps its draws out of a blended batch
+    if state.three_d
+        || state.style.opaque
+        || key.is_blended()
+        || matches!(key, MaterialKey::Custom { .. })
+    {
+        return key;
+    }
+    let blended = key.clone().transparent();
+    if batch.material_key.as_ref() == Some(&blended) {
+        blended
+    } else {
+        key
+    }
+}
+
 fn needs_batch(batch: &BatchState, state: &RenderState, material_key: &MaterialKey) -> bool {
     let material_changed = batch.material_key.as_ref() != Some(material_key);
     let requires_separate_draws = state.style.blend_state.is_some();
@@ -1909,7 +1928,7 @@ fn start_batch(
     batch: &mut BatchState,
     state: &RenderState,
     material_key: MaterialKey,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     flush_batch(res, batch, material_handles);
     batch.material_key = Some(material_key);
@@ -1956,7 +1975,7 @@ fn batch_write(
     batch: &mut BatchState,
     state: &RenderState,
     material_key: MaterialKey,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
     write: impl FnOnce(&mut Mesh),
 ) {
     if let Some(recording) = batch.recording.as_mut() {
@@ -1967,6 +1986,7 @@ fn batch_write(
         bake_transform(mesh, first_vertex, first_index, state.transform.current());
         return;
     }
+    let material_key = joined_key(batch, state, material_key);
     if needs_batch(batch, state, &material_key) {
         start_batch(res, batch, state, material_key, material_handles);
     }
@@ -2010,11 +2030,13 @@ fn styled(state: &RenderState, key: MaterialKey) -> MaterialKey {
 /// A sketch's material as a draw needs it; the original when nothing differs.
 fn material_variant(
     res: &mut RenderResources,
-    original: &UntypedHandle,
+    original: &Ref<MaterialHandle>,
     blend_state: Option<BlendState>,
     depth: Depth,
     instance_fill: bool,
 ) -> UntypedHandle {
+    let edited = original.last_changed();
+    let original = &original.0;
     if let Ok(handle) = original.clone().try_typed::<CustomMaterial>() {
         let Some(material) = res.custom_materials.get(&handle) else {
             return original.clone();
@@ -2041,6 +2063,7 @@ fn material_variant(
             &mut res.custom_materials,
             &handle,
             key,
+            edited,
             CustomMaterial::apply_variant,
         );
         return variant.map_or_else(|| original.clone(), Handle::untyped);
@@ -2069,6 +2092,7 @@ fn material_variant(
             &mut res.materials,
             &handle,
             key,
+            edited,
             crate::material::apply_pbr_variant,
         );
         return variant.map_or_else(|| original.clone(), Handle::untyped);
@@ -2193,7 +2217,7 @@ fn add_fill(
     batch: &mut BatchState,
     state: &RenderState,
     tessellate: impl FnOnce(&mut Mesh, Color),
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     let Some(color) = state.style.fill.color() else {
         return;
@@ -2213,11 +2237,15 @@ fn add_stroke(
     batch: &mut BatchState,
     state: &RenderState,
     tessellate: impl FnOnce(&mut dyn PathSink, Color, f32),
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     if state.three_d {
         if let Some((color, weight)) = state.style.stroke() {
-            tessellate(line_batch(res, batch, state), color, weight);
+            tessellate(
+                line_batch(res, batch, state, material_handles),
+                color,
+                weight,
+            );
         }
         return;
     }
@@ -2239,7 +2267,7 @@ fn add_stroke_weighted(
     state: &RenderState,
     stroke_weight: f32,
     tessellate: impl FnOnce(&mut Mesh, Color, f32),
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     let Some(color) = state.style.stroke_color else {
         return;
@@ -2267,6 +2295,7 @@ fn line_batch<'a>(
     res: &mut RenderResources,
     batch: &'a mut BatchState,
     state: &RenderState,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) -> &'a mut LineMesh {
     let transform = state.transform.current();
     let blend_state = state.style.blend_state;
@@ -2289,6 +2318,10 @@ fn line_batch<'a>(
             logical.map(|size| graphics.size.width as f32 / size.0.max(1) as f32)
         })
         .unwrap_or(1.0);
+    // without depth, a stroke stays over the surfaces drawn before it
+    if depth.sorted() && batch.recording.is_none() {
+        flush_mesh(res, batch, material_handles);
+    }
     if let Some(recording) = batch.recording.as_mut() {
         // a recorded stroke keeps its own alpha; the draw decides how it blends
         let lines = recording
@@ -2298,7 +2331,8 @@ fn line_batch<'a>(
         return lines;
     }
     let lines = batch.lines.get_or_insert_with(|| LineBatch {
-        mesh: LineMesh::new(pixel_density, perspective, opaque),
+        // without depth, one mesh keeps the strokes in the order they were drawn
+        mesh: LineMesh::new(pixel_density, perspective, opaque || depth.sorted()),
         blend_state,
         opaque,
         perspective,
@@ -2358,10 +2392,27 @@ fn mesh_is_empty(mesh: &Mesh) -> bool {
     mesh.count_vertices() == 0 || mesh.indices().is_some_and(|indices| indices.is_empty())
 }
 
+/// Spawns what was batched so far, before a draw that must come after it.
 fn flush_batch(
     res: &mut RenderResources,
     batch: &mut BatchState,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
+) {
+    flush_mesh(res, batch, material_handles);
+    // strokes drawn without depth stay under what follows them
+    if batch
+        .lines
+        .as_ref()
+        .is_some_and(|lines| lines.depth.sorted())
+    {
+        flush_lines(res, batch);
+    }
+}
+
+fn flush_mesh(
+    res: &mut RenderResources,
+    batch: &mut BatchState,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     if let Some(mut mesh) = batch.current_mesh.take()
         && !mesh_is_empty(&mesh)
@@ -2400,7 +2451,7 @@ fn add_shape3d(
     key: ShapeKey,
     size: Vec3,
     build: impl FnOnce(bool) -> Mesh,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     // a zero or non-finite size cannot scale a unit mesh
     let scalable = size.is_finite() && size.cmpne(Vec3::ZERO).all();
@@ -2520,10 +2571,10 @@ fn draw_mesh3d(
     state: &RenderState,
     draws: &mut MeshDraws,
     draw: Mesh3dDraw,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     if batch.recording.is_some() {
-        record_mesh3d(res, batch, state, &draw);
+        record_mesh3d(res, batch, state, &draw, material_handles);
         return;
     }
     flush_batch(res, batch, material_handles);
@@ -2564,7 +2615,7 @@ fn draw_mesh3d(
                 let takes_fill = is_custom_shader(&untyped.0) || is_pbr_material(&untyped.0);
                 let material = material_variant(
                     res,
-                    &untyped.0,
+                    &untyped,
                     state.style.blend_state,
                     state.depth,
                     takes_fill,
@@ -2690,6 +2741,7 @@ fn record_mesh3d(
     batch: &mut BatchState,
     state: &RenderState,
     draw: &Mesh3dDraw,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     let Some(source) = res.meshes.get(&draw.mesh) else {
         return;
@@ -2791,7 +2843,7 @@ fn record_mesh3d(
     }
     // a primitive's own size places its edges without widening them
     let weight_scale = matrix_scale(state.transform.current());
-    let lines = line_batch(res, batch, state);
+    let lines = line_batch(res, batch, state, material_handles);
     lines.set_transform(matrix, weight_scale);
     let end = |index: u32| LineEnd {
         position: Vec3::from(positions[index as usize]),
@@ -2960,6 +3012,7 @@ fn draw_recorded_lines(
     state: &RenderState,
     lines: &RecordedLines,
     local: Option<Transform>,
+    material_handles: &Query<Ref<MaterialHandle>>,
 ) {
     let matrix = draw_matrix(state, local);
     if batch.recording.is_some() {
@@ -2971,7 +3024,7 @@ fn draw_recorded_lines(
                 Some((mesh, blended))
             })
             .collect();
-        let target = line_batch(res, batch, state);
+        let target = line_batch(res, batch, state, material_handles);
         target.set_transform(matrix, 1.0);
         for (mesh, blended) in meshes {
             target.append(&mesh, blended);
@@ -3077,6 +3130,60 @@ mod tests {
             [emissive.red, emissive.green, emissive.blue].map(f32::to_bits),
             [0.0f32; 3].map(f32::to_bits)
         );
+    }
+
+    fn batch_of(key: MaterialKey) -> BatchState {
+        let mut batch = BatchState::new(
+            Entity::PLACEHOLDER,
+            Entity::PLACEHOLDER,
+            RenderLayers::default(),
+            Vec3::NEG_Z,
+        );
+        batch.material_key = Some(key);
+        batch
+    }
+
+    #[test]
+    fn an_opaque_draw_joins_the_blended_batch_before_it() {
+        let state = RenderState::default();
+        let joined = joined_key(
+            &batch_of(color_key(false, true)),
+            &state,
+            color_key(false, false),
+        );
+        assert!(is_transparent(&joined));
+    }
+
+    #[test]
+    fn an_opaque_draw_keeps_its_own_batch_otherwise() {
+        let mut state = RenderState::default();
+        let textured = joined_key(
+            &batch_of(color_key(true, true)),
+            &state,
+            color_key(false, false),
+        );
+        assert!(!is_transparent(&textured), "another material");
+        let first = joined_key(
+            &batch_of(color_key(false, false)),
+            &state,
+            color_key(false, false),
+        );
+        assert!(!is_transparent(&first), "an opaque batch");
+        state.style.opaque = true;
+        let solid = joined_key(
+            &batch_of(color_key(false, true)),
+            &state,
+            color_key(false, false),
+        );
+        assert!(!is_transparent(&solid), "the OPAQUE blend mode");
+        state.style.opaque = false;
+        state.three_d = true;
+        let in_space = joined_key(
+            &batch_of(color_key(false, true)),
+            &state,
+            color_key(false, false),
+        );
+        assert!(!is_transparent(&in_space), "depth orders draws in 3D");
     }
 
     #[test]

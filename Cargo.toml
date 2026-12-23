@@ -80,7 +80,6 @@ processing_input = { path = "crates/processing_input" }
 processing_glfw = { path = "crates/processing_glfw" }
 processing_webcam = { path = "crates/processing_webcam" }
 rand = "0.10"
-rand_distr = "0.6"
 
 [dependencies]
 bevy = { workspace = true }

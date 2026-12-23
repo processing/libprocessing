@@ -20,9 +20,12 @@ include!(concat!(env!("OUT_DIR"), "/shader_modules.rs"));
 use bevy::{
     asset::{AsAssetId, AssetEventSystems},
     core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d},
-    ecs::system::{
-        SystemParamItem,
-        lifetimeless::{SRes, SResMut},
+    ecs::{
+        change_detection::Tick,
+        system::{
+            SystemParamItem,
+            lifetimeless::{SRes, SResMut},
+        },
     },
     material::{
         MaterialProperties,
@@ -169,9 +172,8 @@ pub(crate) struct VariantKey {
 /// Copies of materials for the draws that need them changed, kept in step with the originals.
 #[derive(Resource)]
 pub(crate) struct Variants<A: Asset> {
-    /// bumped whenever a material may have been written
-    generation: u64,
-    variants: HashMap<(AssetId<A>, VariantKey), (Handle<A>, u64)>,
+    /// each variant with when its original was last edited, as of the copy
+    variants: HashMap<(AssetId<A>, VariantKey), (Handle<A>, Tick)>,
 }
 
 pub(crate) type CustomVariants = Variants<CustomMaterial>;
@@ -179,31 +181,27 @@ pub(crate) type CustomVariants = Variants<CustomMaterial>;
 impl<A: Asset> Default for Variants<A> {
     fn default() -> Self {
         Self {
-            generation: 0,
             variants: HashMap::new(),
         }
     }
 }
 
 impl<A: Asset + Clone> Variants<A> {
-    /// Starts a flush; `changed` is whether any material was written since the last one.
-    pub(crate) fn begin(&mut self, changed: bool, materials: &Assets<A>) {
-        if changed {
-            self.generation += 1;
-            self.variants
-                .retain(|(original, _), _| materials.contains(*original));
-        }
+    /// Starts a flush: drops the variants of materials that are gone.
+    pub(crate) fn begin(&mut self, materials: &Assets<A>) {
+        self.variants
+            .retain(|(original, _), _| materials.contains(*original));
     }
 
-    /// The variant of `original` for `key`, made or brought up to date as needed.
+    /// The variant of `original` for `key`, copied again when `edited` has moved on.
     pub(crate) fn get(
         &mut self,
         materials: &mut Assets<A>,
         original: &Handle<A>,
         key: VariantKey,
+        edited: Tick,
         apply: impl Fn(&mut A, VariantKey),
     ) -> Option<Handle<A>> {
-        let current = self.generation;
         let make = |source: &A| {
             let mut variant = source.clone();
             apply(&mut variant, key);
@@ -211,20 +209,20 @@ impl<A: Asset + Clone> Variants<A> {
         };
         let source = materials.get(original)?;
         match self.variants.get_mut(&(original.id(), key)) {
-            Some((handle, generation)) => {
-                if *generation != current {
+            Some((handle, synced)) => {
+                if *synced != edited {
                     let variant = make(source);
                     if let Some(mut stale) = materials.get_mut(handle.id()) {
                         *stale = variant;
                     }
-                    *generation = current;
+                    *synced = edited;
                 }
                 Some(handle.clone())
             }
             None => {
                 let handle = materials.add(make(source));
                 self.variants
-                    .insert((original.id(), key), (handle.clone(), current));
+                    .insert((original.id(), key), (handle.clone(), edited));
                 Some(handle)
             }
         }
@@ -673,6 +671,7 @@ fn reload_shaders(
     mut programs: Query<&mut Shader>,
     mut shaders: ResMut<Assets<ShaderAsset>>,
     mut materials: ResMut<Assets<CustomMaterial>>,
+    mut handles: Query<&mut MaterialHandle>,
 ) {
     // forget compiled shaders nothing uses any more
     files.0.retain(|f| shaders.contains(f.compiled));
@@ -721,6 +720,11 @@ fn reload_shaders(
                 .filter(|(_, m)| m.compiled == old)
                 .map(|(id, _)| id)
                 .collect();
+            for mut handle in &mut handles {
+                if using.iter().any(|id| handle.0.id() == id.untyped()) {
+                    handle.set_changed();
+                }
+            }
             for material_id in using {
                 let Some(mut material) = materials.get_mut(material_id) else {
                     continue;
@@ -1611,33 +1615,36 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_is_reused_until_a_material_changes() {
+    fn a_variant_is_reused_until_its_material_is_edited() {
         let mut materials = Assets::<CustomMaterial>::default();
         let original = materials.add(material());
         let mut variants = CustomVariants::default();
+        let get = |variants: &mut CustomVariants, materials: &mut Assets<_>, edited| {
+            variants
+                .get(
+                    materials,
+                    &original,
+                    PARTICLES,
+                    Tick::new(edited),
+                    CustomMaterial::apply_variant,
+                )
+                .unwrap()
+        };
 
-        variants.begin(true, &materials);
-        let first = variants
-            .get(
-                &mut materials,
-                &original,
-                PARTICLES,
-                CustomMaterial::apply_variant,
-            )
-            .unwrap();
+        variants.begin(&materials);
+        let first = get(&mut variants, &mut materials, 1);
         assert!(!materials.get(&first).unwrap().instance_fill);
 
-        variants.begin(false, &materials);
-        let second = variants
-            .get(
-                &mut materials,
-                &original,
-                PARTICLES,
-                CustomMaterial::apply_variant,
-            )
-            .unwrap();
+        materials.get_mut(&first).unwrap().mask = Some(0.5);
+        variants.begin(&materials);
+        let second = get(&mut variants, &mut materials, 1);
         assert_eq!(first.id(), second.id());
         assert_eq!(materials.len(), 2);
+        assert_eq!(
+            materials.get(&second).unwrap().mask,
+            Some(0.5),
+            "an unedited material's variant is left alone"
+        );
     }
 
     #[test]
@@ -1645,23 +1652,25 @@ mod tests {
         let mut materials = Assets::<CustomMaterial>::default();
         let original = materials.add(material());
         let mut variants = CustomVariants::default();
-        variants.begin(true, &materials);
+        variants.begin(&materials);
         let variant = variants
             .get(
                 &mut materials,
                 &original,
                 PARTICLES,
+                Tick::new(1),
                 CustomMaterial::apply_variant,
             )
             .unwrap();
 
         materials.get_mut(&original).unwrap().double_sided = Some(false);
-        variants.begin(true, &materials);
+        variants.begin(&materials);
         let synced = variants
             .get(
                 &mut materials,
                 &original,
                 PARTICLES,
+                Tick::new(2),
                 CustomMaterial::apply_variant,
             )
             .unwrap();
@@ -1677,18 +1686,19 @@ mod tests {
         let mut materials = Assets::<CustomMaterial>::default();
         let original = materials.add(material());
         let mut variants = CustomVariants::default();
-        variants.begin(true, &materials);
+        variants.begin(&materials);
         variants
             .get(
                 &mut materials,
                 &original,
                 PARTICLES,
+                Tick::new(1),
                 CustomMaterial::apply_variant,
             )
             .unwrap();
 
         materials.remove(&original);
-        variants.begin(true, &materials);
+        variants.begin(&materials);
         assert!(variants.variants.is_empty());
     }
 }
