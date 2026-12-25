@@ -1,7 +1,13 @@
+
+mod midi;
+mod events;
+mod components;
+
+
 use bevy::prelude::*;
 use nannou_midi::{
-    MidiError, MidiInput, MidiInputStream, MidiOutput, MidiOutputStream, MidiPort,
-    MidiPortDirection,
+  MidiError, MidiInput, MidiInputStream, MidiOutput, MidiOutputStream, MidiPort,
+  MidiPortDirection,
 };
 
 use processing_core::app_mut;
@@ -11,35 +17,35 @@ pub use nannou_midi::{MidiData, MidiMessage};
 
 pub struct MidiPlugin;
 
-pub const NOTE_ON: u8 = 0b1001_0000;
-pub const NOTE_OFF: u8 = 0b1000_0000;
-pub const CONTROL_CHANGE: u8 = 0b1011_0000;
-pub const PITCH_BEND: u8 = 0b1110_0000;
+pub const NOTE_ON: u8=0b1001_0000;
+pub const NOTE_OFF: u8=0b1000_0000;
+pub const CONTROL_CHANGE: u8=0b1011_0000;
+pub const PITCH_BEND: u8=0b1110_0000;
 
 /// What a received [`MidiMessage`] means, decoded from its status byte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum MidiMessageKind {
-    NoteOn,
-    /// Includes note-on messages with velocity 0, which many devices send instead.
-    NoteOff,
-    ControlChange,
-    PitchBend,
-    Other,
+  NoteOn,
+  /// Includes note-on messages with velocity 0, which many devices send instead.
+  NoteOff,
+  ControlChange,
+  PitchBend,
+  Other,
 }
 
 /// Decode the kind of a MIDI message.
-pub fn midi_message_kind(msg: &MidiMessage) -> MidiMessageKind {
-    if msg.is_note_on() {
-        MidiMessageKind::NoteOn
-    } else if msg.is_note_off() {
-        MidiMessageKind::NoteOff
-    } else {
-        match msg.msg[0] & 0xF0 {
-            CONTROL_CHANGE => MidiMessageKind::ControlChange,
-            PITCH_BEND => MidiMessageKind::PitchBend,
-            _ => MidiMessageKind::Other,
-        }
+pub fn midi_message_kind(msg: &MidiMessage)-> MidiMessageKind {
+  if msg.is_note_on() {
+    MidiMessageKind::NoteOn
+  } else if msg.is_note_off() {
+    MidiMessageKind::NoteOff
+  } else {
+    match msg.msg[0] & 0xF0 {
+      CONTROL_CHANGE=> MidiMessageKind::ControlChange,
+      PITCH_BEND=> MidiMessageKind::PitchBend,
+      _=> MidiMessageKind::Other,
     }
+  }
 }
 
 #[derive(Resource, Default)]
@@ -49,201 +55,195 @@ struct ActiveOutput(Option<Entity>);
 struct ActiveInput(Option<Entity>);
 
 impl Plugin for MidiPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<ActiveOutput>();
-        app.init_resource::<ActiveInput>();
-        app.add_plugins(nannou_midi::MidiPlugin);
-    }
+  fn build(&self, app: &mut App) {
+    app.init_resource::<ActiveOutput>();
+    app.init_resource::<ActiveInput>();
+    app.add_plugins(nannou_midi::MidiPlugin);
+  }
 }
 
-fn sorted_ports(world: &mut World, direction: MidiPortDirection) -> Vec<(Entity, String)> {
-    let mut q = world.query::<(Entity, &Name, &MidiPort)>();
-    let mut ports: Vec<(Entity, String)> = q
-        .iter(world)
-        .filter(|(_, _, p)| p.direction == direction)
-        .map(|(e, n, _)| (e, n.as_str().to_string()))
-        .collect();
-    ports.sort_by(|a, b| a.1.cmp(&b.1));
-    ports
+fn sorted_ports(world: &mut World,direction: MidiPortDirection)-> Vec<(Entity,String)> {
+  let mut q=world.query::<(Entity,&Name,&MidiPort)>();
+  let mut ports: Vec<(Entity, String)> = q
+  .iter(world)
+  .filter(|(_, _, p)| p.direction == direction)
+  .map(|(e, n, _)| (e, n.as_str().to_string()))
+  .collect();
+
+  ports.sort_by(|a, b| a.1.cmp(&b.1));
+  ports
 }
 
-fn sorted_output_ports(world: &mut World) -> Vec<(Entity, String)> {
-    sorted_ports(world, MidiPortDirection::Output)
+fn sorted_output_ports(world: &mut World)-> Vec<(Entity, String)> {
+  sorted_ports(world, MidiPortDirection::Output)
 }
 
-fn sorted_input_ports(world: &mut World) -> Vec<(Entity, String)> {
-    sorted_ports(world, MidiPortDirection::Input)
+fn sorted_input_ports(world: &mut World)-> Vec<(Entity, String)> {
+  sorted_ports(world, MidiPortDirection::Input)
 }
 
-fn numbered(ports: Vec<(Entity, String)>) -> Vec<String> {
-    ports
-        .into_iter()
-        .enumerate()
-        .map(|(i, (_, name))| format!("{i}: {name}"))
-        .collect()
+fn numbered(ports: Vec<(Entity, String)>)-> Vec<String> {
+  ports
+  .into_iter()
+  .enumerate()
+  .map(|(i, (_, name))| format!("{i}: {name}"))
+  .collect()
 }
 
-pub fn list_ports(world: &mut World) -> Result<Vec<String>> {
-    Ok(numbered(sorted_output_ports(world)))
+pub fn list_ports(world: &mut World)-> Result<Vec<String>> {
+  Ok(numbered(sorted_output_ports(world)))
 }
 
-pub fn list_input_ports(world: &mut World) -> Result<Vec<String>> {
-    Ok(numbered(sorted_input_ports(world)))
+pub fn list_input_ports(world: &mut World)-> Result<Vec<String>> {
+  Ok(numbered(sorted_input_ports(world)))
 }
 
 /// Which port to connect to: its number in the port list, or part of its name.
 #[derive(Clone, Debug)]
 pub enum MidiPortSelector {
-    Index(usize),
-    Name(String),
+  Index(usize),
+  Name(String),
 }
 
 /// Find a port by number, or by name: an exact (case-insensitive) match wins,
 /// otherwise the first port whose name contains `name`.
-fn find_port(
-    ports: Vec<(Entity, String)>,
-    selector: &MidiPortSelector,
-) -> Result<(Entity, String)> {
-    match selector {
-        MidiPortSelector::Index(i) => ports
-            .get(*i)
-            .cloned()
-            .ok_or(error::ProcessingError::MidiPortNotFound(*i)),
-        MidiPortSelector::Name(name) => {
-            let needle = name.to_lowercase();
-            let exact = ports.iter().find(|(_, n)| n.to_lowercase() == needle);
-            let partial = || {
-                ports
-                    .iter()
-                    .find(|(_, n)| n.to_lowercase().contains(&needle))
-            };
-            exact.or_else(partial).cloned().ok_or_else(|| {
-                let available = if ports.is_empty() {
-                    "none".to_string()
-                } else {
-                    ports
-                        .iter()
-                        .map(|(_, n)| n.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                error::ProcessingError::MidiPortNameNotFound(name.clone(), available)
-            })
-        }
+fn find_port(ports: Vec<(Entity, String)>,selector: &MidiPortSelector)-> Result<(Entity, String)> {
+  match selector {
+    MidiPortSelector::Index(i)=> ports.get(*i)
+      .cloned()
+      .ok_or(error::ProcessingError::MidiPortNotFound(*i)),
+    MidiPortSelector::Name(name)=> {
+      let needle=name.to_lowercase();
+      let exact=ports.iter().find(|(_, n)| n.to_lowercase() == needle);
+      let partial=|| {
+        ports
+        .iter()
+        .find(|(_, n)| n.to_lowercase().contains(&needle))
+      };
+      exact.or_else(partial).cloned().ok_or_else(|| {
+        let available=if ports.is_empty() {
+          "none".to_string()
+        } else {
+          ports
+          .iter()
+          .map(|(_, n)| n.as_str())
+          .collect::<Vec<_>>()
+          .join(", ")
+        };
+        error::ProcessingError::MidiPortNameNotFound(name.clone(), available)
+      })
     }
+  }
 }
 
-pub fn connect_input(In(selector): In<MidiPortSelector>, world: &mut World) -> Result<String> {
-    let (port_entity, port_name) = find_port(sorted_input_ports(world), &selector)?;
+pub fn connect_input(In(selector): In<MidiPortSelector>, world: &mut World)-> Result<String> {
+  let (port_entity, port_name)=find_port(sorted_input_ports(world), &selector)?;
 
-    disconnect_input(world)?;
+  disconnect_input(world)?;
 
-    let connection = world
-        .spawn((
-            Name::new("libprocessing input"),
-            MidiInput {
-                port: Some(port_entity),
-            },
-        ))
-        .id();
-    world.resource_mut::<ActiveInput>().0 = Some(connection);
-    Ok(port_name)
+  let connection=world.spawn((
+    Name::new("libprocessing input"),
+    MidiInput {
+      port: Some(port_entity),
+    },
+  ))
+  .id();
+  world.resource_mut::<ActiveInput>().0=Some(connection);
+  Ok(port_name)
 }
 
-pub fn disconnect_input(world: &mut World) -> Result<()> {
-    let entity = world.resource_mut::<ActiveInput>().0.take();
-    if let Some(e) = entity
-        && let Ok(entity_mut) = world.get_entity_mut(e)
-    {
-        entity_mut.despawn();
-    }
-    Ok(())
+pub fn disconnect_input(world: &mut World)-> Result<()> {
+  let entity=world.resource_mut::<ActiveInput>().0.take();
+  if let Some(e)=entity && let Ok(entity_mut)=world.get_entity_mut(e) {
+    entity_mut.despawn();
+  }
+
+  Ok(())
 }
 
 /// Fails if opening the input connection failed, so the error surfaces at
 /// connect time instead of as silence later.
-fn check_input_connected(world: &mut World) -> Result<()> {
-    let entity = world
-        .resource::<ActiveInput>()
-        .0
-        .ok_or(error::ProcessingError::MidiInputNotConnected)?;
-    if let Some(err) = world.get::<MidiError>(entity) {
-        return Err(error::ProcessingError::MidiConnectionFailed(
-            err.message.clone(),
-        ));
-    }
-    Ok(())
+fn check_input_connected(world: &mut World)-> Result<()> {
+  let entity=world
+  .resource::<ActiveInput>()
+  .0
+  .ok_or(error::ProcessingError::MidiInputNotConnected)?;
+  if let Some(err)=world.get::<MidiError>(entity) {
+    return Err(error::ProcessingError::MidiConnectionFailed(
+      err.message.clone(),
+    ));
+  }
+  Ok(())
 }
 
 /// Drain every message received since the last read.
 pub fn read_messages(world: &mut World) -> Result<Vec<MidiMessage>> {
-    check_input_connected(world)?;
-    let entity = world
-        .resource::<ActiveInput>()
-        .0
-        .ok_or(error::ProcessingError::MidiInputNotConnected)?;
-    Ok(world
-        .get_mut::<MidiInputStream>(entity)
-        .map(|mut stream| stream.read().map(|data| data.message).collect())
-        .unwrap_or_default())
+  check_input_connected(world)?;
+  let entity=world
+  .resource::<ActiveInput>()
+  .0
+  .ok_or(error::ProcessingError::MidiInputNotConnected)?;
+  Ok(world
+    .get_mut::<MidiInputStream>(entity)
+    .map(|mut stream| stream.read().map(|data| data.message).collect())
+    .unwrap_or_default()
+  )
 }
 
-pub fn connect(In(port): In<usize>, world: &mut World) -> Result<()> {
-    let port_entity = sorted_output_ports(world)
-        .get(port)
-        .map(|(e, _)| *e)
-        .ok_or(error::ProcessingError::MidiPortNotFound(port))?;
+pub fn connect(In(port): In<usize>, world: &mut World)-> Result<()> {
+  let port_entity=sorted_output_ports(world)
+  .get(port)
+  .map(|(e, _)| *e)
+  .ok_or(error::ProcessingError::MidiPortNotFound(port))?;
 
-    let previous = world.resource::<ActiveOutput>().0;
-    if let Some(e) = previous
-        && let Ok(entity) = world.get_entity_mut(e)
-    {
-        entity.despawn();
-    }
+  let previous=world.resource::<ActiveOutput>().0;
+  if let Some(e)=previous && let Ok(entity)=world.get_entity_mut(e) {
+    entity.despawn();
+  }
 
-    let connection = world
-        .spawn((
-            Name::new("libprocessing output"),
-            MidiOutput {
-                port: Some(port_entity),
-            },
-        ))
-        .id();
-    world.resource_mut::<ActiveOutput>().0 = Some(connection);
-    Ok(())
+  let connection=world.spawn(
+    (
+      Name::new("libprocessing output"),
+      MidiOutput {
+        port: Some(port_entity),
+      },
+    )
+  )
+  .id();
+  world.resource_mut::<ActiveOutput>().0=Some(connection);
+  Ok(())
 }
 
-pub fn disconnect(world: &mut World) -> Result<()> {
-    let entity = world.resource_mut::<ActiveOutput>().0.take();
-    if let Some(e) = entity
-        && let Ok(entity_mut) = world.get_entity_mut(e)
-    {
-        entity_mut.despawn();
-    }
-    Ok(())
+pub fn disconnect(world: &mut World)-> Result<()> {
+  let entity=world.resource_mut::<ActiveOutput>().0.take();
+  if let Some(e)=entity && let Ok(entity_mut)=world.get_entity_mut(e) {
+    entity_mut.despawn();
+  }
+
+  Ok(())
 }
 
-pub fn send_message(In(msg): In<MidiMessage>, world: &mut World) -> Result<()> {
-    let entity = world
-        .resource::<ActiveOutput>()
-        .0
-        .ok_or(error::ProcessingError::MidiPortNotFound(usize::MAX))?;
-    if let Some(mut stream) = world.get_mut::<MidiOutputStream>(entity) {
-        stream.send(msg);
-    }
-    Ok(())
+pub fn send_message(In(msg): In<MidiMessage>, world: &mut World)-> Result<()> {
+  let entity=world
+  .resource::<ActiveOutput>()
+  .0
+  .ok_or(error::ProcessingError::MidiPortNotFound(usize::MAX))?;
+  if let Some(mut stream)=world.get_mut::<MidiOutputStream>(entity) {
+    stream.send(msg);
+  }
+  Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_refresh_ports() -> error::Result<()> {
     app_mut(|app| {
         let world = app.world_mut();
         world
-            .run_system_cached(nannou_midi::native::enumerate_midi_ports)
+            .run_system_cached(midi::enumerate_midi_ports)
             .unwrap();
         Ok(())
     })
 }
+
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn midi_list_ports() -> error::Result<Vec<String>> {
@@ -403,6 +403,7 @@ pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod tests {
     use super::*;
