@@ -79,6 +79,18 @@ pub const XYZ: &str = "xyz";
 pub const RGB: &str = SRGB;
 pub const HSB: &str = HSV;
 
+// texture formats
+pub const RGBA8_SRGB: &str = "rgba8_srgb";
+pub const RGBA8: &str = "rgba8";
+pub const RGBA16F: &str = "rgba16f";
+pub const RGBA32F: &str = "rgba32f";
+pub const R8: &str = "r8";
+pub const RG8: &str = "rg8";
+pub const R16F: &str = "r16f";
+pub const RG16F: &str = "rg16f";
+pub const R32F: &str = "r32f";
+pub const RG32F: &str = "rg32f";
+
 pub const ARROW: &str = "arrow";
 pub const CROSS: &str = "cross";
 pub const HAND: &str = "hand";

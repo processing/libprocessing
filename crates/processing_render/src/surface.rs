@@ -388,12 +388,8 @@ pub fn prepare_offscreen(
         depth_or_array_layers: 1,
     };
     let pixel_size = match texture_format {
-        TextureFormat::R8Unorm => 1,
-        TextureFormat::Rg8Unorm => 2,
-        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8Unorm => 4,
-        TextureFormat::Rgba16Float => 8,
-        TextureFormat::Rgba32Float => 16,
-        _ => return Err(ProcessingError::UnsupportedTextureFormat),
+        TextureFormat::Bgra8Unorm => 4,
+        format => crate::image::pixel_size(format)? as u32,
     };
 
     let data = vec![0u8; (size.width * size.height * pixel_size) as usize];

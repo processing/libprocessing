@@ -1,4 +1,4 @@
-use crate::color::{ColorMode, convert_channel, extract_color_with_mode, parse_numeric};
+use crate::color::{ColorMode, extract_color_with_mode, parse_numeric};
 use crate::glfw::GlfwContext;
 use crate::input;
 use crate::math::{Vec3Like, extract_vec2, extract_vec3};
@@ -13,7 +13,7 @@ use processing_render::color::pixel_to_srgba;
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
 use std::sync::Mutex;
 
@@ -43,35 +43,90 @@ fn pixels_to_pylist(py: Python<'_>, pixels: &[LinearRgba]) -> PyResult<Py<PyList
 }
 
 fn pixel_item_error() -> PyErr {
-    PyValueError::new_err("pixels must contain Color values or [r, g, b, (a)] sequences")
+    PyValueError::new_err(
+        "pixels must contain Color values, numbers or sequences of 1 to 4 numbers",
+    )
 }
 
-/// Convert a Python sequence of colors (as returned by `load_pixels()`, or
-/// individual `Color`/`[r,g,b,a]` values) into linear-RGBA pixels.
-fn pyseq_to_pixels(seq: &Bound<'_, PyAny>) -> PyResult<Vec<LinearRgba>> {
+/// One number as a stored value: a whole number is 8-bit, a fraction is stored as given.
+fn stored_value(value: &Bound<'_, PyAny>) -> PyResult<f32> {
+    if value.is_instance_of::<PyInt>() {
+        return Ok(value.extract::<i64>()? as f32 / 255.0);
+    }
+    value.extract::<f32>()
+}
+
+/// The pixel that stores plain numbers in `format`. As many numbers as the format has channels
+/// fill them in order; otherwise one is gray, two gray and alpha, three RGB and four RGBA.
+fn stored_pixel(numbers: &[Bound<'_, PyAny>], format: TextureFormat) -> PyResult<LinearRgba> {
+    let values = numbers
+        .iter()
+        .map(stored_value)
+        .collect::<PyResult<Vec<f32>>>()?;
+    let channels = processing_render::image::channel_count(format)
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+    let stored = match *values.as_slice() {
+        [r] if channels == 1 => [r, 0.0, 0.0, 1.0],
+        [r, g] if channels == 2 => [r, g, 0.0, 1.0],
+        [v] => [v, v, v, 1.0],
+        [v, a] => [v, v, v, a],
+        [r, g, b] => [r, g, b, 1.0],
+        [r, g, b, a] => [r, g, b, a],
+        _ => return Err(pixel_item_error()),
+    };
+    Ok(processing_render::image::pixel_from_stored(format, stored))
+}
+
+/// The numbers in `value`: a number, a vector, or a tuple or list of numbers.
+fn numbers<'py>(value: &Bound<'py, PyAny>) -> Option<Vec<Bound<'py, PyAny>>> {
+    if value.is_instance_of::<PyInt>() || value.is_instance_of::<PyFloat>() {
+        return Some(vec![value.clone()]);
+    }
+    if value.is_instance_of::<PyString>() {
+        return None;
+    }
+    value.try_iter().ok()?.collect::<PyResult<Vec<_>>>().ok()
+}
+
+fn is_color(value: &Bound<'_, PyAny>) -> bool {
+    value.is_instance_of::<crate::color::PyColor>() || value.is_instance_of::<PyString>()
+}
+
+/// The pixel `set(x, y, ...)` writes: a `Color` or hex string is converted to the format, and
+/// plain numbers are the values to store.
+fn pixel_arg(args: &Bound<'_, PyTuple>, format: TextureFormat) -> PyResult<LinearRgba> {
+    if args.get_item(0).is_ok_and(|first| is_color(&first)) {
+        return extract_color_with_mode(args, &ColorMode::default()).map(LinearRgba::from);
+    }
+    let parts: Vec<_> = args.iter().collect();
+    match parts.as_slice() {
+        [one] => stored_pixel(&numbers(one).ok_or_else(pixel_item_error)?, format),
+        _ => stored_pixel(&parts, format),
+    }
+}
+
+/// The pixels a Python sequence holds, for `format`: `Color` values are converted, numbers and
+/// sequences of numbers are the values to store.
+fn pyseq_to_pixels(seq: &Bound<'_, PyAny>, format: TextureFormat) -> PyResult<Vec<LinearRgba>> {
     let mut out = Vec::with_capacity(seq.len().unwrap_or(0));
     for item in seq.try_iter()? {
         let item = item?;
-        let color = if let Ok(c) = item.extract::<crate::color::PyColor>() {
-            c.0
+        out.push(if let Ok(c) = item.extract::<crate::color::PyColor>() {
+            LinearRgba::from(c.0)
         } else {
-            let mode = ColorMode::default();
-            let parts: Vec<Bound<'_, PyAny>> = item
-                .try_iter()
-                .and_then(|it| it.collect())
-                .map_err(|_| pixel_item_error())?;
-            if parts.len() != 3 && parts.len() != 4 {
-                return Err(pixel_item_error());
-            }
-            let mut c = [1.0f32; 4];
-            for (ch, part) in parts.iter().enumerate() {
-                c[ch] = convert_channel(&mode, part, ch).map_err(|_| pixel_item_error())?;
-            }
-            mode.space.color(c[0], c[1], c[2], c[3])
-        };
-        out.push(LinearRgba::from(color));
+            stored_pixel(&numbers(&item).ok_or_else(pixel_item_error)?, format)
+                .map_err(|_| pixel_item_error())?
+        });
     }
     Ok(out)
+}
+
+/// What a pixel's format stores for it, as four numbers.
+fn stored_tuple(pixel: Option<LinearRgba>, format: TextureFormat) -> (f32, f32, f32, f32) {
+    match pixel {
+        Some(pixel) => processing_render::image::stored_from_pixel(format, pixel).into(),
+        None => (0.0, 0.0, 0.0, 0.0),
+    }
 }
 
 /// Resolve the sequence `update_pixels()` should write: an explicit argument if
@@ -691,6 +746,10 @@ impl Image {
         }
     }
 
+    fn format(&self) -> PyResult<TextureFormat> {
+        image_format(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// Processing's sizes: 0 while loading, -1 after a failed load
     fn dimensions(&self) -> PyResult<(i64, i64)> {
         use processing::prelude::image::LoadStatus;
@@ -936,13 +995,21 @@ impl Image {
         }
     }
 
-    /// Write a single pixel (Processing `set`); outside the image it is dropped. Accepts a
-    /// `Color`, hex string, or color components in the default (sRGB) color mode.
+    /// Write a single pixel (Processing `set`); outside the image it is dropped. A `Color` or
+    /// hex string is converted to the image's format; plain numbers are stored as given.
     #[pyo3(signature = (x, y, *args))]
     fn set(&self, x: i64, y: i64, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let color = extract_color_with_mode(args, &ColorMode::default())?;
-        image_update_region(self.entity, x, y, 1, 1, &[LinearRgba::from(color)])
+        let pixel = pixel_arg(args, self.format()?)?;
+        image_update_region(self.entity, x, y, 1, 1, &[pixel])
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// The numbers the image stores at a pixel, as `(r, g, b, a)`; a channel its format lacks
+    /// is 0, or 1 for alpha.
+    fn get_values(&self, x: i64, y: i64) -> PyResult<(f32, f32, f32, f32)> {
+        let pixel = image_get_pixel(self.entity, x, y)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(stored_tuple(pixel, self.format()?))
     }
 
     /// Read all pixels into the `pixels` list (Processing `loadPixels`).
@@ -975,7 +1042,7 @@ impl Image {
     #[pyo3(signature = (pixels=None))]
     fn update_pixels(&self, py: Python<'_>, pixels: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let seq = resolve_pixels_arg(py, pixels, &self.pixel_cache)?;
-        let data = pyseq_to_pixels(&seq)?;
+        let data = pyseq_to_pixels(&seq, self.format()?)?;
         image_update(self.entity, &data).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -1213,6 +1280,10 @@ impl Drop for Graphics {
 }
 
 impl Graphics {
+    fn format(&self) -> PyResult<TextureFormat> {
+        graphics_format(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// The `mode_3d()` view at the canvas's current size.
     fn view_defaults(&self) -> PyResult<processing_render::graphics::ViewDefaults> {
         graphics_view_defaults(self.entity).map_err(rt_err)
@@ -1225,12 +1296,11 @@ impl Graphics {
     /// Create an offscreen graphics buffer in the already-running app (no window,
     /// no `init`). Backs `create_graphics()` / `new_offscreen()`. The caller must
     /// ensure the app exists (i.e. `size()` was called first).
-    pub(crate) fn wrap_offscreen(width: u32, height: u32, hdr: bool) -> PyResult<Self> {
-        let texture_format = if hdr {
-            TextureFormat::Rgba16Float
-        } else {
-            TextureFormat::Rgba8UnormSrgb
-        };
+    pub(crate) fn wrap_offscreen(
+        width: u32,
+        height: u32,
+        texture_format: TextureFormat,
+    ) -> PyResult<Self> {
         let surface_entity = surface_create_offscreen(width, height, 1.0, texture_format)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Self::from_surface(surface_entity, width, height, texture_format, None)
@@ -1273,6 +1343,32 @@ impl Graphics {
             None,
         )
     }
+}
+
+/// The format a constant such as `RGBA16F` names.
+pub(crate) fn texture_format(name: &str) -> PyResult<TextureFormat> {
+    const FORMATS: [(&str, TextureFormat); 10] = [
+        (constants::RGBA8_SRGB, TextureFormat::Rgba8UnormSrgb),
+        (constants::RGBA8, TextureFormat::Rgba8Unorm),
+        (constants::RGBA16F, TextureFormat::Rgba16Float),
+        (constants::RGBA32F, TextureFormat::Rgba32Float),
+        (constants::R8, TextureFormat::R8Unorm),
+        (constants::RG8, TextureFormat::Rg8Unorm),
+        (constants::R16F, TextureFormat::R16Float),
+        (constants::RG16F, TextureFormat::Rg16Float),
+        (constants::R32F, TextureFormat::R32Float),
+        (constants::RG32F, TextureFormat::Rg32Float),
+    ];
+    FORMATS
+        .iter()
+        .find(|(constant, _)| name.eq_ignore_ascii_case(constant))
+        .map(|(_, format)| *format)
+        .ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown format {name:?}; expected one of RGBA8_SRGB, RGBA8, RGBA16F, RGBA32F, \
+                 R8, RG8, R16F, RG16F, R32F, RG32F"
+            ))
+        })
 }
 
 thread_local! {
@@ -1370,7 +1466,12 @@ impl Graphics {
             config.set(ConfigKey::LogLevel, level.to_string());
         }
         init(config).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Self::wrap_offscreen(width, height, hdr)
+        let format = if hdr {
+            TextureFormat::Rgba16Float
+        } else {
+            TextureFormat::Rgba8UnormSrgb
+        };
+        Self::wrap_offscreen(width, height, format)
     }
 
     #[getter]
@@ -1572,12 +1673,20 @@ impl Graphics {
         }
     }
 
-    /// Write a single pixel (Processing `set`); outside the canvas it is dropped.
+    /// Write a single pixel (Processing `set`); outside the canvas it is dropped. A `Color` or
+    /// hex string is converted to the canvas's format; plain numbers are stored as given.
     #[pyo3(signature = (x, y, *args))]
     pub fn set(&self, x: i64, y: i64, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let color = extract_color_with_mode(args, &ColorMode::default())?;
-        graphics_set_pixel(self.entity, x, y, LinearRgba::from(color))
+        let pixel = pixel_arg(args, self.format()?)?;
+        graphics_set_pixel(self.entity, x, y, pixel)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// The numbers the canvas stores at a pixel, as `(r, g, b, a)`.
+    pub fn get_values(&self, x: i64, y: i64) -> PyResult<(f32, f32, f32, f32)> {
+        let pixel = graphics_get_pixel(self.entity, x, y)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(stored_tuple(pixel, self.format()?))
     }
 
     /// Read all pixels into the `pixels` list (Processing `loadPixels`).
@@ -1610,7 +1719,7 @@ impl Graphics {
     #[pyo3(signature = (pixels=None))]
     pub fn update_pixels(&self, py: Python<'_>, pixels: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let seq = resolve_pixels_arg(py, pixels, &self.pixel_cache)?;
-        let data = pyseq_to_pixels(&seq)?;
+        let data = pyseq_to_pixels(&seq, self.format()?)?;
         graphics_update(self.entity, &data).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -2564,18 +2673,31 @@ impl Graphics {
     /// The path is relative to the sketch's assets directory.
     ///
     /// `file` may be a URL; `extension` names the format when the path does not.
-    #[pyo3(signature = (file, extension=None))]
-    pub fn load_image(&self, file: &str, extension: Option<&str>) -> PyResult<Image> {
-        match image_load(file, extension) {
+    /// `format` stores it as `RGBA8_SRGB`, `RGBA8`, `RGBA16F` or `RGBA32F` instead of as its file does.
+    #[pyo3(signature = (file, extension=None, *, format=None))]
+    pub fn load_image(
+        &self,
+        file: &str,
+        extension: Option<&str>,
+        format: Option<&str>,
+    ) -> PyResult<Image> {
+        let format = format.map(texture_format).transpose()?;
+        match image_load(file, extension, format) {
             Ok(image) => Ok(Image::wrap(image)),
             Err(e) => Err(PyRuntimeError::new_err(format!("{e}"))),
         }
     }
 
     /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
-    #[pyo3(signature = (file, extension=None))]
-    pub fn request_image(&self, file: &str, extension: Option<&str>) -> PyResult<Image> {
-        image_request(file, extension)
+    #[pyo3(signature = (file, extension=None, *, format=None))]
+    pub fn request_image(
+        &self,
+        file: &str,
+        extension: Option<&str>,
+        format: Option<&str>,
+    ) -> PyResult<Image> {
+        let format = format.map(texture_format).transpose()?;
+        image_request(file, extension, format)
             .map(Image::wrap)
             .map_err(rt_err)
     }
@@ -2652,14 +2774,18 @@ impl Graphics {
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn create_image(&self, width: u32, height: u32) -> PyResult<Image> {
+    #[pyo3(signature = (width, height, *, format=constants::RGBA8_SRGB))]
+    pub fn create_image(&self, width: u32, height: u32, format: &str) -> PyResult<Image> {
+        let format = texture_format(format)?;
         let size = Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         };
-        let data = vec![0u8; (width * height * 4) as usize];
-        let entity = image_create(size, data, TextureFormat::Rgba8UnormSrgb)
+        let pixel = processing_render::image::pixel_size(format)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        let data = vec![0u8; (width * height) as usize * pixel];
+        let entity = image_create(size, data, format)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Ok(Image::wrap(entity))
     }

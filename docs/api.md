@@ -92,6 +92,29 @@ A file path is read from the sketch's folder, and may also point outside it (`..
 A path that starts with `http://` or `https://` is fetched from the web. The format is taken from the file extension;
 when the path has none, as many URLs do not, it is taken from the file's first bytes, or from an `extension` argument.
 
+#### Formats
+
+An image or an offscreen graphics is stored in a texture format, chosen with `format=` on `create_image`,
+`load_image`, `request_image` and `create_graphics`. The default is `RGBA8_SRGB`.
+
+| Format | Stores |
+| --- | --- |
+| `RGBA8_SRGB` | 8 bits a channel, sRGB encoded: decoded when read and encoded when written |
+| `RGBA8` | 8 bits a channel, as written |
+| `RGBA16F`, `RGBA32F` | floats, as written, including values below 0 and above 1 |
+| `R8`, `R16F`, `R32F` | one channel |
+| `RG8`, `RG16F`, `RG32F` | two channels |
+
+A channel a format lacks reads as 0, or 1 for alpha, so a one-channel image draws in red. Drawing into a
+graphics with fewer channels keeps the ones it has.
+
+`set` and `update_pixels` convert a `Color` to the format. Plain numbers are the values to store: a whole
+number is 8-bit (`128` stores 128/255) and a fraction is stored as given. `get_values(x, y)` reads the stored
+numbers back as `(r, g, b, a)`, where `get(x, y)` reads a `Color`. A color mode never applies to pixels.
+
+`load_image(path, format=RGBA8)` keeps the file's bytes without decoding them, so filters work on the
+encoded values, as Processing's do, and the image draws paler than the file.
+
 ### Font
 
 [//]: # (TODO: Document Font API object)
