@@ -11,6 +11,7 @@ mod audio;
 mod color;
 mod dmx;
 mod error;
+mod serial;
 #[cfg(feature = "video")]
 mod video;
 

@@ -13,6 +13,7 @@ from . import processing_py as _native
 
 _sys.modules[f"{__name__}._dmx"] = _native._dmx
 _sys.modules[f"{__name__}._osc"] = _native._osc
+_sys.modules[f"{__name__}._serial"] = _native._serial
 
 _color = getattr(_native, "color", None)
 if _color is not None:
