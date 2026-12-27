@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Fetches the ffmpeg that video is linked against on Linux and Windows: the build pinned in ./prebuilt.
+# Fetches the ffmpeg that ships beside video on Linux and Windows: the build pinned in ./prebuilt.
 # Usage: packaging/ffmpeg/fetch.sh [folder]   (default: target/ffmpeg)
 set -eu
 
@@ -16,7 +16,7 @@ esac
 case "$(uname -s)" in
   Linux) platform=linux-$arch ;;
   MINGW*|MSYS*|CYGWIN*) platform=windows-$arch ;;
-  *) echo "no prebuilt ffmpeg for $(uname -s); use build.sh" >&2; exit 1 ;;
+  *) echo "no prebuilt ffmpeg for $(uname -s)" >&2; exit 1 ;;
 esac
 
 pin=$(grep "^$platform " "$here/prebuilt")

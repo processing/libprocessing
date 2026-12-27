@@ -258,6 +258,10 @@ pub const MAX_FPS: f64 = 1_000_000.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoRecordError {
+    #[error(
+        "video needs the ffmpeg 8 libraries: {0}; install ffmpeg 8 or set PROCESSING_FFMPEG_DIR to the folder that holds them"
+    )]
+    NoFfmpeg(String),
     #[error("invalid recorder config: {0}")]
     InvalidConfig(String),
     #[error("no {kind} {codec} encoder could be opened at {width}x{height}: {tried}")]
@@ -459,6 +463,7 @@ fn known_to_hold(extension: &str, codec: RecorderCodec) -> Option<bool> {
 
 /// Checks that the file the path names can hold the codec, before anything is opened.
 pub fn check_container(path: &Path, codec: RecorderCodec) -> Result<(), VideoRecordError> {
+    load_ffmpeg()?;
     let format = muxer(path).map_err(VideoRecordError::Create)?;
     let extension = path
         .extension()
@@ -849,8 +854,7 @@ impl VideoRecorder {
         config: VideoRecorderConfig,
     ) -> Result<Self, VideoRecordError> {
         config.validate()?;
-
-        init();
+        load_ffmpeg()?;
 
         let dest = path.as_ref().to_path_buf();
         if dest.to_str().is_none() {
@@ -1033,22 +1037,38 @@ fn encode_main(
     Ok(frame_index)
 }
 
-/// The licence of the ffmpeg this build is linked against.
-pub fn linked_license() -> &'static str {
-    ffmpeg::util::license()
+/// The licence of the ffmpeg that was opened.
+pub fn ffmpeg_license() -> Result<&'static str, VideoRecordError> {
+    load_ffmpeg()?;
+    Ok(ffmpeg::util::license())
 }
 
-/// How the ffmpeg this build is linked against was configured.
-pub fn linked_configuration() -> &'static str {
-    ffmpeg::util::configuration()
+/// How the ffmpeg that was opened was configured.
+pub fn ffmpeg_configuration() -> Result<&'static str, VideoRecordError> {
+    load_ffmpeg()?;
+    Ok(ffmpeg::util::configuration())
 }
 
-/// Starts ffmpeg, once.
-fn init() {
+/// Opens the ffmpeg libraries and starts ffmpeg, once. They come from `PROCESSING_FFMPEG_DIR`
+/// when it is set, and from where the system keeps shared libraries otherwise.
+pub fn load_ffmpeg() -> Result<(), VideoRecordError> {
     static FFMPEG_INIT: Once = Once::new();
+    let opened = match std::env::var_os("PROCESSING_FFMPEG_DIR") {
+        Some(directory) => ffi::runtime::load_from(Path::new(&directory)),
+        None => ffi::runtime::load(),
+    };
+    opened.map_err(|error| {
+        VideoRecordError::NoFfmpeg(match error {
+            ffi::runtime::LoadError::Open { library, .. } => {
+                format!("{} could not be opened", library.display())
+            }
+            other => other.to_string(),
+        })
+    })?;
     FFMPEG_INIT.call_once(|| {
         let _ = video_rs::init();
     });
+    Ok(())
 }
 
 /// The file a recording is written to until it is complete: beside the one it becomes, under a
@@ -1146,7 +1166,7 @@ mod tests {
 
     #[test]
     fn negotiation_prefers_the_source_format_then_420() {
-        init();
+        load_ffmpeg().unwrap();
         if let Some(codec) = ffmpeg::encoder::find_by_name("libx264") {
             assert_eq!(
                 negotiate(codec, Pixel::RGBA),
@@ -1167,7 +1187,7 @@ mod tests {
 
     #[test]
     fn frames_upload_to_hardware_surfaces() {
-        init();
+        load_ffmpeg().unwrap();
         let Some(codec) = ffmpeg::encoder::find_by_name("h264_videotoolbox") else {
             return;
         };
@@ -1184,7 +1204,7 @@ mod tests {
     /// An encoder that will not open is reported; one that opens must encode.
     #[test]
     fn every_encoder_that_opens_round_trips() {
-        init();
+        load_ffmpeg().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let codecs = [
             RecorderCodec::H264,

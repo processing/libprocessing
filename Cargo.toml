@@ -115,6 +115,7 @@ processing_glfw = { workspace = true, features = ["wayland", "x11"] }
 bevy = { git = "https://github.com/processing/bevy", branch = "main" }
 
 [patch.crates-io]
+ffmpeg-sys-next = { git = "https://github.com/processing/rust-ffmpeg-sys", branch = "runtime-loading" }
 bevy = { git = "https://github.com/processing/bevy", branch = "main" }
 # bevy_seedling depends on bevy sub-crates directly, so they must be patched too
 bevy_app = { git = "https://github.com/processing/bevy", branch = "main" }

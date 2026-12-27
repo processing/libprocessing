@@ -124,32 +124,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: runner.os != 'Linux'
 
-      - name: Install ffmpeg build tools
-        if: runner.os == 'macOS'
-        run: brew install nasm
-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: runner.os == 'macOS'
-        id: ffmpeg
-        with:
-          path: ${{ runner.temp }}/ffmpeg
-          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-${{ hashFiles('packaging/ffmpeg/vcpkg.json', 'packaging/ffmpeg/triplets/*') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-ffmpeg-
-
-      - name: Build ffmpeg
+      - name: Install ffmpeg
         if: runner.os == 'macOS'
         run: |
-          packaging/ffmpeg/build.sh "$RUNNER_TEMP/ffmpeg" | tee "$RUNNER_TEMP/ffmpeg.out"
-          grep -E '^PKG_CONFIG_PATH=' "$RUNNER_TEMP/ffmpeg.out" >> "$GITHUB_ENV"
-          echo "VIDEO_FEATURES=static" >> "$GITHUB_ENV"
-
-      # saved here, not at the end, so a failing test does not cost the build again
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/ffmpeg
-          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
+          brew install ffmpeg@8
+          prefix=$(brew --prefix ffmpeg@8)
+          echo "PKG_CONFIG_PATH=$prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "PROCESSING_FFMPEG_DIR=$prefix/lib" >> "$GITHUB_ENV"
 
       - name: Fetch ffmpeg
         if: runner.os != 'macOS'
@@ -159,13 +140,12 @@ jobs:
           grep -E '^FFMPEG_DIR=' "$RUNNER_TEMP/ffmpeg.out" >> "$GITHUB_ENV"
           libraries=$(sed -n 's/^FFMPEG_LIBRARIES=//p' "$RUNNER_TEMP/ffmpeg.out")
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cygpath -w "$libraries" >> "$GITHUB_PATH"
-          else
-            echo "LD_LIBRARY_PATH=$libraries" >> "$GITHUB_ENV"
+            libraries=$(cygpath -w "$libraries")
           fi
+          echo "PROCESSING_FFMPEG_DIR=$libraries" >> "$GITHUB_ENV"
           echo "VIDEO_FEATURES=bundled" >> "$GITHUB_ENV"
 
-      - name: Test video against the pinned ffmpeg
+      - name: Test video
         shell: bash
         run: cargo test -p processing_video --features "$VIDEO_FEATURES"
 

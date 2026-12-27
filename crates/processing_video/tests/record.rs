@@ -1,6 +1,6 @@
 use processing_video::{
     RecorderCodec, RecorderPixelFormat, VideoRecordError, VideoRecorder, VideoRecorderConfig,
-    linked_configuration, linked_license,
+    ffmpeg_configuration, ffmpeg_license,
 };
 
 const WIDTH: u32 = 64;
@@ -438,16 +438,16 @@ fn a_recording_does_not_write_through_a_link_left_at_its_partial_name() {
     assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
 }
 
-/// What we link in to ship must be LGPL, with no GPL encoder in it.
+/// What we ship must be LGPL, with no GPL encoder in it.
 #[cfg(feature = "bundled")]
 #[test]
-fn the_linked_ffmpeg_is_lgpl() {
-    let license = linked_license();
+fn the_shipped_ffmpeg_is_lgpl() {
+    let license = ffmpeg_license().unwrap();
     assert!(
         license == "LGPL version 2.1 or later" || license == "LGPL version 3 or later",
         "{license}"
     );
-    let configuration = linked_configuration();
+    let configuration = ffmpeg_configuration().unwrap();
     let forbidden = [
         "--enable-gpl",
         "--enable-nonfree",
@@ -464,7 +464,7 @@ fn the_linked_ffmpeg_is_lgpl() {
 
 #[cfg(not(feature = "bundled"))]
 #[test]
-fn the_linked_ffmpeg_reports_its_licence() {
-    assert!(!linked_license().is_empty());
-    assert!(!linked_configuration().is_empty());
+fn ffmpeg_reports_its_licence() {
+    assert!(!ffmpeg_license().unwrap().is_empty());
+    assert!(!ffmpeg_configuration().unwrap().is_empty());
 }

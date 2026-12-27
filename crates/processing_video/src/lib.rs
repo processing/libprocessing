@@ -14,7 +14,7 @@ pub use nannou_video::{
 mod record;
 pub use record::{
     RecorderCodec, RecorderPixelFormat, VideoRecordError, VideoRecorder, VideoRecorderConfig,
-    check_container, linked_configuration, linked_license,
+    check_container, ffmpeg_configuration, ffmpeg_license, load_ffmpeg,
 };
 
 use bevy::color::{ColorToPacked, Srgba};
@@ -194,6 +194,7 @@ fn release_image(In(entity): In<Entity>, world: &mut World) -> Result<Option<Ent
 }
 
 pub fn video_load(path: &str) -> Result<Handle<Video>> {
+    load_ffmpeg().map_err(|error| ProcessingError::VideoLoadError(error.to_string()))?;
     app_mut(|app| {
         let config = app.world().resource::<processing_core::config::Config>();
         let asset_path: AssetPath =
