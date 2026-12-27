@@ -1,3 +1,5 @@
+pub mod dmx;
+
 use std::cell::RefCell;
 use std::sync::Once;
 

@@ -15,6 +15,11 @@ pub use processing_audio::{
     parse_device,
 };
 pub use processing_core::{config::*, constants, error};
+#[cfg(not(target_arch = "wasm32"))]
+pub use processing_dmx::{
+    DmxChannels, DmxOutput, dmx_artnet, dmx_clear, dmx_destroy, dmx_get, dmx_sacn, dmx_send,
+    dmx_write,
+};
 pub use processing_input::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use processing_midi::{

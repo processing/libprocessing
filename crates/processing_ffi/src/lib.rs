@@ -9,6 +9,7 @@ use crate::color::Color;
 
 mod audio;
 mod color;
+mod dmx;
 mod error;
 #[cfg(feature = "video")]
 mod video;

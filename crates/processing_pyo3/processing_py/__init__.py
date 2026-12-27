@@ -11,6 +11,7 @@ import builtins as _builtins
 import sys as _sys
 from . import processing_py as _native
 
+_sys.modules[f"{__name__}._dmx"] = _native._dmx
 _sys.modules[f"{__name__}._osc"] = _native._osc
 
 _color = getattr(_native, "color", None)
