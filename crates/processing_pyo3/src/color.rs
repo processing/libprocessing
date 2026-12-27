@@ -166,6 +166,39 @@ fn components_no_alpha(color: &Color) -> [f32; 3] {
     }
 }
 
+impl PyColor {
+    /// Red, green and blue as a linear color stores them; any other color is read as sRGB.
+    fn rgb(&self) -> [f32; 3] {
+        match self.0 {
+            Color::LinearRgba(c) => [c.red, c.green, c.blue],
+            other => {
+                let c = other.to_srgba();
+                [c.red, c.green, c.blue]
+            }
+        }
+    }
+
+    /// Sets one of red, green, blue in the space `rgb` reads them in.
+    fn set_rgb(&mut self, channel: usize, value: f32) {
+        match &mut self.0 {
+            Color::LinearRgba(c) => match channel {
+                0 => c.red = value,
+                1 => c.green = value,
+                _ => c.blue = value,
+            },
+            other => {
+                let mut c = other.to_srgba();
+                match channel {
+                    0 => c.red = value,
+                    1 => c.green = value,
+                    _ => c.blue = value,
+                }
+                *other = Color::Srgba(c);
+            }
+        }
+    }
+}
+
 #[pymethods]
 impl PyColor {
     #[new]
@@ -279,37 +312,32 @@ impl PyColor {
         Self(Color::Xyza(self.0.into()))
     }
 
+    /// Red in the color's own space when that is linear RGB; in sRGB otherwise.
     #[getter]
     fn r(&self) -> f32 {
-        self.0.to_srgba().red
+        self.rgb()[0]
     }
     #[setter]
     fn set_r(&mut self, val: f32) {
-        let mut s = self.0.to_srgba();
-        s.red = val;
-        self.0 = Color::Srgba(s);
+        self.set_rgb(0, val);
     }
 
     #[getter]
     fn g(&self) -> f32 {
-        self.0.to_srgba().green
+        self.rgb()[1]
     }
     #[setter]
     fn set_g(&mut self, val: f32) {
-        let mut s = self.0.to_srgba();
-        s.green = val;
-        self.0 = Color::Srgba(s);
+        self.set_rgb(1, val);
     }
 
     #[getter]
     fn b(&self) -> f32 {
-        self.0.to_srgba().blue
+        self.rgb()[2]
     }
     #[setter]
     fn set_b(&mut self, val: f32) {
-        let mut s = self.0.to_srgba();
-        s.blue = val;
-        self.0 = Color::Srgba(s);
+        self.set_rgb(2, val);
     }
 
     #[getter]
@@ -551,6 +579,22 @@ mod tests {
         assert!((s.green - 0.0).abs() < 1e-6);
         assert!((s.blue - 0.5).abs() < 1e-6);
         assert!((s.alpha - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn components_follow_a_linear_color() {
+        let mut linear = PyColor(Color::linear_rgb(0.5, 0.25, 0.0));
+        assert_eq!(linear.r(), 0.5);
+        assert_eq!(linear.g(), 0.25);
+        linear.set_b(0.75);
+        assert!(matches!(linear.0, Color::LinearRgba(c) if c.blue == 0.75 && c.red == 0.5));
+
+        // any other space reads as sRGB
+        let hsl = PyColor(Color::hsl(0.0, 1.0, 0.5));
+        assert!((hsl.r() - 1.0).abs() < 1e-6);
+        let srgb = PyColor(Color::srgb(0.5, 0.5, 0.5));
+        assert_eq!(srgb.r(), 0.5);
+        assert!((PyColor(Color::LinearRgba(srgb.0.into())).r() - 0.21404114).abs() < 1e-6);
     }
 
     #[test]
