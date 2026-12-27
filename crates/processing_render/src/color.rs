@@ -85,10 +85,20 @@ impl ColorSpace {
         }
     }
 
+    /// The channel whose range a single gray value is read on.
+    pub fn gray_channel(self) -> usize {
+        match self {
+            Self::Hsl | Self::Hsv => 2,
+            Self::Hwb => 1,
+            _ => 0,
+        }
+    }
+
     pub fn gray(self, v: f32, alpha: f32) -> Color {
         match self {
             Self::Srgb | Self::Linear | Self::Xyz => self.color(v, v, v, alpha),
-            Self::Hsl | Self::Hsv | Self::Hwb => self.color(0.0, 0.0, v, alpha),
+            Self::Hsl | Self::Hsv => self.color(0.0, 0.0, v, alpha),
+            Self::Hwb => self.color(0.0, v, 1.0 - v, alpha),
             Self::Oklab | Self::Lab => self.color(v, 0.0, 0.0, alpha),
             Self::Oklch | Self::Lch => self.color(v, 0.0, 0.0, alpha),
         }
@@ -268,6 +278,20 @@ mod tests {
         let s: Srgba = c.into();
         assert!((s.red - 0.5).abs() < 0.05);
         assert!((s.green - 0.5).abs() < 0.05);
+    }
+
+    #[test]
+    fn gray_is_gray_in_every_hue_space() {
+        for space in [ColorSpace::Hsl, ColorSpace::Hsv, ColorSpace::Hwb] {
+            let mode = ColorMode::with_uniform_max(space, 100.0);
+            let v = mode.scale(50.0, space.gray_channel());
+            let s: Srgba = space.gray(v, 1.0).into();
+            for channel in [s.red, s.green, s.blue] {
+                assert!((channel - 0.5).abs() < 0.01, "{space:?} gave {s:?}");
+            }
+            let white: Srgba = space.gray(1.0, 1.0).into();
+            assert!(white.red > 0.99, "{space:?} gave {white:?}");
+        }
     }
 
     #[test]

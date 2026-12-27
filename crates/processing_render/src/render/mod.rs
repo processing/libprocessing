@@ -1158,9 +1158,7 @@ pub fn flush_draw_commands(
                 DrawCommand::PushStyle => state.style.push(),
                 DrawCommand::PopStyle => state.style.pop(),
                 DrawCommand::BeginGeometry(entity) => {
-                    // a geometry is recorded in its own space
-                    state.transform.push();
-                    state.transform.reset();
+                    state.transform.apply_command(&cmd);
                     batch.recording = Some(Recording {
                         geometry: entity,
                         mesh: empty_mesh(),
@@ -1172,7 +1170,7 @@ pub fn flush_draw_commands(
                     let Some(recording) = batch.recording.take() else {
                         continue;
                     };
-                    state.transform.pop();
+                    state.transform.apply_command(&cmd);
                     finish_recording(&mut res, recording, &p_geometries);
                 }
                 DrawCommand::Geometry(entity) => {
@@ -1187,7 +1185,11 @@ pub fn flush_draw_commands(
                         .map(|mesh| mesh.primitive_topology())
                         .unwrap_or_default();
                     let triangles = topology.is_triangles();
-                    let paint = if triangles {
+                    // an SVG keeps its own style until its colors are cleared
+                    let styled = geometry.unpainted.is_some();
+                    let paint = if styled {
+                        MeshPaint::Own
+                    } else if triangles {
                         MeshPaint::Surface {
                             edges: match geometry.edges {
                                 Edges::Triangles => Some(WireframeTopology::Triangles),
@@ -1213,6 +1215,7 @@ pub fn flush_draw_commands(
                             local: node_transform.map(|nt| nt.0),
                             paint,
                             hairline: topology == PrimitiveTopology::TriangleStrip,
+                            layered: geometry.layers > 1,
                         },
                         &p_material_handles,
                     );
@@ -1227,10 +1230,13 @@ pub fn flush_draw_commands(
                                 mesh: strokes.mesh.clone(),
                                 translucent: strokes.translucent,
                                 local: node_transform.map(|nt| nt.0),
-                                paint: MeshPaint::Strokes {
-                                    colored: strokes.colored,
+                                paint: if strokes.colored {
+                                    MeshPaint::Own
+                                } else {
+                                    MeshPaint::Strokes
                                 },
                                 hairline: false,
+                                layered: geometry.layers > 1,
                             },
                             &p_material_handles,
                         );
@@ -2477,6 +2483,7 @@ fn add_shape3d(
                 edges: Some(WireframeTopology::Quads),
             },
             hairline: false,
+            layered: false,
         },
         material_handles,
     );
@@ -2491,6 +2498,8 @@ struct Mesh3dDraw {
     paint: MeshPaint,
     /// the wide wireframe pass only draws triangle lists, so a strip is stroked one pixel wide
     hairline: bool,
+    /// the mesh's z is the draw layer of each of its paths, which a scale must not stretch
+    layered: bool,
 }
 
 /// How the current style colors a mesh.
@@ -2499,8 +2508,10 @@ enum MeshPaint {
     Surface { edges: Option<WireframeTopology> },
     /// lines and points take the stroke color
     Lines,
-    /// stroke triangles in their own colors, or in the stroke color
-    Strokes { colored: bool },
+    /// stroke triangles in the stroke color
+    Strokes,
+    /// its own colors whatever the style: the fills and strokes of a styled SVG
+    Own,
 }
 
 /// A white opaque fill as a mesh tag.
@@ -2594,10 +2605,8 @@ fn draw_mesh3d(
             (color, edges.zip(state.style.stroke()))
         }
         MeshPaint::Lines => (state.style.stroke().map(|(color, _)| color), None),
-        MeshPaint::Strokes { colored: true } => (Some(Color::WHITE), None),
-        MeshPaint::Strokes { colored: false } => {
-            (state.style.stroke().map(|(color, _)| color), None)
-        }
+        MeshPaint::Own => (Some(Color::WHITE), None),
+        MeshPaint::Strokes => (state.style.stroke().map(|(color, _)| color), None),
     };
     if color.is_none() && stroke.is_none() {
         return;
@@ -2710,6 +2719,9 @@ fn draw_mesh3d(
     if let Some(local) = draw.local {
         transform = Transform::from_matrix(transform.to_matrix() * local.to_matrix());
     }
+    if draw.layered {
+        transform.scale.z = 1.0;
+    }
     transform.translation.z += layer_z(batch.draw_index);
 
     draws.pool.draw(
@@ -2782,8 +2794,8 @@ fn record_mesh3d(
 
     let tint = match draw.paint {
         MeshPaint::Surface { .. } => state.style.fill.color(),
-        MeshPaint::Strokes { colored: true } => Some(Color::WHITE),
-        MeshPaint::Strokes { colored: false } => state.style.stroke().map(|(color, _)| color),
+        MeshPaint::Own => Some(Color::WHITE),
+        MeshPaint::Strokes => state.style.stroke().map(|(color, _)| color),
         MeshPaint::Lines => None,
     };
     if let Some(fill) = tint
@@ -2828,7 +2840,7 @@ fn record_mesh3d(
         (MeshPaint::Surface { edges: Some(edges) }, _) => {
             surface_edges(&triangles, *edges == WireframeTopology::Quads)
         }
-        (MeshPaint::Surface { edges: None } | MeshPaint::Strokes { .. }, _) => Vec::new(),
+        (MeshPaint::Surface { edges: None } | MeshPaint::Strokes | MeshPaint::Own, _) => Vec::new(),
         (MeshPaint::Lines, PrimitiveTopology::LineList) => indices.as_chunks::<2>().0.to_vec(),
         (MeshPaint::Lines, PrimitiveTopology::LineStrip) => {
             indices.windows(2).map(|w| [w[0], w[1]]).collect()
@@ -3124,12 +3136,14 @@ mod tests {
     }
 
     #[test]
-    fn emissive_is_never_negative_or_nan() {
+    fn emissive_is_never_negative_nan_or_infinite() {
         let emissive = emissive_of(Color::linear_rgb(-1.0, f32::NAN, -0.0));
         assert_eq!(
             [emissive.red, emissive.green, emissive.blue].map(f32::to_bits),
             [0.0f32; 3].map(f32::to_bits)
         );
+        let emissive = emissive_of(Color::linear_rgb(f32::INFINITY, 2.0, 0.0));
+        assert_eq!(emissive.to_f32_array_no_alpha(), [f32::MAX, 2.0, 0.0]);
     }
 
     fn batch_of(key: MaterialKey) -> BatchState {

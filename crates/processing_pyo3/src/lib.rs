@@ -268,6 +268,10 @@ fn key_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
     Ok(Py::new(module.py(), input::KeyEvent::current()?)?.into_any())
 }
 
+fn typed_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
+    Ok(Py::new(module.py(), input::KeyEvent::typed()?)?.into_any())
+}
+
 fn no_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
     Ok(module.py().None())
 }
@@ -372,10 +376,15 @@ fn dispatch_event_callbacks(
         call_event_callback(module, locals, "key_pressed", key_event)?;
     }
     // Processing's keyTyped: only text, which an input method can deliver with no key press
-    if input_key_just_typed().map_err(err)?
-        && input_key().map_err(err)?.is_some_and(|c| !c.is_control())
+    if input_key_typed()
+        .map_err(err)?
+        .is_some_and(|c| !c.is_control())
     {
-        call_event_callback(module, locals, "key_typed", key_event)?;
+        // `key` is the text typed while key_typed runs, whatever key was pressed after it
+        set_tracked(locals, "key", input::typed()?)?;
+        let called = call_event_callback(module, locals, "key_typed", typed_event);
+        set_tracked(locals, "key", input::key()?)?;
+        called?;
     }
     if input_key_any_just_released().map_err(err)? {
         call_event_callback(module, locals, "key_released", key_event)?;
@@ -2793,11 +2802,25 @@ pub mod processing_py {
         Compute::create(shader)
     }
 
-    /// Creates a GPU storage buffer, empty (`size` bytes) or from initial `data`.
+    /// Creates a GPU storage buffer: `count` elements of a type (`create_buffer(Vec3, 100)`),
+    /// initial `data`, or `size` raw bytes.
     #[pyfunction]
-    #[pyo3(signature = (size=None, data=None))]
-    fn create_buffer(size: Option<u64>, data: Option<&Bound<'_, PyAny>>) -> PyResult<Buffer> {
-        Buffer::create(size, data)
+    #[pyo3(signature = (element=None, count=None, *, size=None, data=None))]
+    fn create_buffer(
+        element: Option<&Bound<'_, PyAny>>,
+        count: Option<u64>,
+        size: Option<u64>,
+        data: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Buffer> {
+        match (element, count) {
+            (Some(element), Some(count)) if size.is_none() && data.is_none() => {
+                Buffer::create_of(element, count)
+            }
+            (None, None) => Buffer::create(size, data),
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
+                "create_buffer takes an element type and a count, or size=, or data=",
+            )),
+        }
     }
 
     /// Creates a mesh builder (Processing `createShape`-style).

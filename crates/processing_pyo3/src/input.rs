@@ -84,6 +84,12 @@ pub fn key() -> PyResult<Option<String>> {
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
 }
 
+pub fn typed() -> PyResult<Option<String>> {
+    processing::prelude::input_key_typed()
+        .map(|opt| opt.map(String::from))
+        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+}
+
 pub fn key_code() -> PyResult<Option<u32>> {
     processing::prelude::input_key_code()
         .map(|opt| opt.and_then(key_code_to_u32))
@@ -154,6 +160,13 @@ impl KeyEvent {
     pub fn current() -> PyResult<Self> {
         Ok(Self {
             key: key()?,
+            key_code: key_code()?,
+        })
+    }
+
+    pub fn typed() -> PyResult<Self> {
+        Ok(Self {
+            key: typed()?,
             key_code: key_code()?,
         })
     }
