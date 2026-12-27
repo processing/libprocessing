@@ -445,6 +445,11 @@ pub fn surface_close(surface_entity: Entity) -> error::Result<()> {
     })
 }
 
+/// How many times a graphics has been drawn or written to; it changes when its picture may have.
+pub fn graphics_changes(graphics_entity: Entity) -> error::Result<u64> {
+    app_mut(|app| graphics::changes(app, graphics_entity))
+}
+
 /// Update window size when resized.
 pub fn surface_resize(graphics_entity: Entity, width: u32, height: u32) -> error::Result<()> {
     app_mut(|app| {
@@ -2847,6 +2852,36 @@ pub fn advance_frame_count() -> error::Result<()> {
 
 pub fn frame_rate() -> error::Result<f32> {
     app_mut(|app| Ok(app.world_mut().run_system_cached(time::frame_rate).unwrap()))
+}
+
+/// Steps sketch time by `step` per frame instead of following the wall clock.
+pub fn clock_lock(step: std::time::Duration) -> error::Result<time::ClockLock> {
+    app_mut(|app| {
+        Ok(app
+            .world_mut()
+            .run_system_cached_with(time::lock_clock, step)
+            .unwrap())
+    })
+}
+
+/// Moves a stepped clock to `frame` steps from where it started, if it is not there yet.
+pub fn clock_step(frame: u64) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(time::step_clock, frame)
+            .unwrap();
+        Ok(())
+    })
+}
+
+/// Lets go of the stepped clock; time follows the wall clock once nothing holds it.
+pub fn clock_unlock() -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached(time::unlock_clock)
+            .unwrap();
+        Ok(())
+    })
 }
 
 pub fn delta_time() -> error::Result<f32> {

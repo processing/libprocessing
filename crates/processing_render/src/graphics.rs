@@ -1419,6 +1419,14 @@ pub fn flush_pending(app: &mut App, entity: Entity) -> Result<()> {
     }
 }
 
+/// How many times a graphics has been drawn or written to; it changes when its picture may have.
+pub fn changes(app: &App, entity: Entity) -> Result<u64> {
+    app.world()
+        .get::<CommandBuffer>(entity)
+        .map(|buffer| buffer.changes)
+        .ok_or(ProcessingError::GraphicsNotFound)
+}
+
 fn has_commands(app: &App, entity: Entity) -> bool {
     app.world()
         .get::<CommandBuffer>(entity)
@@ -1732,6 +1740,9 @@ pub fn write_region(
     let y1 = (y + height as i64).min(size.height as i64);
     if x1 <= x0 || y1 <= y0 {
         return Ok(());
+    }
+    if let Some(mut buffer) = app.world_mut().get_mut::<CommandBuffer>(entity) {
+        buffer.changes += 1;
     }
     if has_commands(app, entity) {
         close(app, entity)?;
