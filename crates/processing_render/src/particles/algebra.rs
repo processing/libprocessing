@@ -131,7 +131,7 @@ fn check_components(verb: &str, components: u32) -> Result<()> {
 }
 
 /// Whether `buffer` spaces its `components`-wide elements as the first operand does.
-fn same_stride(verb: &str, buffer: Entity, components: u32, stride: u32) -> Result<()> {
+pub(crate) fn same_stride(verb: &str, buffer: Entity, components: u32, stride: u32) -> Result<()> {
     if float_stride(buffer, components)? != stride {
         return Err(ProcessingError::InvalidArgument(format!(
             "{verb}: the buffers space their elements differently"

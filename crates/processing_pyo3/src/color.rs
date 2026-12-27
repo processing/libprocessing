@@ -43,8 +43,8 @@ fn from_channels(channels: &[Bound<'_, PyAny>], mode: &ColorMode) -> PyResult<Co
     let opaque = space.default_maxes()[3];
     let ch = |i: usize, slot: usize| convert_channel(mode, &channels[i], slot);
     match channels.len() {
-        1 => Ok(space.gray(ch(0, 0)?, opaque)),
-        2 => Ok(space.gray(ch(0, 0)?, ch(1, 3)?)),
+        1 => Ok(space.gray(ch(0, space.gray_channel())?, opaque)),
+        2 => Ok(space.gray(ch(0, space.gray_channel())?, ch(1, 3)?)),
         3 => Ok(space.color(ch(0, 0)?, ch(1, 1)?, ch(2, 2)?, opaque)),
         4 => Ok(space.color(ch(0, 0)?, ch(1, 1)?, ch(2, 2)?, ch(3, 3)?)),
         _ => Err(PyTypeError::new_err("expected 1-4 color values")),

@@ -3249,6 +3249,38 @@ pub fn buffer_write(entity: Entity, data: Vec<u8>) -> error::Result<()> {
     buffer_write_range(entity, 0, data, true)
 }
 
+/// Writes a buffer's whole contents as elements, giving a buffer of raw bytes their layout.
+/// Nothing changes on an error.
+pub fn buffer_write_elements(
+    entity: Entity,
+    layout: compute::ElementLayout,
+    data: Vec<u8>,
+) -> error::Result<()> {
+    let stored = app_mut(|app| {
+        let buffer = app
+            .world()
+            .get::<compute::Buffer>(entity)
+            .ok_or(error::ProcessingError::BufferNotFound)?;
+        Ok(match buffer.layout {
+            Some(_) => buffer.size,
+            None => buffer.data_size(),
+        })
+    })?;
+    let (holds, written) = (
+        stored / layout.stride as u64,
+        data.len() as u64 / layout.size as u64,
+    );
+    if stored.is_multiple_of(layout.stride as u64) && holds != written {
+        return Err(error::ProcessingError::InvalidArgument(format!(
+            "{written} elements were written to a buffer that holds {holds}: \
+             its {stored} bytes store them {} bytes apart",
+            layout.stride
+        )));
+    }
+    buffer_set_layout(entity, layout)?;
+    buffer_write(entity, data)
+}
+
 pub fn buffer_write_element(entity: Entity, offset: u64, data: Vec<u8>) -> error::Result<()> {
     buffer_write_range(entity, offset, data, false)
 }

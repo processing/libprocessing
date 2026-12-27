@@ -1,7 +1,7 @@
 use bevy::input::ButtonState;
 use bevy::input::mouse::{MouseButton, MouseButtonInput};
 use bevy::prelude::*;
-use bevy::window::{CursorEntered, CursorLeft, CursorMoved};
+use bevy::window::CursorMoved;
 
 use bevy::input::keyboard::KeyCode;
 
@@ -35,8 +35,8 @@ pub struct LastKey {
     pub character: Option<char>,
     pub just_pressed: bool,
     pub just_released: bool,
-    /// text arrived, with or without a key press
-    pub just_typed: bool,
+    /// the last text that arrived since the previous flush, with or without a key press
+    pub typed: Option<char>,
 }
 
 #[derive(Resource, Default)]
@@ -61,25 +61,26 @@ pub fn track_cursor_position(
     }
 }
 
+/// The cursor crossing a surface's edge, in the order a host reports it.
+#[derive(Message, Debug, Clone, Copy)]
+pub struct HoverEvent {
+    pub surface: Entity,
+    pub inside: bool,
+}
+
 pub fn track_cursor_hover(
-    mut entered: MessageReader<CursorEntered>,
-    mut left: MessageReader<CursorLeft>,
+    mut reader: MessageReader<HoverEvent>,
     mut query: Query<&mut CursorHover>,
 ) {
     for mut hover in &mut query {
         hover.entered = false;
         hover.exited = false;
     }
-    for event in entered.read() {
-        if let Ok(mut hover) = query.get_mut(event.window) {
-            hover.entered = !hover.inside;
-            hover.inside = true;
-        }
-    }
-    for event in left.read() {
-        if let Ok(mut hover) = query.get_mut(event.window) {
-            hover.exited = hover.inside;
-            hover.inside = false;
+    for event in reader.read() {
+        if let Ok(mut hover) = query.get_mut(event.surface) {
+            hover.entered |= event.inside && !hover.inside;
+            hover.exited |= !event.inside && hover.inside;
+            hover.inside = event.inside;
         }
     }
 }
@@ -96,7 +97,7 @@ pub enum KeyEvent {
 pub fn track_last_key(mut reader: MessageReader<KeyEvent>, mut last: ResMut<LastKey>) {
     last.just_pressed = false;
     last.just_released = false;
-    last.just_typed = false;
+    last.typed = None;
     for event in reader.read() {
         match *event {
             KeyEvent::Pressed(code) => {
@@ -109,7 +110,7 @@ pub fn track_last_key(mut reader: MessageReader<KeyEvent>, mut last: ResMut<Last
             }
             KeyEvent::Character(character) => {
                 last.character = Some(character);
-                last.just_typed = true;
+                last.typed = Some(character);
             }
         }
     }
@@ -136,27 +137,55 @@ mod tests {
     #[test]
     fn hover_reports_an_enter_or_exit_for_one_flush() {
         let mut world = World::new();
-        world.init_resource::<Messages<CursorEntered>>();
-        world.init_resource::<Messages<CursorLeft>>();
+        world.init_resource::<Messages<HoverEvent>>();
         let window = world.spawn(CursorHover::default()).id();
+        let enter = HoverEvent {
+            surface: window,
+            inside: true,
+        };
+        let leave = HoverEvent {
+            surface: window,
+            inside: false,
+        };
         let track = |world: &mut World| {
             world.run_system_cached(track_cursor_hover).unwrap();
             *world.get::<CursorHover>(window).unwrap()
         };
 
-        world.write_message(CursorEntered { window });
+        world.write_message(enter);
         let hover = track(&mut world);
         assert!(hover.inside && hover.entered && !hover.exited);
 
         let hover = track(&mut world);
         assert!(hover.inside && !hover.entered && !hover.exited);
 
-        world.write_message(CursorEntered { window });
+        world.write_message(enter);
         assert!(!track(&mut world).entered);
 
-        world.write_message(CursorLeft { window });
+        world.write_message(leave);
         let hover = track(&mut world);
         assert!(!hover.inside && hover.exited && !hover.entered);
+    }
+
+    #[test]
+    fn hover_follows_the_order_of_a_leave_and_an_enter_in_one_flush() {
+        let mut world = World::new();
+        world.init_resource::<Messages<HoverEvent>>();
+        let surface = world.spawn(CursorHover::default()).id();
+        let cross = |world: &mut World, inside: &[bool]| {
+            for &inside in inside {
+                world.write_message(HoverEvent { surface, inside });
+            }
+            world.run_system_cached(track_cursor_hover).unwrap();
+            *world.get::<CursorHover>(surface).unwrap()
+        };
+
+        cross(&mut world, &[true]);
+        let hover = cross(&mut world, &[false, true]);
+        assert!(hover.inside && hover.exited && hover.entered);
+
+        let hover = cross(&mut world, &[false, true, false]);
+        assert!(!hover.inside && hover.exited);
     }
 
     fn key(app: &mut App, code: KeyCode, pressed: bool) {
@@ -200,6 +229,7 @@ mod tests {
         let last = app.world().resource::<LastKey>();
         assert_eq!(last.code, Some(KeyCode::ArrowLeft));
         assert_eq!(last.character, None);
+        assert_eq!(last.typed, Some('a'));
     }
 
     #[test]
@@ -209,7 +239,7 @@ mod tests {
         crate::flush(app.world_mut());
         let last = app.world().resource::<LastKey>();
         assert_eq!(last.character, Some('é'));
-        assert!(last.just_typed);
+        assert_eq!(last.typed, Some('é'));
         assert!(!last.just_pressed);
         assert!(pressed(&app).is_empty());
     }

@@ -360,3 +360,33 @@ name = "py_ordered_writes"
 python = "Demos/Tests/ordered_writes.py"
 frame = 3
 max_diff_percent = 0
+
+# set() pixels written while another canvas has a read of the graphics queued
+[[case]]
+name = "py_set_with_reader_queued"
+python = "Demos/Tests/set_with_reader_queued.py"
+frame = 3
+
+# a single gray value is read on the brightness range in the hue color modes
+[[case]]
+name = "py_gray_in_hue_modes"
+python = "Demos/Tests/gray_in_hue_modes.py"
+frame = 2
+
+# scale() does not stretch the draw layers between an SVG's paths
+[[case]]
+name = "py_svg_layers_scaled"
+python = "Demos/Tests/svg_layers_scaled.py"
+frame = 2
+
+# 16-bit files load
+[[case]]
+name = "py_image_16_bit"
+python = "Demos/Tests/image_16_bit.py"
+frame = 2
+
+# a styled SVG ignores fill, stroke, no_fill and no_stroke until its colors are cleared
+[[case]]
+name = "py_svg_own_style"
+python = "Demos/Tests/svg_own_style.py"
+frame = 2

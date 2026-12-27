@@ -161,7 +161,7 @@ pub fn emissive_radiance(color: Color) -> [f32; 3] {
     color
         .to_linear()
         .to_f32_array_no_alpha()
-        .map(|c| c.max(0.0) + 0.0)
+        .map(|c| if c > 0.0 { c.min(f32::MAX) } else { 0.0 })
 }
 
 pub struct PbrFields {

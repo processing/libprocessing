@@ -1575,11 +1575,7 @@ impl Graphics {
     /// Write a single pixel (Processing `set`); outside the canvas it is dropped.
     #[pyo3(signature = (x, y, *args))]
     pub fn set(&self, x: i64, y: i64, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let color = extract_color_with_mode(
-            args,
-            &graphics_get_color_mode(self.entity)
-                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?,
-        )?;
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
         graphics_set_pixel(self.entity, x, y, LinearRgba::from(color))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }

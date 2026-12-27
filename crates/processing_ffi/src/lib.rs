@@ -46,8 +46,10 @@ pub(crate) unsafe fn cstr_to_str<'a>(
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_init() {
     error::clear_error();
-    let config = PENDING_CONFIG.take();
-    error::check(|| init(config));
+    let config = PENDING_CONFIG.with_borrow(Config::clone);
+    if error::check(|| init(config)).is_some() {
+        PENDING_CONFIG.take();
+    }
 }
 
 /// Set a `PROCESSING_CONFIG_*` value for the next `processing_init`.

@@ -300,7 +300,11 @@ pub fn particles_gather(
     // a count reads no `source`, and its `out` is one float per particle
     let stride = match op {
         OP_COUNT => 1,
-        _ => crate::compute::float_stride(source, components)?,
+        _ => {
+            let stride = crate::compute::float_stride(source, components)?;
+            crate::particles::algebra::same_stride("neighbors", out, components, stride)?;
+            stride
+        }
     };
     compute_set(neighbor, "stride", ShaderValue::UInt(stride))?;
 
