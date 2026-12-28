@@ -1,3 +1,9 @@
+// the raw handle helpers have no caller on Linux built without a window system
+#![cfg_attr(
+    all(target_os = "linux", not(any(feature = "wayland", feature = "x11"))),
+    allow(dead_code, unused_imports)
+)]
+
 //! A "surface" in Processing is essentially a window or canvas where graphics are rendered. In
 //! typical rendering backends, a surface corresponds to a native window, i.e. a swapchain. However,
 //! processing allows for "offscreen" rendering via the `PSurfaceNone` type, which does not have a

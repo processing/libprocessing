@@ -62,11 +62,12 @@ def setup():
         shape_count = len(svg_files)
         shapes = [None] * shape_count
         for i in range(shape_count):
-            shapes[i] = load_shape(svg_files[i])  # GAP: load_shape() (SVG) is missing
+            shapes[i] = load_svg(svg_files[i]).geometry()
 
 
 def draw():
     background(1.0)
+    fill(255)
 
     mouse_x_factor = remap(mouse_x, 0, width, 0.05, 1)
     mouse_y_factor = remap(mouse_y, 0, height, 0.05, 1)
@@ -85,7 +86,7 @@ def draw():
             greyscale = round(red(c) * 255 * 0.222 + green(c) * 255 * 0.707 + blue(c) * 255 * 0.071)
 
             gradient_to_index = round(remap(greyscale, 0, 255, 0, shape_count - 1))
-            shape(shapes[gradient_to_index], pos_x, pos_y, tile_width, tile_height)  # GAP: shape(s, x, y, w, h)
+            draw_geometry(shapes[gradient_to_index], pos_x, pos_y, tile_width, tile_height)
 
 
 def key_released():

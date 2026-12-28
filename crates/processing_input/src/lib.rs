@@ -16,7 +16,7 @@ use processing_core::app_mut;
 use processing_core::error;
 
 pub use keys::{key_code_from_u32, key_code_to_u32, keys_from_u32};
-pub use state::{CursorHover, CursorPosition, KeyEvent, LastKey, LastMouseButton};
+pub use state::{CursorHover, CursorPosition, HoverEvent, KeyEvent, LastKey, LastMouseButton};
 
 pub struct InputPlugin;
 
@@ -30,6 +30,7 @@ fn flushing(flushing: Res<InputFlushing>) -> bool {
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<KeyEvent>()
+            .add_message::<HoverEvent>()
             .init_resource::<LastKey>()
             .init_resource::<LastMouseButton>()
             .init_resource::<InputFlushing>()
@@ -156,6 +157,10 @@ pub fn input_set_cursor_enter(surface: Entity) -> error::Result<()> {
         track_hover(app.world_mut(), surface);
         app.world_mut()
             .write_message(bevy::window::CursorEntered { window: surface });
+        app.world_mut().write_message(HoverEvent {
+            surface,
+            inside: true,
+        });
         Ok(())
     })
 }
@@ -165,6 +170,10 @@ pub fn input_set_cursor_leave(surface: Entity) -> error::Result<()> {
         track_hover(app.world_mut(), surface);
         app.world_mut()
             .write_message(bevy::window::CursorLeft { window: surface });
+        app.world_mut().write_message(HoverEvent {
+            surface,
+            inside: false,
+        });
         Ok(())
     })
 }
@@ -432,7 +441,12 @@ pub fn input_key_any_just_pressed() -> error::Result<bool> {
 
 /// Whether text arrived this frame, with or without a key press.
 pub fn input_key_just_typed() -> error::Result<bool> {
-    app_mut(|app| Ok(app.world().resource::<LastKey>().just_typed))
+    app_mut(|app| Ok(app.world().resource::<LastKey>().typed.is_some()))
+}
+
+/// The last text typed since the previous flush, even if a key with no text was pressed after it.
+pub fn input_key_typed() -> error::Result<Option<char>> {
+    app_mut(|app| Ok(app.world().resource::<LastKey>().typed))
 }
 
 pub fn input_key_any_just_released() -> error::Result<bool> {

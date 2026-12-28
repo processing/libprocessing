@@ -9,7 +9,11 @@ use crate::color::Color;
 
 mod audio;
 mod color;
+mod dmx;
 mod error;
+mod serial;
+#[cfg(feature = "video")]
+mod video;
 
 thread_local! {
     static PENDING_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
@@ -43,8 +47,10 @@ pub(crate) unsafe fn cstr_to_str<'a>(
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_init() {
     error::clear_error();
-    let config = PENDING_CONFIG.take();
-    error::check(|| init(config));
+    let config = PENDING_CONFIG.with_borrow(Config::clone);
+    if error::check(|| init(config)).is_some() {
+        PENDING_CONFIG.take();
+    }
 }
 
 /// Set a `PROCESSING_CONFIG_*` value for the next `processing_init`.
@@ -352,7 +358,12 @@ pub extern "C" fn processing_flush(graphics_id: u64) {
 pub extern "C" fn processing_end_draw(graphics_id: u64) {
     error::clear_error();
     let graphics_entity = Entity::from_bits(graphics_id);
-    error::check(|| graphics_end_draw(graphics_entity));
+    error::check(|| {
+        graphics_end_draw(graphics_entity)?;
+        #[cfg(feature = "video")]
+        processing_video::record_capture(graphics_entity)?;
+        Ok(())
+    });
 }
 
 /// Shuts down internal resources with given exit code, but does *not* terminate the process.

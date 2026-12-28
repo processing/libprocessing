@@ -16,10 +16,12 @@ default = []
 wayland = ["processing/wayland"]
 x11 = ["processing/x11"]
 webcam = ["processing/webcam"]
+video = ["processing/video", "dep:processing_video"]
 cuda = ["processing/cuda"]
 
 [dependencies]
 processing = { workspace = true }
+processing_video = { workspace = true, optional = true }
 bevy = { workspace = true }
 half = "2.7"
 

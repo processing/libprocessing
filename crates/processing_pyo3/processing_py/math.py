@@ -2,6 +2,7 @@
 import math as _math
 import random as _random
 from decimal import Decimal as _Decimal
+from numbers import Number as _Number
 from . import processing_py as _native
 from .processing_py import math as _native_math
 
@@ -138,13 +139,28 @@ def dist(*args):
 
 def random(low=None, high=None):
     """`random()` is in [0, 1), `random(high)` in [0, high), `random(low, high)` in [low, high); `random(items)` picks one."""
-    if low is None:
+    if low is None and high is None:
         return _random.random()
     if high is None:
-        if hasattr(low, "__getitem__"):
-            return _random.choice(low)
+        if not isinstance(low, _Number):
+            # a dict or set is picked from by its keys or members
+            items = low if hasattr(low, "__getitem__") and not hasattr(low, "keys") else list(low)
+            return _random.choice(items)
         low, high = 0.0, low
-    return low + _random.random() * (high - low)
+    elif low is None:
+        low = 0.0
+    low, high = float(low), float(high)
+    # also when either is not a number
+    if not low < high:
+        return low
+    t = _random.random()
+    value = low + t * (high - low)
+    if not _math.isfinite(value):
+        # the range is wider than the largest float
+        value = low * (1.0 - t) + high * t
+    if not value < high:
+        value = _math.nextafter(high, low)
+    return value
 
 
 def random_gaussian(mean=0.0, sd=1.0):

@@ -587,6 +587,7 @@ pub fn sync_to_surface(
         };
         graphics.pixels = None;
         graphics.dirty = None;
+        graphics.patches.clear();
         graphics.readback_buffer = create_readback_buffer(
             &render_device,
             physical_w,
@@ -1142,6 +1143,7 @@ fn close_passes(app: &mut App, entity: Entity) -> Result<()> {
     if has_commands(app, entity)
         && let Some(mut graphics) = app.world_mut().get_mut::<Graphics>(entity)
     {
+        keep_dirty(&mut graphics)?;
         graphics.pixels = None;
     }
     loop {
@@ -1419,6 +1421,14 @@ pub fn flush_pending(app: &mut App, entity: Entity) -> Result<()> {
     }
 }
 
+/// How many times a graphics has been drawn or written to; it changes when its picture may have.
+pub fn changes(app: &App, entity: Entity) -> Result<u64> {
+    app.world()
+        .get::<CommandBuffer>(entity)
+        .map(|buffer| buffer.changes)
+        .ok_or(ProcessingError::GraphicsNotFound)
+}
+
 fn has_commands(app: &App, entity: Entity) -> bool {
     app.world()
         .get::<CommandBuffer>(entity)
@@ -1483,20 +1493,27 @@ fn take_patches(world: &mut World, graphics: Entity) -> Result<GraphicsPatches> 
         .get_mut::<Graphics>(graphics)
         .ok_or(ProcessingError::GraphicsNotFound)?;
     let px_size = pixel_size(g.texture_format)? as u32;
-    let mut patches = std::mem::take(&mut g.patches);
-    if let Some(rect) = g.dirty.take()
-        && let Some(data) = g.pixels.as_deref()
+    keep_dirty(&mut g)?;
+    let patches = std::mem::take(&mut g.patches);
+    Ok(GraphicsPatches { patches, px_size })
+}
+
+/// Copies the pixels written to the CPU copy and not yet uploaded into a patch.
+fn keep_dirty(graphics: &mut Graphics) -> Result<()> {
+    let px_size = pixel_size(graphics.texture_format)?;
+    if let Some(rect) = graphics.dirty.take()
+        && let Some(data) = graphics.pixels.as_deref()
     {
-        let stride = g.size.width as usize * px_size as usize;
-        let run = rect.width() as usize * px_size as usize;
+        let stride = graphics.size.width as usize * px_size;
+        let run = rect.width() as usize * px_size;
         let mut bytes = Vec::with_capacity(run * rect.height() as usize);
         for y in rect.min.y..rect.max.y {
-            let start = y as usize * stride + rect.min.x as usize * px_size as usize;
+            let start = y as usize * stride + rect.min.x as usize * px_size;
             bytes.extend_from_slice(&data[start..start + run]);
         }
-        patches.push((rect, bytes));
+        graphics.patches.push((rect, bytes));
     }
-    Ok(GraphicsPatches { patches, px_size })
+    Ok(())
 }
 
 /// The output of `graphics` no longer shows its canvas.
@@ -1732,6 +1749,9 @@ pub fn write_region(
     let y1 = (y + height as i64).min(size.height as i64);
     if x1 <= x0 || y1 <= y0 {
         return Ok(());
+    }
+    if let Some(mut buffer) = app.world_mut().get_mut::<CommandBuffer>(entity) {
+        buffer.changes += 1;
     }
     if has_commands(app, entity) {
         close(app, entity)?;

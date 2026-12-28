@@ -1,4 +1,4 @@
-use crate::color::{ColorMode, ColorSpace, extract_color_with_mode, parse_numeric};
+use crate::color::{ColorMode, convert_channel, extract_color_with_mode, parse_numeric};
 use crate::glfw::GlfwContext;
 use crate::input;
 use crate::math::{Vec3Like, extract_vec2, extract_vec3};
@@ -55,8 +55,7 @@ fn pyseq_to_pixels(seq: &Bound<'_, PyAny>) -> PyResult<Vec<LinearRgba>> {
         let color = if let Ok(c) = item.extract::<crate::color::PyColor>() {
             c.0
         } else {
-            // bare components follow the default color mode: ints 0-255, floats 0-1
-            let space = ColorSpace::Srgb;
+            let mode = ColorMode::default();
             let parts: Vec<Bound<'_, PyAny>> = item
                 .try_iter()
                 .and_then(|it| it.collect())
@@ -66,9 +65,9 @@ fn pyseq_to_pixels(seq: &Bound<'_, PyAny>) -> PyResult<Vec<LinearRgba>> {
             }
             let mut c = [1.0f32; 4];
             for (ch, part) in parts.iter().enumerate() {
-                c[ch] = parse_numeric(&space, part, ch).map_err(|_| pixel_item_error())?;
+                c[ch] = convert_channel(&mode, part, ch).map_err(|_| pixel_item_error())?;
             }
-            space.color(c[0], c[1], c[2], c[3])
+            mode.space.color(c[0], c[1], c[2], c[3])
         };
         out.push(LinearRgba::from(color));
     }
@@ -336,7 +335,7 @@ pub struct PyBlendMode {
 }
 
 impl PyBlendMode {
-    pub(crate) fn from_preset(mode: BlendMode) -> Self {
+    pub(crate) const fn from_preset(mode: BlendMode) -> Self {
         Self {
             blend: mode.to_blend(),
             name: Some(mode.name()),
@@ -757,8 +756,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ImageRef {
                 graphics: None,
             });
         }
+        #[cfg(feature = "video")]
+        if let Ok(video) = ob.extract::<PyRef<crate::video::Video>>() {
+            return Ok(ImageRef {
+                entity: video.image_entity()?,
+                graphics: None,
+            });
+        }
         Err(pyo3::exceptions::PyTypeError::new_err(
-            "expected an Image, Graphics or Webcam",
+            "expected an Image, Graphics, Webcam or Video",
         ))
     }
 }
@@ -1028,6 +1034,12 @@ pub struct Geometry {
     pub(crate) entity: Entity,
 }
 
+impl Drop for Geometry {
+    fn drop(&mut self) {
+        let _ = geometry_destroy(self.entity);
+    }
+}
+
 impl Geometry {
     pub(crate) fn create(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         let topology = match kwargs.and_then(|k| k.get_item("topology").ok().flatten()) {
@@ -1050,6 +1062,21 @@ impl Geometry {
     /// Opaque id for this object.
     pub fn id(&self) -> u64 {
         self.entity.to_bits()
+    }
+
+    /// Records the drawing inside a `with` block into this geometry, replacing what it held.
+    fn __enter__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
+        let entity = slf.borrow().entity;
+        graphics_begin_geometry(main_graphics(slf.py())?, Some(entity))
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(slf)
+    }
+
+    #[pyo3(signature = (*_args))]
+    fn __exit__(slf: Bound<'_, Self>, _args: &Bound<'_, PyTuple>) -> PyResult<bool> {
+        graphics_end_geometry(main_graphics(slf.py())?)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(false)
     }
 
     #[pyo3(signature = (*args))]
@@ -1084,6 +1111,55 @@ impl Geometry {
     pub fn set_vertex(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let v = extract_vec3(args)?;
         geometry_set_vertex(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the normal of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_normal(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let v = extract_vec3(args)?;
+        geometry_set_normal(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the color of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_color(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
+        let color = bevy::color::ColorToComponents::to_vec4(color.to_linear());
+        geometry_set_color(self.entity, i, color)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets the texture coordinate of vertex `i`.
+    #[pyo3(signature = (i, *args))]
+    pub fn set_uv(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let v = extract_vec2(args)?;
+        geometry_set_uv(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// The width it is scaled from: an SVG's page width, otherwise the width of its vertices.
+    #[getter]
+    pub fn width(&self) -> PyResult<f32> {
+        let size =
+            geometry_size(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(size.x)
+    }
+
+    /// The height it is scaled from: an SVG's page height, otherwise the height of its vertices.
+    #[getter]
+    pub fn height(&self) -> PyResult<f32> {
+        let size =
+            geometry_size(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(size.y)
+    }
+
+    /// Makes every vertex white, so the fill alone colors the geometry.
+    pub fn clear_colors(&self) -> PyResult<()> {
+        geometry_clear_colors(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Sets every normal from the triangles around its vertex.
+    pub fn compute_normals(&self) -> PyResult<()> {
+        geometry_compute_normals(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn vertex_count(&self) -> PyResult<u32> {
@@ -1126,6 +1202,8 @@ pub struct Graphics {
     /// Cached `pixels` list populated by `load_pixels()` and written back by
     /// `update_pixels()`, mirroring Processing's `pixels[]`.
     pixel_cache: Mutex<Option<Py<PyList>>>,
+    /// the caller's geometry while one of theirs is being recorded into
+    recording_into: Mutex<Option<Py<Geometry>>>,
 }
 
 impl Drop for Graphics {
@@ -1179,6 +1257,7 @@ impl Graphics {
             width,
             height,
             pixel_cache: Mutex::new(None),
+            recording_into: Mutex::new(None),
         })
     }
 
@@ -1272,6 +1351,7 @@ impl Graphics {
             width,
             height,
             pixel_cache: Mutex::new(None),
+            recording_into: Mutex::new(None),
         })
     }
 
@@ -1495,11 +1575,7 @@ impl Graphics {
     /// Write a single pixel (Processing `set`); outside the canvas it is dropped.
     #[pyo3(signature = (x, y, *args))]
     pub fn set(&self, x: i64, y: i64, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let color = extract_color_with_mode(
-            args,
-            &graphics_get_color_mode(self.entity)
-                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?,
-        )?;
+        let color = extract_color_with_mode(args, &ColorMode::default())?;
         graphics_set_pixel(self.entity, x, y, LinearRgba::from(color))
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
@@ -1560,66 +1636,60 @@ impl Graphics {
         .map(crate::color::PyColor::from)
     }
 
-    pub fn red(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::red(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn red(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::red(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn green(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::green(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn green(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::green(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn blue(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::blue(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn blue(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::blue(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn alpha(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::alpha(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn alpha(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::alpha(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn hue(&self, color: crate::color::ColorLike) -> PyResult<f32> {
-        Ok(crate::color::hue(
-            color.into_color()?,
-            &self.current_color_mode()?,
-        ))
+    pub fn hue(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
+        Ok(crate::color::hue(color.into_color(py, &mode)?, &mode))
     }
 
-    pub fn saturation(&self, color: crate::color::ColorLike) -> PyResult<f32> {
+    pub fn saturation(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
         Ok(crate::color::saturation(
-            color.into_color()?,
-            &self.current_color_mode()?,
+            color.into_color(py, &mode)?,
+            &mode,
         ))
     }
 
-    pub fn brightness(&self, color: crate::color::ColorLike) -> PyResult<f32> {
+    pub fn brightness(&self, py: Python<'_>, color: crate::color::ColorLike) -> PyResult<f32> {
+        let mode = self.current_color_mode()?;
         Ok(crate::color::brightness(
-            color.into_color()?,
-            &self.current_color_mode()?,
+            color.into_color(py, &mode)?,
+            &mode,
         ))
     }
 
     pub fn lerp_color(
         &self,
+        py: Python<'_>,
         from: crate::color::ColorLike,
         to: crate::color::ColorLike,
         amount: f32,
     ) -> PyResult<crate::color::PyColor> {
+        let mode = self.current_color_mode()?;
         let color = crate::color::lerp_color(
-            from.into_color()?,
-            to.into_color()?,
+            from.into_color(py, &mode)?,
+            to.into_color(py, &mode)?,
             amount,
-            &self.current_color_mode()?,
+            &mode,
         );
         Ok(color.into())
     }
@@ -2974,8 +3044,51 @@ impl Graphics {
         self.unlit()
     }
 
-    pub fn draw_geometry(&self, geometry: &Geometry) -> PyResult<()> {
-        graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
+    /// Stores the drawing that follows in a geometry, a new one unless one is given.
+    #[pyo3(signature = (geometry=None))]
+    pub fn begin_geometry(&self, py: Python<'_>, geometry: Option<Py<Geometry>>) -> PyResult<()> {
+        let entity = geometry.as_ref().map(|geometry| geometry.borrow(py).entity);
+        graphics_begin_geometry(self.entity, entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        *self.recording_into.lock().unwrap() = geometry;
+        Ok(())
+    }
+
+    /// Ends the recording and returns the geometry that holds it.
+    pub fn end_geometry(&self, py: Python<'_>) -> PyResult<Py<Geometry>> {
+        let entity = graphics_end_geometry(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        match self.recording_into.lock().unwrap().take() {
+            Some(geometry) => Ok(geometry),
+            None => Py::new(py, Geometry { entity }),
+        }
+    }
+
+    /// Draws a geometry, at a position if one is given, stretched to a width and height if given.
+    #[pyo3(signature = (geometry, x=None, y=None, w=None, h=None))]
+    pub fn draw_geometry(
+        &self,
+        geometry: &Geometry,
+        x: Option<f32>,
+        y: Option<f32>,
+        w: Option<f32>,
+        h: Option<f32>,
+    ) -> PyResult<()> {
+        let size = match (w, h) {
+            (Some(w), Some(h)) => Some(bevy::math::Vec2::new(w, h)),
+            (None, None) => None,
+            _ => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "give both a width and a height",
+                ));
+            }
+        };
+        if x.is_none() && y.is_none() && size.is_none() {
+            return graphics_record_command(self.entity, DrawCommand::Geometry(geometry.entity))
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
+        }
+        let position = bevy::math::Vec2::new(x.unwrap_or(0.0), y.unwrap_or(0.0));
+        graphics_draw_geometry_at(self.entity, geometry.entity, position, size)
             .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
@@ -3156,32 +3269,23 @@ impl Graphics {
     ) -> PyResult<()> {
         let space = crate::color::ColorSpace::parse(mode)
             .ok_or_else(|| PyValueError::new_err(format!("unknown color space: {mode:?}")))?;
-        let parse =
-            |obj: &Bound<'py, PyAny>, ch: usize| crate::color::parse_numeric(&space, obj, ch);
+        let parse = |obj: &Bound<'py, PyAny>| parse_numeric(obj);
         let new_mode = match (max1, max2, max3, max_alpha) {
-            // color_mode(MODE)
             (None, _, _, _) => ColorMode::with_defaults(space),
-            // color_mode(MODE, max)
-            (Some(m), None, _, _) => ColorMode::with_uniform_max(space, parse(m, 0)?),
-            // color_mode(MODE, max1, max2, max3)
-            (Some(m1), Some(m2), Some(m3), None) => {
-                let defaults = space.default_maxes();
-                ColorMode::new(
-                    space,
-                    parse(m1, 0)?,
-                    parse(m2, 1)?,
-                    parse(m3, 2)?,
-                    defaults[3],
-                )
-            }
-            // color_mode(MODE, max1, max2, max3, maxA)
-            (Some(m1), Some(m2), Some(m3), Some(ma)) => ColorMode::new(
+            (Some(m), None, _, _) => ColorMode::with_uniform_max(space, parse(m)?),
+            // the alpha range stays as it was
+            (Some(m1), Some(m2), Some(m3), None) => ColorMode {
                 space,
-                parse(m1, 0)?,
-                parse(m2, 1)?,
-                parse(m3, 2)?,
-                parse(ma, 3)?,
-            ),
+                max: [
+                    Some(parse(m1)?),
+                    Some(parse(m2)?),
+                    Some(parse(m3)?),
+                    self.current_color_mode()?.max[3],
+                ],
+            },
+            (Some(m1), Some(m2), Some(m3), Some(ma)) => {
+                ColorMode::new(space, parse(m1)?, parse(m2)?, parse(m3)?, parse(ma)?)
+            }
             _ => return Err(PyRuntimeError::new_err("expected 1, 2, 4, or 5 arguments")),
         };
         graphics_set_color_mode(self.entity, new_mode)
@@ -3201,7 +3305,38 @@ impl Graphics {
     }
 
     pub fn end_draw(&self) -> PyResult<()> {
-        graphics_end_draw(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+        graphics_end_draw(self.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        #[cfg(feature = "video")]
+        processing_video::record_capture(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(())
+    }
+
+    /// Records this graphics to a video file, one frame each time it finishes drawing.
+    #[cfg(feature = "video")]
+    #[pyo3(signature = (path, *, fps=None, codec=crate::video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_record(
+        &self,
+        path: &str,
+        fps: Option<f64>,
+        codec: u8,
+        hardware: Option<bool>,
+        crf: Option<u8>,
+        bitrate: Option<u64>,
+        realtime: bool,
+    ) -> PyResult<()> {
+        let settings = crate::video::record_settings(fps, codec, hardware, crf, bitrate, realtime)?;
+        processing_video::record_begin(self.entity, path, settings)
+            .map(|_| ())
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// Finishes the recording and returns the number of frames in the file.
+    #[cfg(feature = "video")]
+    pub fn end_record(&self) -> PyResult<u64> {
+        processing_video::record_end(self.entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
     pub fn mode_3d(&self) -> PyResult<()> {
@@ -3581,16 +3716,7 @@ impl Graphics {
 impl Graphics {
     /// A light's color, written like the arguments of `fill()`; several channels go in a tuple.
     fn light_color(&self, color: &Bound<'_, PyAny>) -> PyResult<bevy::color::Color> {
-        let args = match color.cast::<PyTuple>() {
-            Ok(channels) => channels.clone(),
-            Err(_) => match color.cast::<pyo3::types::PyList>() {
-                Ok(channels) => channels.to_tuple(),
-                Err(_) => PyTuple::new(color.py(), [color])?,
-            },
-        };
-        let mode = graphics_get_color_mode(self.entity)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        extract_color_with_mode(&args, &mode)
+        crate::color::extract_color(color, &self.current_color_mode()?)
     }
 
     fn add_light(
@@ -3623,6 +3749,14 @@ impl Graphics {
     pub fn update_from(&self, obj: &Bound<'_, pyo3::PyAny>) -> PyResult<()> {
         cuda_import_from_interface(self.entity, obj)
     }
+}
+
+/// The sketch's own graphics, which the global drawing functions draw to.
+pub(crate) fn main_graphics(py: Python<'_>) -> PyResult<Entity> {
+    let module = PyModule::import(py, "processing_py.processing_py")?;
+    get_graphics(&module)?
+        .map(|graphics| graphics.entity)
+        .ok_or_else(|| PyRuntimeError::new_err("call size() first"))
 }
 
 pub fn get_graphics<'py>(module: &Bound<'py, PyModule>) -> PyResult<Option<PyRef<'py, Graphics>>> {

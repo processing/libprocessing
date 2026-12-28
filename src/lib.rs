@@ -88,6 +88,8 @@ fn create_app(config: Config) -> App {
     app.add_plugins(processing_audio::AudioPlugin);
     app.add_plugins(processing_osc::OscPlugin);
     app.add_plugins(processing_input::InputPlugin);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_plugins(processing_serial::SerialPlugin);
     app.add_plugins(processing_render::ProcessingRenderPlugin);
 
     #[cfg(feature = "cuda")]
@@ -95,6 +97,9 @@ fn create_app(config: Config) -> App {
 
     #[cfg(feature = "webcam")]
     app.add_plugins(processing_webcam::WebcamPlugin);
+
+    #[cfg(feature = "video")]
+    app.add_plugins(processing_video::VideoPlugin);
 
     app
 }

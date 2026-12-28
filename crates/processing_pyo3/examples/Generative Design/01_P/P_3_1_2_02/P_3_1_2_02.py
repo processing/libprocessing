@@ -82,26 +82,26 @@ def setup():
     font = load_font("data/miso-bold.ttf")
     # font = create_font("Arial")
 
-    shape_space = load_shape("data/space.svg")  # GAP: load_shape() (SVG) is missing
-    shape_space2 = load_shape("data/space2.svg")  # GAP: load_shape() (SVG) is missing
-    shape_period = load_shape("data/period.svg")  # GAP: load_shape() (SVG) is missing
-    shape_comma = load_shape("data/comma.svg")  # GAP: load_shape() (SVG) is missing
-    shape_exclamationmark = load_shape("data/exclamationmark.svg")  # GAP: load_shape() (SVG) is missing
-    shape_questionmark = load_shape("data/questionmark.svg")  # GAP: load_shape() (SVG) is missing
-    shape_return = load_shape("data/return.svg")  # GAP: load_shape() (SVG) is missing
-    icon1 = load_shape("data/icon1.svg")  # GAP: load_shape() (SVG) is missing
-    icon2 = load_shape("data/icon2.svg")  # GAP: load_shape() (SVG) is missing
-    icon3 = load_shape("data/icon3.svg")  # GAP: load_shape() (SVG) is missing
-    icon4 = load_shape("data/icon4.svg")  # GAP: load_shape() (SVG) is missing
-    icon5 = load_shape("data/icon5.svg")  # GAP: load_shape() (SVG) is missing
+    shape_space = load_svg("data/space.svg").geometry()
+    shape_space2 = load_svg("data/space2.svg").geometry()
+    shape_period = load_svg("data/period.svg").geometry()
+    shape_comma = load_svg("data/comma.svg").geometry()
+    shape_exclamationmark = load_svg("data/exclamationmark.svg").geometry()
+    shape_questionmark = load_svg("data/questionmark.svg").geometry()
+    shape_return = load_svg("data/return.svg").geometry()
+    icon1 = load_svg("data/icon1.svg").geometry()
+    icon2 = load_svg("data/icon2.svg").geometry()
+    icon3 = load_svg("data/icon3.svg").geometry()
+    icon4 = load_svg("data/icon4.svg").geometry()
+    icon5 = load_svg("data/icon5.svg").geometry()
 
-    shape_space.disable_style()  # GAP: Shape.disable_style()
-    shape_space2.disable_style()  # GAP: Shape.disable_style()
-    shape_period.disable_style()  # GAP: Shape.disable_style()
-    shape_comma.disable_style()  # GAP: Shape.disable_style()
-    shape_exclamationmark.disable_style()  # GAP: Shape.disable_style()
-    shape_questionmark.disable_style()  # GAP: Shape.disable_style()
-    shape_return.disable_style()  # GAP: Shape.disable_style()
+    shape_space.clear_colors()
+    shape_space2.clear_colors()
+    shape_period.clear_colors()
+    shape_comma.clear_colors()
+    shape_exclamationmark.clear_colors()
+    shape_questionmark.clear_colors()
+    shape_return.clear_colors()
 
     cursor(HAND)
 
@@ -139,31 +139,31 @@ def draw():
             # 60% noturn, 20% left, 20% right
             dir = floor(random(0, 5))
             if dir == 0:
-                shape(shape_space, 0, 0)  # GAP: shape(s, x, y)
+                draw_geometry(shape_space, 0, 0)
                 translate(1.9, 0)
                 rotate(PI / 4)
             if dir == 1:
-                shape(shape_space2, 0, 0)  # GAP: shape(s, x, y)
+                draw_geometry(shape_space2, 0, 0)
                 translate(13, -5)
                 rotate(-PI / 4)
 
         elif letter == ",":
-            shape(shape_comma, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_comma, 0, 0)
             translate(34, 15)
             rotate(PI / 4)
 
         elif letter == ".":
-            shape(shape_period, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_period, 0, 0)
             translate(56, -54)
             rotate(-PI / 2)
 
         elif letter == "!":
-            shape(shape_exclamationmark, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_exclamationmark, 0, 0)
             translate(42, -17.4)
             rotate(-PI / 4)
 
         elif letter == "?":
-            shape(shape_questionmark, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_questionmark, 0, 0)
             translate(42, -18)
             rotate(-PI / 4)
 
@@ -206,19 +206,29 @@ def draw():
             translate(letter_width, 0)
 
         elif letter == ":":  # icon
-            shape(icon1, 0, -60, 30, 30)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(icon1, 0, -60, 30, 30)
+            fill(palette[act_color_index])
 
         elif letter == "+":  # icon
-            shape(icon2, 0, -60, 35, 30)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(icon2, 0, -60, 35, 30)
+            fill(palette[act_color_index])
 
         elif letter == "-":  # icon
-            shape(icon3, 0, -60, 30, 30)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(icon3, 0, -60, 30, 30)
+            fill(palette[act_color_index])
 
         elif letter == "x":  # icon
-            shape(icon4, 0, -60, 30, 30)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(icon4, 0, -60, 30, 30)
+            fill(palette[act_color_index])
 
         elif letter == "z":  # icon
-            shape(icon5, 0, -60, 30, 30)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(icon5, 0, -60, 30, 30)
+            fill(palette[act_color_index])
 
         else:  # all others
             # text(letter, 0, 0)

@@ -49,7 +49,7 @@ def setup():
                 continue
             elif contents[i].lower().endswith(".svg"):
                 child_file = os.path.join(dir, contents[i])
-                shapes[shape_count] = load_shape(child_file)  # GAP: load_shape() (SVG) is missing
+                shapes[shape_count] = load_svg(child_file).geometry()
                 file_names[shape_count] = contents[i]
                 shape_count += 1
     background(1.0)
@@ -58,7 +58,8 @@ def setup():
 def draw():
     global counter
     background(1.0)
-    shape(shapes[counter], 0, 0, width, height)  # GAP: shape(s, x, y, w, h)
+    fill(255)
+    draw_geometry(shapes[counter], 0, 0, width, height)
     pixels = load_pixels()
 
     sum_r = 0

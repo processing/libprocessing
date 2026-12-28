@@ -363,6 +363,7 @@ fn drawable_copy(
         .ok_or(ProcessingError::ImageNotFound)?
         .clone();
     image.asset_usage = RenderAssetUsages::all();
+    widen_16_bit(&mut image);
     let renderable = image
         .texture_descriptor
         .format
@@ -373,6 +374,35 @@ fn drawable_copy(
         image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
     }
     Ok(image)
+}
+
+/// Stores a 16-bit integer image, which a 16-bit file decodes to, as half floats.
+fn widen_16_bit(image: &mut bevy::image::Image) {
+    let channels = match image.texture_descriptor.format {
+        TextureFormat::R16Uint => 1,
+        TextureFormat::Rg16Uint => 2,
+        TextureFormat::Rgba16Unorm => 4,
+        _ => return,
+    };
+    let Some(data) = image.data.take() else {
+        return;
+    };
+    let mut floats = Vec::with_capacity(data.len() / channels * 4);
+    for pixel in data.chunks_exact(channels * 2) {
+        let value = |channel: usize| {
+            u16::from_ne_bytes([pixel[channel * 2], pixel[channel * 2 + 1]]) as f32 / 65535.0
+        };
+        let color = match channels {
+            1 => Srgba::new(value(0), value(0), value(0), 1.0),
+            2 => Srgba::new(value(0), value(0), value(0), value(1)),
+            _ => Srgba::new(value(0), value(1), value(2), value(3)),
+        };
+        for channel in LinearRgba::from(color).to_f32_array() {
+            floats.extend(f16::from_f32(channel).to_bits().to_le_bytes());
+        }
+    }
+    image.data = Some(floats);
+    image.texture_descriptor.format = TextureFormat::Rgba16Float;
 }
 
 /// Wraps `handle`, which the new image owns from here on.

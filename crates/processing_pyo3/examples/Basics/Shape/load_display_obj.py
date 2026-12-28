@@ -6,14 +6,16 @@
 from processing_py import *
 
 rocket = None
+skin = None
 ry = 0.0
 
 
 def setup():
-    global rocket
+    global rocket, skin
     size(640, 360)
     mode_3d()
-    rocket = load_model("data/rocket.obj")  # GAP: load_model() (OBJ with .mtl and texture) is missing
+    rocket = load_model("data/rocket.obj")
+    skin = load_image("data/rocket.png")
     roughness(0.6)
 
 
@@ -25,7 +27,9 @@ def draw():
     translate(0, 100, -200)
     rotate_z(PI)
     rotate_y(ry)
-    shape(rocket)  # GAP: shape(model) draws a loaded model
+    no_stroke()
+    texture(skin)
+    draw_geometry(rocket)
 
     ry += 0.02
 

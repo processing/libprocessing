@@ -10,9 +10,9 @@
 //! functions that forward to a singleton Graphics object pub(crate) behind the scenes.
 pub(crate) mod color;
 pub(crate) mod compute;
-mod constants;
 #[cfg(feature = "cuda")]
 pub(crate) mod cuda;
+mod dmx;
 pub(crate) mod filter;
 mod glfw;
 mod gltf;
@@ -26,9 +26,13 @@ mod monitor;
 mod osc;
 pub(crate) mod particles;
 mod renderer;
+mod serial;
 pub(crate) mod shader;
 mod surface;
+mod svg;
 mod time;
+#[cfg(feature = "video")]
+mod video;
 #[cfg(feature = "webcam")]
 mod webcam;
 
@@ -268,6 +272,10 @@ fn key_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
     Ok(Py::new(module.py(), input::KeyEvent::current()?)?.into_any())
 }
 
+fn typed_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
+    Ok(Py::new(module.py(), input::KeyEvent::typed()?)?.into_any())
+}
+
 fn no_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
     Ok(module.py().None())
 }
@@ -316,6 +324,8 @@ fn dispatch_event_callbacks(
     use processing::prelude::*;
     let err =
         |e: processing::prelude::error::ProcessingError| PyRuntimeError::new_err(format!("{e}"));
+
+    serial::dispatch(locals)?;
 
     let update_events = |f: &dyn Fn(&mut EventState)| {
         EVENT_STATE.with(|s| {
@@ -372,10 +382,15 @@ fn dispatch_event_callbacks(
         call_event_callback(module, locals, "key_pressed", key_event)?;
     }
     // Processing's keyTyped: only text, which an input method can deliver with no key press
-    if input_key_just_typed().map_err(err)?
-        && input_key().map_err(err)?.is_some_and(|c| !c.is_control())
+    if input_key_typed()
+        .map_err(err)?
+        .is_some_and(|c| !c.is_control())
     {
-        call_event_callback(module, locals, "key_typed", key_event)?;
+        // `key` is the text typed while key_typed runs, whatever key was pressed after it
+        set_tracked(locals, "key", input::typed()?)?;
+        let called = call_event_callback(module, locals, "key_typed", typed_event);
+        set_tracked(locals, "key", input::key()?)?;
+        called?;
     }
     if input_key_any_just_released().map_err(err)? {
         call_event_callback(module, locals, "key_released", key_event)?;
@@ -556,6 +571,8 @@ fn detect_environment(module: &Bound<'_, PyModule>) -> PyResult<String> {
 #[pymodule]
 pub mod processing_py {
     use super::*;
+    use processing::prelude::BlendMode;
+    use processing::prelude::constants as c;
 
     #[pymodule_export]
     use super::Buffer;
@@ -614,13 +631,626 @@ pub mod processing_py {
     use super::renderer::RendererInfo;
     #[pymodule_export]
     use super::surface::Surface;
+    #[pymodule_export]
+    use super::svg::Svg;
+
+    #[pymodule_export]
+    const ROUND: &str = c::ROUND;
+    #[pymodule_export]
+    const SQUARE: &str = c::SQUARE;
+    #[pymodule_export]
+    const PROJECT: &str = c::PROJECT;
+    #[pymodule_export]
+    const MITER: &str = c::MITER;
+    #[pymodule_export]
+    const BEVEL: &str = c::BEVEL;
+    #[pymodule_export]
+    const POLYGON: &str = c::POLYGON;
+    #[pymodule_export]
+    const POINTS: &str = c::POINTS;
+    #[pymodule_export]
+    const LINES: &str = c::LINES;
+    #[pymodule_export]
+    const TRIANGLES: &str = c::TRIANGLES;
+    #[pymodule_export]
+    const TRIANGLE_FAN: &str = c::TRIANGLE_FAN;
+    #[pymodule_export]
+    const TRIANGLE_STRIP: &str = c::TRIANGLE_STRIP;
+    #[pymodule_export]
+    const QUADS: &str = c::QUADS;
+    #[pymodule_export]
+    const QUAD_STRIP: &str = c::QUAD_STRIP;
+    #[pymodule_export]
+    const LINE_STRIP: &str = c::LINE_STRIP;
+    #[pymodule_export]
+    const CORNER: &str = c::CORNER;
+    #[pymodule_export]
+    const CORNERS: &str = c::CORNERS;
+    #[pymodule_export]
+    const CENTER: &str = c::CENTER;
+    #[pymodule_export]
+    const RADIUS: &str = c::RADIUS;
+    #[pymodule_export]
+    const DIAMETER: &str = c::DIAMETER;
+    #[pymodule_export]
+    const OPEN: &str = c::OPEN;
+    #[pymodule_export]
+    const CHORD: &str = c::CHORD;
+    #[pymodule_export]
+    const PIE: &str = c::PIE;
+    #[pymodule_export]
+    const LEFT: &str = c::LEFT;
+    #[pymodule_export]
+    const RIGHT: &str = c::RIGHT;
+    #[pymodule_export]
+    const TOP: &str = c::TOP;
+    #[pymodule_export]
+    const BOTTOM: &str = c::BOTTOM;
+    #[pymodule_export]
+    const BASELINE: &str = c::BASELINE;
+    #[pymodule_export]
+    const NORMAL: &str = c::NORMAL;
+    #[pymodule_export]
+    const ITALIC: &str = c::ITALIC;
+    #[pymodule_export]
+    const BOLD: &str = c::BOLD;
+    #[pymodule_export]
+    const BOLD_ITALIC: &str = c::BOLD_ITALIC;
+    #[pymodule_export]
+    const IMAGE: &str = c::IMAGE;
+    #[pymodule_export]
+    const ENABLE_STROKE_PERSPECTIVE: &str = c::ENABLE_STROKE_PERSPECTIVE;
+    #[pymodule_export]
+    const DISABLE_STROKE_PERSPECTIVE: &str = c::DISABLE_STROKE_PERSPECTIVE;
+    #[pymodule_export]
+    const ENABLE_DEPTH_TEST: &str = c::ENABLE_DEPTH_TEST;
+    #[pymodule_export]
+    const DISABLE_DEPTH_TEST: &str = c::DISABLE_DEPTH_TEST;
+    #[pymodule_export]
+    const ENABLE_DEPTH_MASK: &str = c::ENABLE_DEPTH_MASK;
+    #[pymodule_export]
+    const DISABLE_DEPTH_MASK: &str = c::DISABLE_DEPTH_MASK;
+    #[pymodule_export]
+    const ENABLE_DEPTH_SORT: &str = c::ENABLE_DEPTH_SORT;
+    #[pymodule_export]
+    const DISABLE_DEPTH_SORT: &str = c::DISABLE_DEPTH_SORT;
+    #[pymodule_export]
+    const WORD: &str = c::WORD;
+    #[pymodule_export]
+    const CHAR: &str = c::CHAR;
+    #[pymodule_export]
+    const NEAREST: &str = c::NEAREST;
+    #[pymodule_export]
+    const CLAMP: &str = c::CLAMP;
+    #[pymodule_export]
+    const REPEAT: &str = c::REPEAT;
+    #[pymodule_export]
+    const MIRROR: &str = c::MIRROR;
+    #[pymodule_export]
+    const RED: &str = c::RED;
+    #[pymodule_export]
+    const GREEN: &str = c::GREEN;
+    #[pymodule_export]
+    const BLUE: &str = c::BLUE;
+    #[pymodule_export]
+    const ALPHA: &str = c::ALPHA;
+    #[pymodule_export]
+    const LUMINANCE: &str = c::LUMINANCE;
+    #[pymodule_export]
+    const KEEP: &str = c::KEEP;
+    #[pymodule_export]
+    const SAME: &str = c::SAME;
+    #[pymodule_export]
+    const ONE: &str = c::ONE;
+    #[pymodule_export]
+    const SRGB: &str = c::SRGB;
+    #[pymodule_export]
+    const LINEAR: &str = c::LINEAR;
+    #[pymodule_export]
+    const HSL: &str = c::HSL;
+    #[pymodule_export]
+    const HSV: &str = c::HSV;
+    #[pymodule_export]
+    const HWB: &str = c::HWB;
+    #[pymodule_export]
+    const OKLAB: &str = c::OKLAB;
+    #[pymodule_export]
+    const OKLCH: &str = c::OKLCH;
+    #[pymodule_export]
+    const LAB: &str = c::LAB;
+    #[pymodule_export]
+    const LCH: &str = c::LCH;
+    #[pymodule_export]
+    const XYZ: &str = c::XYZ;
+    #[pymodule_export]
+    const RGB: &str = c::RGB;
+    #[pymodule_export]
+    const HSB: &str = c::HSB;
+    #[pymodule_export]
+    const ARROW: &str = c::ARROW;
+    #[pymodule_export]
+    const CROSS: &str = c::CROSS;
+    #[pymodule_export]
+    const HAND: &str = c::HAND;
+    #[pymodule_export]
+    const MOVE: &str = c::MOVE;
+    #[pymodule_export]
+    const TEXT: &str = c::TEXT;
+    #[pymodule_export]
+    const WAIT: &str = c::WAIT;
+    #[pymodule_export]
+    const PBR_NEUTRAL: &str = c::PBR_NEUTRAL;
+    #[pymodule_export]
+    const AGX: &str = c::AGX;
+    #[pymodule_export]
+    const ACES: &str = c::ACES;
+    #[pymodule_export]
+    const TONY_MC_MAPFACE: &str = c::TONY_MC_MAPFACE;
+    #[pymodule_export]
+    const BLENDER_FILMIC: &str = c::BLENDER_FILMIC;
+    #[pymodule_export]
+    const REINHARD: &str = c::REINHARD;
+    #[pymodule_export]
+    const REINHARD_LUMINANCE: &str = c::REINHARD_LUMINANCE;
+    #[pymodule_export]
+    const SOMEWHAT_BORING_DISPLAY_TRANSFORM: &str = c::SOMEWHAT_BORING_DISPLAY_TRANSFORM;
+    #[pymodule_export]
+    const MAP: &str = c::MAP;
+    #[pymodule_export]
+    const COMBINE: &str = c::COMBINE;
+    #[pymodule_export]
+    const MIX: &str = c::MIX;
+    #[pymodule_export]
+    const LOOKUP: &str = c::LOOKUP;
+    #[pymodule_export]
+    const REDUCE: &str = c::REDUCE;
+    #[pymodule_export]
+    const EXTRACT: &str = c::EXTRACT;
+    #[pymodule_export]
+    const PACK: &str = c::PACK;
+    #[pymodule_export]
+    const GENERATE: &str = c::GENERATE;
+    #[pymodule_export]
+    const AFFINE: &str = c::AFFINE;
+    #[pymodule_export]
+    const ABS: &str = c::ABS;
+    #[pymodule_export]
+    const NEGATE: &str = c::NEGATE;
+    #[pymodule_export]
+    const FLOOR: &str = c::FLOOR;
+    #[pymodule_export]
+    const SQRT: &str = c::SQRT;
+    #[pymodule_export]
+    const NORMALIZE: &str = c::NORMALIZE;
+    #[pymodule_export]
+    const LIMIT: &str = c::LIMIT;
+    #[pymodule_export]
+    const GREATER: &str = c::GREATER;
+    #[pymodule_export]
+    const LESS: &str = c::LESS;
+    #[pymodule_export]
+    const GEQ: &str = c::GEQ;
+    #[pymodule_export]
+    const LEQ: &str = c::LEQ;
+    #[pymodule_export]
+    const EQ: &str = c::EQ;
+    #[pymodule_export]
+    const NEQ: &str = c::NEQ;
+    #[pymodule_export]
+    const SUB: &str = c::SUB;
+    #[pymodule_export]
+    const MUL: &str = c::MUL;
+    #[pymodule_export]
+    const DIV: &str = c::DIV;
+    #[pymodule_export]
+    const POW: &str = c::POW;
+    #[pymodule_export]
+    const LENGTH: &str = c::LENGTH;
+    #[pymodule_export]
+    const SUM: &str = c::SUM;
+    #[pymodule_export]
+    const SUMSQ: &str = c::SUMSQ;
+    #[pymodule_export]
+    const MEAN: &str = c::MEAN;
+    #[pymodule_export]
+    const MIN: &str = c::MIN;
+    #[pymodule_export]
+    const MAX: &str = c::MAX;
+    #[pymodule_export]
+    const UNIFORM: &str = c::UNIFORM;
+    #[pymodule_export]
+    const SIGNED: &str = c::SIGNED;
+    #[pymodule_export]
+    const GAUSSIAN: &str = c::GAUSSIAN;
+    #[pymodule_export]
+    const NEIGHBOR: &str = c::NEIGHBOR;
+    #[pymodule_export]
+    const FIND_NEIGHBORS: &str = c::FIND_NEIGHBORS;
+    #[pymodule_export]
+    const COUNT: &str = c::COUNT;
+    #[pymodule_export]
+    const DENSITY: &str = c::DENSITY;
+    #[pymodule_export]
+    const CONSTANT: &str = c::CONSTANT;
+    #[pymodule_export]
+    const SMOOTHSTEP: &str = c::SMOOTHSTEP;
+    #[pymodule_export]
+    const QUADRATIC: &str = c::QUADRATIC;
+    #[pymodule_export]
+    const CUBIC: &str = c::CUBIC;
+    #[pymodule_export]
+    const INVERSE: &str = c::INVERSE;
+    #[pymodule_export]
+    const INVERSE_SQUARE: &str = c::INVERSE_SQUARE;
+    #[pymodule_export]
+    const NOISE: &str = c::NOISE;
+    #[pymodule_export]
+    const TRANSFORM: &str = c::TRANSFORM;
+    #[pymodule_export]
+    const ATTRACT: &str = c::ATTRACT;
+    #[pymodule_export]
+    const DRAG: &str = c::DRAG;
+    #[pymodule_export]
+    const VORTEX: &str = c::VORTEX;
+    #[pymodule_export]
+    const FORCE: &str = c::FORCE;
+    #[pymodule_export]
+    const INTEGRATE: &str = c::INTEGRATE;
+    #[pymodule_export]
+    const AGE: &str = c::AGE;
+    #[pymodule_export]
+    const IMPULSE: &str = c::IMPULSE;
+    #[pymodule_export]
+    const ORIENT: &str = c::ORIENT;
+    #[pymodule_export]
+    const FIELD: &str = c::FIELD;
+    #[pymodule_export]
+    const BOUNDS_SPHERE: &str = c::BOUNDS_SPHERE;
+    #[pymodule_export]
+    const BOUNDS_BOX: &str = c::BOUNDS_BOX;
+    #[pymodule_export]
+    const CLOSE: bool = c::CLOSE;
+    #[pymodule_export]
+    const PI: f32 = c::PI;
+    #[pymodule_export]
+    const TWO_PI: f32 = c::TWO_PI;
+    #[pymodule_export]
+    const HALF_PI: f32 = c::HALF_PI;
+    #[pymodule_export]
+    const QUARTER_PI: f32 = c::QUARTER_PI;
+    #[pymodule_export]
+    const THIRD_PI: f32 = c::THIRD_PI;
+    #[pymodule_export]
+    const TAU: f32 = c::TAU;
+    #[pymodule_export]
+    const DEG_TO_RAD: f32 = c::DEG_TO_RAD;
+    #[pymodule_export]
+    const RAD_TO_DEG: f32 = c::RAD_TO_DEG;
+    #[pymodule_export]
+    const EPSILON: f32 = c::EPSILON;
+    #[pymodule_export]
+    const MAX_FLOAT: f32 = c::MAX_FLOAT;
+    #[pymodule_export]
+    const MIN_FLOAT: f32 = c::MIN_FLOAT;
+    #[pymodule_export]
+    const MAX_INT: i32 = c::MAX_INT;
+    #[pymodule_export]
+    const MIN_INT: i32 = c::MIN_INT;
+    #[pymodule_export]
+    const KEY_A: u32 = c::KEY_A;
+    #[pymodule_export]
+    const KEY_B: u32 = c::KEY_B;
+    #[pymodule_export]
+    const KEY_C: u32 = c::KEY_C;
+    #[pymodule_export]
+    const KEY_D: u32 = c::KEY_D;
+    #[pymodule_export]
+    const KEY_E: u32 = c::KEY_E;
+    #[pymodule_export]
+    const KEY_F: u32 = c::KEY_F;
+    #[pymodule_export]
+    const KEY_G: u32 = c::KEY_G;
+    #[pymodule_export]
+    const KEY_H: u32 = c::KEY_H;
+    #[pymodule_export]
+    const KEY_I: u32 = c::KEY_I;
+    #[pymodule_export]
+    const KEY_J: u32 = c::KEY_J;
+    #[pymodule_export]
+    const KEY_K: u32 = c::KEY_K;
+    #[pymodule_export]
+    const KEY_L: u32 = c::KEY_L;
+    #[pymodule_export]
+    const KEY_M: u32 = c::KEY_M;
+    #[pymodule_export]
+    const KEY_N: u32 = c::KEY_N;
+    #[pymodule_export]
+    const KEY_O: u32 = c::KEY_O;
+    #[pymodule_export]
+    const KEY_P: u32 = c::KEY_P;
+    #[pymodule_export]
+    const KEY_Q: u32 = c::KEY_Q;
+    #[pymodule_export]
+    const KEY_R: u32 = c::KEY_R;
+    #[pymodule_export]
+    const KEY_S: u32 = c::KEY_S;
+    #[pymodule_export]
+    const KEY_T: u32 = c::KEY_T;
+    #[pymodule_export]
+    const KEY_U: u32 = c::KEY_U;
+    #[pymodule_export]
+    const KEY_V: u32 = c::KEY_V;
+    #[pymodule_export]
+    const KEY_W: u32 = c::KEY_W;
+    #[pymodule_export]
+    const KEY_X: u32 = c::KEY_X;
+    #[pymodule_export]
+    const KEY_Y: u32 = c::KEY_Y;
+    #[pymodule_export]
+    const KEY_Z: u32 = c::KEY_Z;
+    #[pymodule_export]
+    const KEY_0: u32 = c::KEY_0;
+    #[pymodule_export]
+    const KEY_1: u32 = c::KEY_1;
+    #[pymodule_export]
+    const KEY_2: u32 = c::KEY_2;
+    #[pymodule_export]
+    const KEY_3: u32 = c::KEY_3;
+    #[pymodule_export]
+    const KEY_4: u32 = c::KEY_4;
+    #[pymodule_export]
+    const KEY_5: u32 = c::KEY_5;
+    #[pymodule_export]
+    const KEY_6: u32 = c::KEY_6;
+    #[pymodule_export]
+    const KEY_7: u32 = c::KEY_7;
+    #[pymodule_export]
+    const KEY_8: u32 = c::KEY_8;
+    #[pymodule_export]
+    const KEY_9: u32 = c::KEY_9;
+    #[pymodule_export]
+    const SPACE: u32 = c::SPACE;
+    #[pymodule_export]
+    const QUOTE: u32 = c::QUOTE;
+    #[pymodule_export]
+    const COMMA: u32 = c::COMMA;
+    #[pymodule_export]
+    const MINUS: u32 = c::MINUS;
+    #[pymodule_export]
+    const PERIOD: u32 = c::PERIOD;
+    #[pymodule_export]
+    const SLASH: u32 = c::SLASH;
+    #[pymodule_export]
+    const SEMICOLON: u32 = c::SEMICOLON;
+    #[pymodule_export]
+    const EQUAL: u32 = c::EQUAL;
+    #[pymodule_export]
+    const BRACKET_LEFT: u32 = c::BRACKET_LEFT;
+    #[pymodule_export]
+    const BACKSLASH: u32 = c::BACKSLASH;
+    #[pymodule_export]
+    const BRACKET_RIGHT: u32 = c::BRACKET_RIGHT;
+    #[pymodule_export]
+    const BACKQUOTE: u32 = c::BACKQUOTE;
+    #[pymodule_export]
+    const ESCAPE: u32 = c::ESCAPE;
+    #[pymodule_export]
+    const ESC: u32 = c::ESC;
+    #[pymodule_export]
+    const ENTER: u32 = c::ENTER;
+    #[pymodule_export]
+    const RETURN: u32 = c::RETURN;
+    #[pymodule_export]
+    const TAB: u32 = c::TAB;
+    #[pymodule_export]
+    const BACKSPACE: u32 = c::BACKSPACE;
+    #[pymodule_export]
+    const INSERT: u32 = c::INSERT;
+    #[pymodule_export]
+    const DELETE: u32 = c::DELETE;
+    #[pymodule_export]
+    const UP_ARROW: u32 = c::UP_ARROW;
+    #[pymodule_export]
+    const DOWN_ARROW: u32 = c::DOWN_ARROW;
+    #[pymodule_export]
+    const LEFT_ARROW: u32 = c::LEFT_ARROW;
+    #[pymodule_export]
+    const RIGHT_ARROW: u32 = c::RIGHT_ARROW;
+    #[pymodule_export]
+    const PAGE_UP: u32 = c::PAGE_UP;
+    #[pymodule_export]
+    const PAGE_DOWN: u32 = c::PAGE_DOWN;
+    #[pymodule_export]
+    const HOME: u32 = c::HOME;
+    #[pymodule_export]
+    const END: u32 = c::END;
+    #[pymodule_export]
+    const CAPS_LOCK: u32 = c::CAPS_LOCK;
+    #[pymodule_export]
+    const SCROLL_LOCK: u32 = c::SCROLL_LOCK;
+    #[pymodule_export]
+    const NUM_LOCK: u32 = c::NUM_LOCK;
+    #[pymodule_export]
+    const PRINT_SCREEN: u32 = c::PRINT_SCREEN;
+    #[pymodule_export]
+    const PAUSE: u32 = c::PAUSE;
+    #[pymodule_export]
+    const CONTEXT_MENU: u32 = c::CONTEXT_MENU;
+    #[pymodule_export]
+    const SHIFT: u32 = c::SHIFT;
+    #[pymodule_export]
+    const CONTROL: u32 = c::CONTROL;
+    #[pymodule_export]
+    const ALT: u32 = c::ALT;
+    #[pymodule_export]
+    const SUPER: u32 = c::SUPER;
+    #[pymodule_export]
+    const SHIFT_LEFT: u32 = c::SHIFT_LEFT;
+    #[pymodule_export]
+    const CONTROL_LEFT: u32 = c::CONTROL_LEFT;
+    #[pymodule_export]
+    const ALT_LEFT: u32 = c::ALT_LEFT;
+    #[pymodule_export]
+    const SUPER_LEFT: u32 = c::SUPER_LEFT;
+    #[pymodule_export]
+    const SHIFT_RIGHT: u32 = c::SHIFT_RIGHT;
+    #[pymodule_export]
+    const CONTROL_RIGHT: u32 = c::CONTROL_RIGHT;
+    #[pymodule_export]
+    const ALT_RIGHT: u32 = c::ALT_RIGHT;
+    #[pymodule_export]
+    const SUPER_RIGHT: u32 = c::SUPER_RIGHT;
+    #[pymodule_export]
+    const F1: u32 = c::F1;
+    #[pymodule_export]
+    const F2: u32 = c::F2;
+    #[pymodule_export]
+    const F3: u32 = c::F3;
+    #[pymodule_export]
+    const F4: u32 = c::F4;
+    #[pymodule_export]
+    const F5: u32 = c::F5;
+    #[pymodule_export]
+    const F6: u32 = c::F6;
+    #[pymodule_export]
+    const F7: u32 = c::F7;
+    #[pymodule_export]
+    const F8: u32 = c::F8;
+    #[pymodule_export]
+    const F9: u32 = c::F9;
+    #[pymodule_export]
+    const F10: u32 = c::F10;
+    #[pymodule_export]
+    const F11: u32 = c::F11;
+    #[pymodule_export]
+    const F12: u32 = c::F12;
+    #[pymodule_export]
+    const F13: u32 = c::F13;
+    #[pymodule_export]
+    const F14: u32 = c::F14;
+    #[pymodule_export]
+    const F15: u32 = c::F15;
+    #[pymodule_export]
+    const F16: u32 = c::F16;
+    #[pymodule_export]
+    const F17: u32 = c::F17;
+    #[pymodule_export]
+    const F18: u32 = c::F18;
+    #[pymodule_export]
+    const F19: u32 = c::F19;
+    #[pymodule_export]
+    const F20: u32 = c::F20;
+    #[pymodule_export]
+    const F21: u32 = c::F21;
+    #[pymodule_export]
+    const F22: u32 = c::F22;
+    #[pymodule_export]
+    const F23: u32 = c::F23;
+    #[pymodule_export]
+    const F24: u32 = c::F24;
+    #[pymodule_export]
+    const F25: u32 = c::F25;
+    #[pymodule_export]
+    const NUMPAD_0: u32 = c::NUMPAD_0;
+    #[pymodule_export]
+    const NUMPAD_1: u32 = c::NUMPAD_1;
+    #[pymodule_export]
+    const NUMPAD_2: u32 = c::NUMPAD_2;
+    #[pymodule_export]
+    const NUMPAD_3: u32 = c::NUMPAD_3;
+    #[pymodule_export]
+    const NUMPAD_4: u32 = c::NUMPAD_4;
+    #[pymodule_export]
+    const NUMPAD_5: u32 = c::NUMPAD_5;
+    #[pymodule_export]
+    const NUMPAD_6: u32 = c::NUMPAD_6;
+    #[pymodule_export]
+    const NUMPAD_7: u32 = c::NUMPAD_7;
+    #[pymodule_export]
+    const NUMPAD_8: u32 = c::NUMPAD_8;
+    #[pymodule_export]
+    const NUMPAD_9: u32 = c::NUMPAD_9;
+    #[pymodule_export]
+    const NUMPAD_DECIMAL: u32 = c::NUMPAD_DECIMAL;
+    #[pymodule_export]
+    const NUMPAD_DIVIDE: u32 = c::NUMPAD_DIVIDE;
+    #[pymodule_export]
+    const NUMPAD_MULTIPLY: u32 = c::NUMPAD_MULTIPLY;
+    #[pymodule_export]
+    const NUMPAD_SUBTRACT: u32 = c::NUMPAD_SUBTRACT;
+    #[pymodule_export]
+    const NUMPAD_ADD: u32 = c::NUMPAD_ADD;
+    #[pymodule_export]
+    const NUMPAD_ENTER: u32 = c::NUMPAD_ENTER;
+    #[pymodule_export]
+    const NUMPAD_EQUAL: u32 = c::NUMPAD_EQUAL;
+    #[pymodule_export]
+    const INVERT: u8 = crate::filter::INVERT_U8;
+    #[pymodule_export]
+    const GRAY: u8 = crate::filter::GRAY_U8;
+    #[pymodule_export]
+    const THRESHOLD: u8 = crate::filter::THRESHOLD_U8;
+    #[pymodule_export]
+    const POSTERIZE: u8 = crate::filter::POSTERIZE_U8;
+    #[pymodule_export]
+    const BLUR: u8 = crate::filter::BLUR_U8;
+    #[pymodule_export]
+    const ERODE: u8 = crate::filter::ERODE_U8;
+    #[pymodule_export]
+    const DILATE: u8 = crate::filter::DILATE_U8;
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    const H264: u8 = crate::video::H264;
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    const HEVC: u8 = crate::video::HEVC;
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    const VP9: u8 = crate::video::VP9;
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    const AV1: u8 = crate::video::AV1;
+    #[pymodule_export]
+    const BLEND: PyBlendMode = PyBlendMode::from_preset(BlendMode::Blend);
+    #[pymodule_export]
+    const ADD: PyBlendMode = PyBlendMode::from_preset(BlendMode::Add);
+    #[pymodule_export]
+    const SUBTRACT: PyBlendMode = PyBlendMode::from_preset(BlendMode::Subtract);
+    #[pymodule_export]
+    const DARKEST: PyBlendMode = PyBlendMode::from_preset(BlendMode::Darkest);
+    #[pymodule_export]
+    const LIGHTEST: PyBlendMode = PyBlendMode::from_preset(BlendMode::Lightest);
+    #[pymodule_export]
+    const DIFFERENCE: PyBlendMode = PyBlendMode::from_preset(BlendMode::Difference);
+    #[pymodule_export]
+    const EXCLUSION: PyBlendMode = PyBlendMode::from_preset(BlendMode::Exclusion);
+    #[pymodule_export]
+    const MULTIPLY: PyBlendMode = PyBlendMode::from_preset(BlendMode::Multiply);
+    #[pymodule_export]
+    const SCREEN: PyBlendMode = PyBlendMode::from_preset(BlendMode::Screen);
+    #[pymodule_export]
+    const REPLACE: PyBlendMode = PyBlendMode::from_preset(BlendMode::Replace);
+    #[pymodule_export]
+    const OPAQUE: PyBlendMode = PyBlendMode::from_preset(BlendMode::Opaque);
+    #[pymodule_export]
+    const PREMULTIPLIED: PyBlendMode = PyBlendMode::from_preset(BlendMode::Premultiplied);
 
     #[pymodule_init]
-    fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    fn init(py: Python<'_>) -> PyResult<()> {
         if processing_render::ci::enabled() {
-            PyModule::import(module.py(), "random")?.call_method1("seed", (0,))?;
+            PyModule::import(py, "random")?.call_method1("seed", (0,))?;
         }
-        super::constants::register(module)
+        Ok(())
+    }
+
+    #[pymodule]
+    mod _dmx {
+        #[pymodule_export]
+        use crate::dmx::ArtNet;
+        #[pymodule_export]
+        use crate::dmx::Dmx;
+        #[pymodule_export]
+        use crate::dmx::Sacn;
     }
 
     #[pymodule]
@@ -629,6 +1259,14 @@ pub mod processing_py {
         use crate::osc::Osc;
         #[pymodule_export]
         use crate::osc::PyOscMessage;
+    }
+
+    #[pymodule]
+    mod _serial {
+        #[pymodule_export]
+        use crate::serial::Serial;
+        #[pymodule_export]
+        use crate::serial::SerialIterator;
     }
 
     #[pymodule]
@@ -746,6 +1384,10 @@ pub mod processing_py {
     #[cfg(feature = "webcam")]
     #[pymodule_export]
     use super::webcam::Webcam;
+
+    #[cfg(feature = "video")]
+    #[pymodule_export]
+    use super::video::{Recorder, Video};
 
     #[pyfunction]
     #[pyo3(pass_module)]
@@ -1069,14 +1711,14 @@ pub mod processing_py {
     #[pyfunction]
     #[pyo3(signature = (x, y=0.0, z=0.0))]
     fn noise(x: f32, y: f32, z: f32) -> f32 {
-        NOISE.with(|n| n.borrow().get(x, y, z))
+        super::NOISE.with(|n| n.borrow().get(x, y, z))
     }
 
     /// `octaves` (default 4) and `falloff` (default 0.5) per octave.
     #[pyfunction]
     #[pyo3(signature = (octaves, falloff=None))]
     fn noise_detail(octaves: i32, falloff: Option<f32>) {
-        NOISE.with(|n| n.borrow_mut().detail(octaves, falloff));
+        super::NOISE.with(|n| n.borrow_mut().detail(octaves, falloff));
     }
 
     /// Any number; equal whole numbers seed alike (`5` and `5.0`).
@@ -1094,7 +1736,7 @@ pub mod processing_py {
                 seed.to_bits()
             }
         };
-        NOISE.with(|n| n.borrow_mut().seed(seed));
+        super::NOISE.with(|n| n.borrow_mut().seed(seed));
         Ok(())
     }
 
@@ -1725,10 +2367,54 @@ pub mod processing_py {
         graphics!(module).draw_box(args)
     }
 
+    /// Loads an OBJ or STL file or URL as a geometry.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (geometry))]
-    fn draw_geometry(module: &Bound<'_, PyModule>, geometry: &Bound<'_, Geometry>) -> PyResult<()> {
-        graphics!(module).draw_geometry(&*geometry.extract::<PyRef<Geometry>>()?)
+    #[pyo3(pass_module)]
+    fn load_model(module: &Bound<'_, PyModule>, path: &str) -> PyResult<Geometry> {
+        ensure_graphics(module)?;
+        let entity = processing_render::model_load(path)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(Geometry { entity })
+    }
+
+    /// Loads an SVG file or URL; its `geometry()` is the drawing, by element id if one is given.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn load_svg(module: &Bound<'_, PyModule>, path: &str) -> PyResult<super::svg::Svg> {
+        ensure_graphics(module)?;
+        super::svg::Svg::load(path)
+    }
+
+    /// Stores the drawing that follows in a geometry, a new one unless one is given.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (geometry=None))]
+    fn begin_geometry(
+        module: &Bound<'_, PyModule>,
+        geometry: Option<&Bound<'_, Geometry>>,
+    ) -> PyResult<()> {
+        let geometry = geometry.map(|geometry| geometry.clone().unbind());
+        graphics!(module).begin_geometry(module.py(), geometry)
+    }
+
+    /// Ends the recording and returns the geometry that holds it.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn end_geometry(module: &Bound<'_, PyModule>) -> PyResult<Py<Geometry>> {
+        graphics!(module).end_geometry(module.py())
+    }
+
+    /// Draws a geometry, at a position if one is given, stretched to a width and height if given.
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (geometry, x=None, y=None, w=None, h=None))]
+    fn draw_geometry(
+        module: &Bound<'_, PyModule>,
+        geometry: &Bound<'_, Geometry>,
+        x: Option<f32>,
+        y: Option<f32>,
+        w: Option<f32>,
+        h: Option<f32>,
+    ) -> PyResult<()> {
+        graphics!(module).draw_geometry(&*geometry.extract::<PyRef<Geometry>>()?, x, y, w, h)
     }
 
     #[pyfunction]
@@ -1753,63 +2439,70 @@ pub mod processing_py {
     #[pyfunction]
     #[pyo3(pass_module)]
     fn red(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::red(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn green(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::green(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn blue(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::blue(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn alpha(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::alpha(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn hue(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::hue(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn saturation(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::saturation(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
     #[pyfunction]
     #[pyo3(pass_module)]
     fn brightness(module: &Bound<'_, PyModule>, color: super::color::ColorLike) -> PyResult<f32> {
+        let mode = current_color_mode(module)?;
         Ok(super::color::brightness(
-            color.into_color()?,
-            &current_color_mode(module)?,
+            color.into_color(module.py(), &mode)?,
+            &mode,
         ))
     }
 
@@ -1822,7 +2515,9 @@ pub mod processing_py {
         amount: f32,
     ) -> PyResult<super::color::PyColor> {
         let mode = current_color_mode(module)?;
-        Ok(super::color::lerp_color(from.into_color()?, to.into_color()?, amount, &mode).into())
+        let py = module.py();
+        let (from, to) = (from.into_color(py, &mode)?, to.into_color(py, &mode)?);
+        Ok(super::color::lerp_color(from, to, amount, &mode).into())
     }
 
     #[pyfunction(name = "color")]
@@ -2147,11 +2842,25 @@ pub mod processing_py {
         Compute::create(shader)
     }
 
-    /// Creates a GPU storage buffer, empty (`size` bytes) or from initial `data`.
+    /// Creates a GPU storage buffer: `count` elements of a type (`create_buffer(Vec3, 100)`),
+    /// initial `data`, or `size` raw bytes.
     #[pyfunction]
-    #[pyo3(signature = (size=None, data=None))]
-    fn create_buffer(size: Option<u64>, data: Option<&Bound<'_, PyAny>>) -> PyResult<Buffer> {
-        Buffer::create(size, data)
+    #[pyo3(signature = (element=None, count=None, *, size=None, data=None))]
+    fn create_buffer(
+        element: Option<&Bound<'_, PyAny>>,
+        count: Option<u64>,
+        size: Option<u64>,
+        data: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Buffer> {
+        match (element, count) {
+            (Some(element), Some(count)) if size.is_none() && data.is_none() => {
+                Buffer::create_of(element, count)
+            }
+            (None, None) => Buffer::create(size, data),
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
+                "create_buffer takes an element type and a count, or size=, or data=",
+            )),
+        }
     }
 
     /// Creates a mesh builder (Processing `createShape`-style).
@@ -3115,6 +3824,55 @@ pub mod processing_py {
     #[pyo3(pass_module)]
     fn draw_tetrahedron(module: &Bound<'_, PyModule>, radius: f32) -> PyResult<()> {
         graphics!(module).draw_tetrahedron(radius)
+    }
+
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    fn create_video(path: &str) -> PyResult<video::Video> {
+        video::Video::new(path)
+    }
+
+    /// Opens a video file that frames are added to with `add_frame()`.
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    #[pyo3(signature = (path, *, fps=None, codec=video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
+    fn create_recorder(
+        path: &str,
+        fps: Option<f64>,
+        codec: u8,
+        hardware: Option<bool>,
+        crf: Option<u8>,
+        bitrate: Option<u64>,
+        realtime: bool,
+    ) -> PyResult<video::Recorder> {
+        let settings = video::record_settings(fps, codec, hardware, crf, bitrate, realtime)?;
+        video::Recorder::create(path, settings)
+    }
+
+    /// Records the canvas to a video file, one frame per `draw()`, with sketch time stepped to match.
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    #[pyo3(pass_module, signature = (path, *, fps=None, codec=video::H264, hardware=None, crf=None, bitrate=None, realtime=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn begin_record(
+        module: &Bound<'_, PyModule>,
+        path: &str,
+        fps: Option<f64>,
+        codec: u8,
+        hardware: Option<bool>,
+        crf: Option<u8>,
+        bitrate: Option<u64>,
+        realtime: bool,
+    ) -> PyResult<()> {
+        graphics!(module).begin_record(path, fps, codec, hardware, crf, bitrate, realtime)
+    }
+
+    /// Finishes the recording and returns the number of frames in the file.
+    #[cfg(feature = "video")]
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn end_record(module: &Bound<'_, PyModule>) -> PyResult<u64> {
+        graphics!(module).end_record()
     }
 
     #[cfg(feature = "webcam")]

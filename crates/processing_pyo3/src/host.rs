@@ -43,6 +43,7 @@ pub struct SketchContext {
     loop_state: LoopState,
     last_globals: HashMap<&'static str, Py<PyAny>>,
     event_state: EventState,
+    serial_ports: Vec<Py<pyo3::types::PyWeakrefReference>>,
     noise: processing_core::noise::Noise,
     frame_count: u32,
     frame_timing: processing_render::time::FrameTiming,
@@ -56,6 +57,7 @@ pub(crate) fn context_new() -> SketchContext {
         loop_state: LoopState::default(),
         last_globals: HashMap::new(),
         event_state: EventState::default(),
+        serial_ports: Vec::new(),
         noise: new_noise(),
         frame_count: 0,
         frame_timing: Default::default(),
@@ -85,6 +87,7 @@ pub(crate) fn context_enter(module: &Bound<'_, PyModule>, ctx: &mut SketchContex
     LOOP_STATE.with(|s| s.set(ctx.loop_state));
     LAST_GLOBALS.with(|c| *c.borrow_mut() = std::mem::take(&mut ctx.last_globals));
     EVENT_STATE.with(|s| s.set(ctx.event_state));
+    crate::serial::PORTS.with_borrow_mut(|ports| std::mem::swap(ports, &mut ctx.serial_ports));
     NOISE.with(|n| std::mem::swap(&mut *n.borrow_mut(), &mut ctx.noise));
     // The app may not exist yet (first sketch, before `size()`).
     let _ = set_frame_count(ctx.frame_count);
@@ -102,6 +105,7 @@ pub(crate) fn context_exit(module: &Bound<'_, PyModule>, ctx: &mut SketchContext
     ctx.loop_state = LOOP_STATE.with(|s| s.replace(LoopState::default()));
     ctx.last_globals = LAST_GLOBALS.with(|c| std::mem::take(&mut *c.borrow_mut()));
     ctx.event_state = EVENT_STATE.with(|s| s.replace(EventState::default()));
+    crate::serial::PORTS.with_borrow_mut(|ports| std::mem::swap(ports, &mut ctx.serial_ports));
     NOISE.with(|n| std::mem::swap(&mut *n.borrow_mut(), &mut ctx.noise));
     ctx.frame_count = frame_count().unwrap_or(ctx.frame_count);
     ctx.frame_timing = processing_render::frame_timing().unwrap_or(ctx.frame_timing);

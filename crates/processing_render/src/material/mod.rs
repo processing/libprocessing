@@ -96,7 +96,7 @@ pub fn create_pbr(
 
 pub fn set_property(
     In((entity, name, value)): In<(Entity, String, ShaderValue)>,
-    mut material_handles: Query<(&MaterialHandle, &mut crate::access::ShaderBindings)>,
+    mut material_handles: Query<(&mut MaterialHandle, &mut crate::access::ShaderBindings)>,
     images: Query<&crate::image::Image>,
     mut extended_materials: ResMut<Assets<ExtendedMaterial<StandardMaterial, ProcessingMaterial>>>,
     mut particles_materials: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
@@ -114,9 +114,10 @@ pub fn set_property(
         _ => None,
     };
 
-    let (untyped, mut tracked) = material_handles
+    let (mut untyped, mut tracked) = material_handles
         .get_mut(entity)
         .map_err(|_| ProcessingError::MaterialNotFound)?;
+    untyped.set_changed();
 
     if let Ok(handle) = untyped
         .0
@@ -169,15 +170,16 @@ enum MaterialMut<'a> {
 
 fn edit_material(
     entity: Entity,
-    material_handles: &Query<&MaterialHandle>,
+    material_handles: &mut Query<&mut MaterialHandle>,
     pbr: &mut Assets<PbrMaterial>,
     particles: &mut Assets<crate::particles::material::ParticlesMaterial>,
     custom: &mut Assets<custom::CustomMaterial>,
     f: impl FnOnce(MaterialMut) -> error::Result<()>,
 ) -> error::Result<()> {
-    let untyped = material_handles
-        .get(entity)
+    let mut untyped = material_handles
+        .get_mut(entity)
         .map_err(|_| ProcessingError::MaterialNotFound)?;
+    untyped.set_changed();
     if let Ok(handle) = untyped.0.clone().try_typed::<PbrMaterial>() {
         let mat = pbr
             .get_mut(&handle)
@@ -232,14 +234,14 @@ pub(crate) fn apply_pbr_variant(material: &mut PbrMaterial, key: custom::Variant
 /// Discards a material's fragments with alpha below `cutoff`; `None` keeps them all.
 pub fn set_mask(
     In((entity, cutoff)): In<(Entity, Option<f32>)>,
-    material_handles: Query<&MaterialHandle>,
+    mut material_handles: Query<&mut MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
     edit_material(
         entity,
-        &material_handles,
+        &mut material_handles,
         &mut pbr,
         &mut particles,
         &mut custom,
@@ -259,14 +261,14 @@ pub fn set_mask(
 
 pub fn set_double_sided(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&MaterialHandle>,
+    mut material_handles: Query<&mut MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
     edit_material(
         entity,
-        &material_handles,
+        &mut material_handles,
         &mut pbr,
         &mut particles,
         &mut custom,
@@ -283,14 +285,14 @@ pub fn set_double_sided(
 
 pub fn set_unlit(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&MaterialHandle>,
+    mut material_handles: Query<&mut MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
     edit_material(
         entity,
-        &material_handles,
+        &mut material_handles,
         &mut pbr,
         &mut particles,
         &mut custom,
@@ -313,14 +315,14 @@ pub fn set_unlit(
 
 pub fn set_depth_write(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&MaterialHandle>,
+    mut material_handles: Query<&mut MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
     edit_material(
         entity,
-        &material_handles,
+        &mut material_handles,
         &mut pbr,
         &mut particles,
         &mut custom,
@@ -342,14 +344,14 @@ pub fn set_depth_write(
 
 pub fn set_depth_test(
     In((entity, value)): In<(Entity, bool)>,
-    material_handles: Query<&MaterialHandle>,
+    mut material_handles: Query<&mut MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
 ) -> error::Result<()> {
     edit_material(
         entity,
-        &material_handles,
+        &mut material_handles,
         &mut pbr,
         &mut particles,
         &mut custom,
@@ -372,7 +374,7 @@ pub fn set_depth_test(
 /// How a material combines with what is behind it; `None` follows the current blend mode.
 pub fn set_blend_mode(
     In((entity, blend)): In<(Entity, Option<Blend>)>,
-    material_handles: Query<&MaterialHandle>,
+    mut material_handles: Query<&mut MaterialHandle>,
     mut pbr: ResMut<Assets<PbrMaterial>>,
     mut particles: ResMut<Assets<crate::particles::material::ParticlesMaterial>>,
     mut custom: ResMut<Assets<custom::CustomMaterial>>,
@@ -383,7 +385,7 @@ pub fn set_blend_mode(
     };
     edit_material(
         entity,
-        &material_handles,
+        &mut material_handles,
         &mut pbr,
         &mut particles,
         &mut custom,
@@ -570,6 +572,33 @@ mod tests {
         material.base.alpha_mode = blended_alpha_mode(blend_state, false);
         material.base.alpha_cutoff = Some(0.5);
         material
+    }
+
+    #[test]
+    fn an_edit_marks_the_material_changed() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.init_resource::<Assets<PbrMaterial>>();
+        world.init_resource::<Assets<crate::particles::material::ParticlesMaterial>>();
+        world.init_resource::<Assets<custom::CustomMaterial>>();
+        let entity = world.run_system_once(create_pbr).unwrap();
+        let edited = |world: &World| {
+            world
+                .entity(entity)
+                .get_ref::<MaterialHandle>()
+                .unwrap()
+                .last_changed()
+        };
+        let created = edited(&world);
+        // a flush between them, as far as ticks go
+        world.increment_change_tick();
+
+        world
+            .run_system_once_with(set_double_sided, (entity, true))
+            .unwrap()
+            .unwrap();
+        assert_ne!(edited(&world), created);
     }
 
     #[test]

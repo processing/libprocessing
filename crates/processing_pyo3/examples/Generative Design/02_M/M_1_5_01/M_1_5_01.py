@@ -53,7 +53,7 @@ def setup():
     cursor(CROSS)
     grid_resolution_x = round(width / tile_size)
     grid_resolution_y = round(height / tile_size)
-    arrow = load_shape("data/arrow.svg")  # GAP: load_shape() (SVG) is missing
+    arrow = load_svg("data/arrow.svg").geometry()
 
 
 def draw():
@@ -95,7 +95,8 @@ def draw():
             stroke(0.0)
             stroke_weight(0.75)
             rotate(angle)
-            shape(arrow, 0, 0, tile_size * 0.75, tile_size * 0.75)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(arrow, 0, 0, tile_size * 0.75, tile_size * 0.75)
             pop_matrix()
 
     print("octaves: " + str(octaves) + " falloff: " + str(falloff) + " noiseXRange: 0-" + str(noise_x_range) + " noiseYRange: 0-" + str(noise_y_range))

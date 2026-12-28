@@ -68,10 +68,10 @@ debug_mode = False
 def setup():
     global font, grid_resolution_x, grid_resolution_y
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     # size(600, 600)
     cursor(CROSS)
-    font = create_font("sans-serif")  # GAP: create_font() raises "Font not found" for the generic family "sans-serif"
+    font = create_font("sans-serif")
     text_font(font)
     text_size(8)
     text_align(CENTER, CENTER)
@@ -85,24 +85,24 @@ def setup():
 
     # load svg modules
     for i in range(16):
-        modules_a.append(load_shape("data/A_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_b.append(load_shape("data/B_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_c.append(load_shape("data/C_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_d.append(load_shape("data/D_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_e.append(load_shape("data/E_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_f.append(load_shape("data/F_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_g.append(load_shape("data/J_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
-        modules_h.append(load_shape("data/K_" + str(i).zfill(2) + ".svg"))  # GAP: load_shape() (SVG) is missing
+        modules_a.append(load_svg("data/A_" + str(i).zfill(2) + ".svg").geometry())
+        modules_b.append(load_svg("data/B_" + str(i).zfill(2) + ".svg").geometry())
+        modules_c.append(load_svg("data/C_" + str(i).zfill(2) + ".svg").geometry())
+        modules_d.append(load_svg("data/D_" + str(i).zfill(2) + ".svg").geometry())
+        modules_e.append(load_svg("data/E_" + str(i).zfill(2) + ".svg").geometry())
+        modules_f.append(load_svg("data/F_" + str(i).zfill(2) + ".svg").geometry())
+        modules_g.append(load_svg("data/J_" + str(i).zfill(2) + ".svg").geometry())
+        modules_h.append(load_svg("data/K_" + str(i).zfill(2) + ".svg").geometry())
 
         # disable Style
-        modules_a[i].disable_style()  # GAP: Shape.disable_style()
-        modules_b[i].disable_style()  # GAP: Shape.disable_style()
-        modules_c[i].disable_style()  # GAP: Shape.disable_style()
-        modules_d[i].disable_style()  # GAP: Shape.disable_style()
-        modules_e[i].disable_style()  # GAP: Shape.disable_style()
-        modules_f[i].disable_style()  # GAP: Shape.disable_style()
-        modules_g[i].disable_style()  # GAP: Shape.disable_style()
-        modules_h[i].disable_style()  # GAP: Shape.disable_style()
+        modules_a[i].clear_colors()
+        modules_b[i].clear_colors()
+        modules_c[i].clear_colors()
+        modules_d[i].clear_colors()
+        modules_e[i].clear_colors()
+        modules_f[i].clear_colors()
+        modules_g[i].clear_colors()
+        modules_h[i].clear_colors()
 
 
 def draw():
@@ -167,7 +167,6 @@ def draw_moduls():
     if random_mode:
         active_moduls_set = modules[int(random(len(modules)))]
 
-    shape_mode(CENTER)  # GAP: shape_mode()
     for grid_y in range(1, grid_resolution_y - 1):
         for grid_x in range(1, grid_resolution_x - 1):
             # use only active tiles
@@ -208,21 +207,21 @@ def draw_moduls():
 
                 # decimal_result is the also the index for the shape array
                 if current_tile == "A":
-                    shape(modules_a[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_a[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "B":
-                    shape(modules_b[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_b[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "C":
-                    shape(modules_c[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_c[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "D":
-                    shape(modules_d[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_d[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "E":
-                    shape(modules_e[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_e[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "F":
-                    shape(modules_f[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_f[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "G":
-                    shape(modules_g[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_g[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "H":
-                    shape(modules_h[decimal_result], pos_x, pos_y, tile_size, tile_size)  # GAP: shape(s, x, y, w, h)
+                    draw_geometry(modules_h[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
 
                 if debug_mode:
                     fill(1.0)

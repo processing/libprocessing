@@ -4,12 +4,14 @@ use processing::prelude::*;
 use pyo3::{
     exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
-    types::{PyBytes, PyList, PySlice, PySliceIndices},
+    types::{PyBytes, PyFloat, PyInt, PyList, PySlice, PyType, slice::PySliceIndices},
 };
 
 use shader_value::ShaderValue;
 
+use crate::color::PyColor;
 use crate::material::py_to_shader_value;
+use crate::math::{PyVec2, PyVec3, PyVec4};
 use crate::shader::Shader;
 
 #[pyclass(unsendable)]
@@ -54,6 +56,37 @@ impl Buffer {
         Ok(Self {
             entity,
             element_type,
+            borrowed: false,
+        })
+    }
+
+    /// `count` zeroed elements of a type: `float`, `int`, `Vec2`, `Vec3`, `Vec4` or `Color`.
+    pub(crate) fn create_of(element: &Bound<'_, PyAny>, count: u64) -> PyResult<Self> {
+        let py = element.py();
+        let is = |kind: Bound<'_, PyType>| element.is(&kind);
+        let template = if is(py.get_type::<PyFloat>()) {
+            ShaderValue::Float(0.0)
+        } else if is(py.get_type::<PyInt>()) {
+            ShaderValue::Int(0)
+        } else if is(py.get_type::<PyVec2>()) {
+            ShaderValue::Float2([0.0; 2])
+        } else if is(py.get_type::<PyVec3>()) {
+            ShaderValue::Float3([0.0; 3])
+        } else if is(py.get_type::<PyVec4>()) || is(py.get_type::<PyColor>()) {
+            ShaderValue::Float4([0.0; 4])
+        } else {
+            return Err(PyTypeError::new_err(
+                "a buffer holds float, int, Vec2, Vec3, Vec4 or Color elements",
+            ));
+        };
+        let layout = layout_of(&template)
+            .ok_or_else(|| PyTypeError::new_err("unsupported element type for buffer"))?;
+        let entity =
+            buffer_create_with_elements(layout, vec![0; (count * layout.size as u64) as usize])
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+        Ok(Self {
+            entity,
+            element_type: Some(template),
             borrowed: false,
         })
     }
@@ -181,9 +214,13 @@ impl Buffer {
         let (bytes, element_type) = shader_values_to_bytes(values)?;
         // a typed buffer also takes its elements as flat components
         if self.element_type.is_none()
-            && let Some(element_type) = &element_type
+            && let Some(element_type) = element_type
+            && let Some(layout) = layout_of(&element_type)
         {
-            self.check_element_type(element_type)?;
+            buffer_write_elements(self.entity, layout, bytes)
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+            self.element_type = Some(element_type);
+            return Ok(());
         }
         buffer_write(self.entity, bytes).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
@@ -350,11 +387,21 @@ fn shader_value_to_py<'py>(py: Python<'py>, sv: &ShaderValue) -> PyResult<Bound<
 #[pyclass(unsendable)]
 pub struct Compute {
     pub(crate) entity: Entity,
+    /// the geometry it reads on every run, kept alive with it
+    source: Option<Py<crate::graphics::Geometry>>,
 }
 
 impl Compute {
     pub(crate) fn from_entity(entity: Entity) -> Self {
-        Self { entity }
+        Self {
+            entity,
+            source: None,
+        }
+    }
+
+    pub(crate) fn reading(mut self, geometry: Py<crate::graphics::Geometry>) -> Self {
+        self.source = Some(geometry);
+        self
     }
 }
 
@@ -362,7 +409,7 @@ impl Compute {
     pub(crate) fn create(shader: &Shader) -> PyResult<Self> {
         let entity =
             compute_create(shader.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Self { entity })
+        Ok(Self::from_entity(entity))
     }
 }
 

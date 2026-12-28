@@ -11,7 +11,9 @@ import builtins as _builtins
 import sys as _sys
 from . import processing_py as _native
 
+_sys.modules[f"{__name__}._dmx"] = _native._dmx
 _sys.modules[f"{__name__}._osc"] = _native._osc
+_sys.modules[f"{__name__}._serial"] = _native._serial
 
 _color = getattr(_native, "color", None)
 if _color is not None:
@@ -53,6 +55,11 @@ _DYNAMIC_TIME_ATTRS = (
     "elapsed_time",
 )
 
+_DYNAMIC_DISPLAY_ATTRS = (
+    "display_width",
+    "display_height",
+)
+
 _DEFAULT_GRAPHICS_VALUES = {
     "width": 100,
     "height": 100,
@@ -75,11 +82,7 @@ _DEFAULT_GRAPHICS_VALUES = {
     "window_y": 0,
 }
 
-_DYNAMIC = (
-    _DYNAMIC_GRAPHICS_ATTRS
-    + _DYNAMIC_TIME_ATTRS
-    + ("display_width", "display_height")
-)
+_DYNAMIC = _DYNAMIC_GRAPHICS_ATTRS + _DYNAMIC_TIME_ATTRS + _DYNAMIC_DISPLAY_ATTRS
 
 
 def _get_graphics():
@@ -100,7 +103,7 @@ def __getattr__(name):
             return fn()
         except RuntimeError:
             return 0 if name == "frame_count" else 0.0
-    if name in ("display_width", "display_height"):
+    if name in _DYNAMIC_DISPLAY_ATTRS:
         try:
             mon = getattr(_native, "primary_monitor", lambda: None)()
         except RuntimeError:

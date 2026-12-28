@@ -1,4 +1,4 @@
-use pyo3_introspection::model::{Argument, Arguments, Expr, Function, Module};
+use pyo3_introspection::model::{Argument, Arguments, Attribute, Class, Expr, Function, Module};
 use pyo3_introspection::{introspect_cdylib, module_stub_files};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -67,6 +67,78 @@ fn inject_swizzles(module: &mut Module) {
     }
 }
 
+fn python_tuple(source: &str, name: &str) -> Vec<String> {
+    let start = source
+        .find(&format!("\n{name} = ("))
+        .unwrap_or_else(|| panic!("{name} not found in __init__.py"));
+    let body = &source[start..];
+    body[..body.find(')').unwrap()]
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(String::from)
+        .collect()
+}
+
+fn class<'a>(module: &'a Module, name: &str) -> &'a Class {
+    module
+        .classes
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("class {name} not found"))
+}
+
+fn property<'a>(class: &'a Class, name: &str) -> &'a Function {
+    class
+        .methods
+        .iter()
+        .find(|m| {
+            m.name == name
+                && m.decorators.contains(&Expr::Name {
+                    id: "property".into(),
+                })
+        })
+        .unwrap_or_else(|| panic!("property {}.{name} not found", class.name))
+}
+
+fn function<'a>(module: &'a Module, name: &str) -> &'a Function {
+    module
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("function {name} not found"))
+}
+
+fn global(name: String, source: &Function) -> Attribute {
+    Attribute {
+        name,
+        value: None,
+        annotation: source.returns.clone(),
+        docstring: source.docstring.clone(),
+    }
+}
+
+fn inject_dynamic_globals(module: &mut Module, init_py: &Path) {
+    let source = fs::read_to_string(init_py).unwrap();
+    let graphics = class(module, "Graphics");
+    let monitor = class(module, "Monitor");
+    let mut globals = Vec::new();
+    for name in python_tuple(&source, "_DYNAMIC_GRAPHICS_ATTRS") {
+        let getter = property(graphics, &name);
+        globals.push(global(name, getter));
+    }
+    for name in python_tuple(&source, "_DYNAMIC_TIME_ATTRS") {
+        let getter = function(module, &format!("_dyn_{name}"));
+        globals.push(global(name, getter));
+    }
+    for name in python_tuple(&source, "_DYNAMIC_DISPLAY_ATTRS") {
+        let getter = property(monitor, name.strip_prefix("display_").unwrap());
+        globals.push(global(name, getter));
+    }
+    module.attributes.extend(globals);
+    module.attributes.sort_by(|l, r| l.name.cmp(&r.name));
+}
+
 fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -109,40 +181,15 @@ fn main() {
     let mut module =
         introspect_cdylib(&cdylib_path, "processing_py").expect("Failed to introspect cdylib");
 
-    module.incomplete = false;
-    inject_swizzles(&mut module);
-
-    let mut stubs = module_stub_files(&module);
-
-    // join in extras
-
-    let extras_dir = workspace_root()
-        .join("crates")
-        .join("processing_pyo3")
-        .join("stubs");
-    if extras_dir.is_dir() {
-        for entry in fs::read_dir(&extras_dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("pyi") {
-                continue;
-            }
-            let filename = path.file_name().unwrap().to_owned();
-            let extra = fs::read_to_string(&path).unwrap();
-            let target = stubs.entry(PathBuf::from(&filename)).or_default();
-            if !target.is_empty() && !target.ends_with('\n') {
-                target.push('\n');
-            }
-            target.push('\n');
-            target.push_str(&extra);
-            eprintln!("Appended extras: {}", path.display());
-        }
-    }
-
     let output_dir = workspace_root()
         .join("crates")
         .join("processing_pyo3")
         .join("processing_py");
+
+    inject_swizzles(&mut module);
+    inject_dynamic_globals(&mut module, &output_dir.join("__init__.py"));
+
+    let stubs = module_stub_files(&module);
 
     for (filename, content) in &stubs {
         let out_path = output_dir.join(filename);

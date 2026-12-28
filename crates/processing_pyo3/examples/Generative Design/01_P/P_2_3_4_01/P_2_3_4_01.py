@@ -47,13 +47,13 @@ line_module = None
 def setup():
     global x, y, line_module
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
     x = mouse_x
     y = mouse_y
     cursor(CROSS)
 
-    line_module = load_shape("data/01.svg")  # GAP: load_shape() (SVG) is missing
+    line_module = load_svg("data/01.svg").geometry()
 
     # # load an image in background
     # img = load_image(select_input("select a background image"))
@@ -71,7 +71,8 @@ def draw():
             push_matrix()
             translate(mouse_x, mouse_y)
             rotate(angle + PI)
-            shape(line_module, 0, 0, d, module_size)  # GAP: shape(s, x, y, w, h)
+            fill(255)
+            draw_geometry(line_module, 0, 0, d, module_size)
             pop_matrix()
 
             x = x + cos(angle) * step_size
@@ -93,23 +94,23 @@ def key_released():
 
     # load svg for line module
     if key == "1":
-        line_module = load_shape("data/01.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/01.svg").geometry()
     if key == "2":
-        line_module = load_shape("data/02.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/02.svg").geometry()
     if key == "3":
-        line_module = load_shape("data/03.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/03.svg").geometry()
     if key == "4":
-        line_module = load_shape("data/04.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/04.svg").geometry()
     if key == "5":
-        line_module = load_shape("data/05.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/05.svg").geometry()
     if key == "6":
-        line_module = load_shape("data/06.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/06.svg").geometry()
     if key == "7":
-        line_module = load_shape("data/07.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/07.svg").geometry()
     if key == "8":
-        line_module = load_shape("data/08.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/08.svg").geometry()
     if key == "9":
-        line_module = load_shape("data/09.svg")  # GAP: load_shape() (SVG) is missing
+        line_module = load_svg("data/09.svg").geometry()
 
 
 def key_pressed():

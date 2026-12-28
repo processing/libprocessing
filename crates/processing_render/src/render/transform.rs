@@ -75,6 +75,12 @@ impl TransformStack {
             DrawCommand::Scale(v) => self.apply(Affine3A::from_scale(v)),
             DrawCommand::ShearX { angle } => self.apply(shear_x(angle)),
             DrawCommand::ShearY { angle } => self.apply(shear_y(angle)),
+            // a geometry is recorded in its own space
+            DrawCommand::BeginGeometry(_) => {
+                self.push();
+                self.reset();
+            }
+            DrawCommand::EndGeometry => self.pop(),
             _ => return false,
         }
         true
@@ -107,6 +113,20 @@ mod tests {
 
     fn approx_eq(a: f32, b: f32) -> bool {
         (a - b).abs() < EPSILON
+    }
+
+    #[test]
+    fn a_geometry_recording_has_its_own_space() {
+        use super::super::command::DrawCommand;
+        use bevy::prelude::Entity;
+
+        let mut stack = TransformStack::new();
+        stack.apply_command(&DrawCommand::Translate(Vec3::new(100.0, 0.0, 0.0)));
+        stack.apply_command(&DrawCommand::BeginGeometry(Entity::PLACEHOLDER));
+        stack.apply_command(&DrawCommand::Translate(Vec3::new(5.0, 0.0, 0.0)));
+        assert!(approx_eq(stack.transform_point(Vec3::ZERO).x, 5.0));
+        stack.apply_command(&DrawCommand::EndGeometry);
+        assert!(approx_eq(stack.transform_point(Vec3::ZERO).x, 100.0));
     }
 
     #[test]

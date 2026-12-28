@@ -21,6 +21,9 @@ wgpu = "30"
 naga = { workspace = true }
 wesl = { workspace = true }
 lyon = "1.0"
+usvg = { version = "0.51", default-features = false }
+tobj = { version = "4", default-features = false }
+stl_io = "0.11"
 parley = { version = "0.7", features = ["system"] }
 # dlopen fontconfig at runtime instead of linking it, so Linux wheels stay manylinux-compliant
 fontique = { version = "0.7", features = ["fontconfig-dlopen"] }

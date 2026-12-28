@@ -34,6 +34,16 @@ rendering texture that the camera draws to (`ViewTarget`), which is not typicall
 For consistency, all image functions should accept a graphics object, although its internal image representation is 
 not guaranteed to be the same as a user-created image.
 
+A color is given as a `Color`, a hex string, a vector, one to four numbers, or a tuple or list of those numbers. Until
+`color_mode()` sets a range, a whole number is on the 8-bit scale (0 to 255, or degrees and percent for hue, saturation
+and brightness) and a fractional number is the stored value, 0 to 1, so `fill(255, 0, 0)` and `fill(1.0, 0.0, 0.0)` are
+the same red. Fractional values above 1 are kept as brighter than white.
+
+`color_mode(RGB, 255)` sets a range, and every number is then on it, whole or fractional, as in Processing:
+`fill(255.0, 0.0, 0.0)` is red and `fill(1.0, 0.0, 0.0)` is nearly black. Three ranges leave the alpha range as it was.
+`color_mode(RGB)` with no range goes back to the first rule. `red()`, `hue()` and the other readers answer on the
+same ranges. Languages without separate whole numbers, such as C and JavaScript, use the fractional rule.
+
 `depth_test(False)` draws the shapes that follow over everything already drawn, whatever is in front of them, and
 `depth_write(False)` lets shapes drawn later cover them; Processing's `hint()` names for both work too. Neither is
 saved by `push()`. Changing either one renders what was drawn so far, so shapes are drawn in the order of the calls
@@ -148,3 +158,9 @@ Particle attributes are typed buffers. `position`, `velocity`, `scale` and `norm
 A buffer of raw bytes is bound as it is, and the shader's declaration decides how its bytes are read. Vertex data
 bound from a geometry is raw and tightly packed, so a shader declares a geometry's positions as `array<f32>` and reads
 three floats per vertex.
+
+### DMX
+
+Import `ArtNet` or `Sacn` from `processing_py.dmx`. Each output holds one universe.
+Set channels 1–512 to values 0–255 with `lights[channel] = value` or `lights.write(start, values)`.
+Call `lights.send()` each frame to transmit. `clear()` zeros the buffer and `stop()` closes the output.

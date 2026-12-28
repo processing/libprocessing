@@ -46,8 +46,18 @@ pub enum ProcessingError {
     UnknownShaderProperty(String),
     #[error("GLTF load error: {0}")]
     GltfLoadError(String),
+    #[error("SVG load error: {0}")]
+    SvgLoadError(String),
+    #[error("Model load error: {0}")]
+    ModelLoadError(String),
     #[error("Webcam not connected")]
     WebcamNotConnected,
+    #[error("Video not loaded")]
+    VideoNotLoaded,
+    #[error("Video failed to load: {0}")]
+    VideoLoadError(String),
+    #[error("Video recording: {0}")]
+    VideoRecordError(String),
     #[error("Shader compilation error: {0}")]
     ShaderCompilationError(String),
     #[error("Shader not found")]
@@ -60,6 +70,14 @@ pub enum ProcessingError {
     MidiInputNotConnected,
     #[error("MIDI connection failed: {0}")]
     MidiConnectionFailed(String),
+    #[error("DMX output not found")]
+    DmxNotFound,
+    #[error("DMX channel {0} with {1} values exceeds channels 1–512")]
+    DmxChannelRange(u16, usize),
+    #[error("Could not open DMX output: {0}")]
+    DmxOpenFailed(String),
+    #[error("Could not send DMX: {0}")]
+    DmxSendFailed(String),
     #[error("Could not listen for OSC on port {0}: {1}")]
     OscListenFailed(u16, String),
     #[error("OSC endpoint not found")]
@@ -70,6 +88,22 @@ pub enum ProcessingError {
     OscInvalidAddress(String),
     #[error("OSC send failed: {0}")]
     OscSendFailed(String),
+    #[error("Serial port not found")]
+    SerialNotFound,
+    #[error("Could not list serial ports: {0}")]
+    SerialList(String),
+    #[error("Could not open serial port {0:?}: {1}")]
+    SerialOpen(String, String),
+    #[error("Serial worker failed: {0}")]
+    SerialWorker(std::io::Error),
+    #[error("Serial port disconnected")]
+    SerialDisconnected,
+    #[error("Serial write queue is full")]
+    SerialWriteQueueFull,
+    #[error("Serial writes are limited to {0} bytes")]
+    SerialWriteTooLarge(usize),
+    #[error("serial destination needs {0} bytes")]
+    SerialBufferTooSmall(usize),
     #[error("CUDA error: {0}")]
     CudaError(String),
     #[error("Compute shader not found")]

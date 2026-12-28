@@ -62,7 +62,7 @@ def setup():
     global text_typed, center_x, center_y, font
     global shape_space, shape_space2, shape_period, shape_comma
     global shape_questionmark, shape_exclamationmark, shape_return
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 inside setup(), so the window cannot be created
+    size(display_width, display_height)
     # make window resizable
     window_resizable(True)
 
@@ -83,13 +83,13 @@ def setup():
     font = load_font("data/miso-bold.ttf")
     # font = create_font("Arial")
 
-    shape_space = load_shape("data/space.svg")  # GAP: load_shape() (SVG) is missing
-    shape_space2 = load_shape("data/space2.svg")  # GAP: load_shape() (SVG) is missing
-    shape_period = load_shape("data/period.svg")  # GAP: load_shape() (SVG) is missing
-    shape_comma = load_shape("data/comma.svg")  # GAP: load_shape() (SVG) is missing
-    shape_exclamationmark = load_shape("data/exclamationmark.svg")  # GAP: load_shape() (SVG) is missing
-    shape_questionmark = load_shape("data/questionmark.svg")  # GAP: load_shape() (SVG) is missing
-    shape_return = load_shape("data/return.svg")  # GAP: load_shape() (SVG) is missing
+    shape_space = load_svg("data/space.svg").geometry()
+    shape_space2 = load_svg("data/space2.svg").geometry()
+    shape_period = load_svg("data/period.svg").geometry()
+    shape_comma = load_svg("data/comma.svg").geometry()
+    shape_exclamationmark = load_svg("data/exclamationmark.svg").geometry()
+    shape_questionmark = load_svg("data/questionmark.svg").geometry()
+    shape_return = load_svg("data/return.svg").geometry()
 
     cursor(HAND)
 
@@ -116,42 +116,43 @@ def draw():
         text_size(font_size)
         letter = text_typed[i]
         letter_width = text_width(letter)
+        fill(255)
 
         # ------ letter rule table ------
         if letter == " ":  # space
             # 50% left, 50% right
             dir = floor(random(0, 2))
             if dir == 0:
-                shape(shape_space, 0, 0)  # GAP: shape(s, x, y)
+                draw_geometry(shape_space, 0, 0)
                 translate(1.9, 0)
                 rotate(PI / 4)
             if dir == 1:
-                shape(shape_space2, 0, 0)  # GAP: shape(s, x, y)
+                draw_geometry(shape_space2, 0, 0)
                 translate(13, -5)
                 rotate(-PI / 4)
 
         elif letter == ",":
-            shape(shape_comma, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_comma, 0, 0)
             translate(34, 15)
             rotate(PI / 4)
 
         elif letter == ".":
-            shape(shape_period, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_period, 0, 0)
             translate(56, -54)
             rotate(-PI / 2)
 
         elif letter == "!":
-            shape(shape_exclamationmark, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_exclamationmark, 0, 0)
             translate(42, -17.4)
             rotate(-PI / 4)
 
         elif letter == "?":
-            shape(shape_questionmark, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_questionmark, 0, 0)
             translate(42, -18)
             rotate(-PI / 4)
 
         elif letter == "\n":  # return
-            shape(shape_return, 0, 0)  # GAP: shape(s, x, y)
+            draw_geometry(shape_return, 0, 0)
             translate(0, 10)
             rotate(PI)
 

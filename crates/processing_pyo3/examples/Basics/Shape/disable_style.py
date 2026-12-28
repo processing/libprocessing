@@ -2,21 +2,25 @@
 # by George Brower.
 #
 # Shapes are loaded with style information that tells them how
-# to draw (e.g. color, stroke weight). The disable_style()
-# method of Shape turns off this information so functions like
-# stroke() and fill() change the SVGs color. The enable_style()
-# method turns the file's original styles back on.
+# to draw (e.g. color, stroke weight). The clear_colors()
+# method of Geometry removes the colors so that fill() and
+# stroke() change the SVGs color. The colors cannot be turned back on,
+# so the file is read into two geometries: one keeps its styles.
 from processing_py import *
 
 bot = None
+plain_bot = None
 
 
 def setup():
-    global bot
+    global bot, plain_bot
     size(640, 360)
     # The file "bot1.svg" must be in the data folder
     # of the current sketch to load successfully
-    bot = load_shape("data/bot1.svg")  # GAP: load_shape() (SVG) is missing
+    doc = load_svg("data/bot1.svg")
+    bot = doc.geometry()
+    plain_bot = doc.geometry()
+    plain_bot.clear_colors()  # Ignore the colors in the SVG
     no_loop()
 
 
@@ -24,14 +28,13 @@ def draw():
     background(0.4)
 
     # Draw left bot
-    bot.disable_style()  # GAP: Shape.disable_style(); ignore the colors in the SVG
     fill(0.0, 0.4, 0.6)  # Set the SVG fill to blue
-    stroke(1.0)  # Set the SVG stroke to white
-    shape(bot, 20, 25, 300, 300)  # GAP: shape(s, x, y, w, h)
+    stroke(255)  # Set the SVG stroke to white
+    draw_geometry(plain_bot, 20, 25, 300, 300)
 
     # Draw right bot
-    bot.enable_style()  # GAP: Shape.enable_style()
-    shape(bot, 320, 25, 300, 300)
+    fill(255)  # Show the SVG's own colors
+    draw_geometry(bot, 320, 25, 300, 300)
 
 
 run()
