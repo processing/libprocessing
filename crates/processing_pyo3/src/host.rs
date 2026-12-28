@@ -40,6 +40,7 @@ fn bytes_of(data: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
 pub struct SketchContext {
     graphics: Option<Py<PyAny>>,
     windows: Option<Py<PyAny>>,
+    model: Option<Py<PyAny>>,
     loop_state: LoopState,
     last_globals: HashMap<&'static str, Py<PyAny>>,
     event_state: EventState,
@@ -54,6 +55,7 @@ pub(crate) fn context_new() -> SketchContext {
     SketchContext {
         graphics: None,
         windows: None,
+        model: None,
         loop_state: LoopState::default(),
         last_globals: HashMap::new(),
         event_state: EventState::default(),
@@ -84,6 +86,10 @@ pub(crate) fn context_enter(module: &Bound<'_, PyModule>, ctx: &mut SketchContex
         ctx.graphics.take().unwrap_or_else(|| py.None()),
     )?;
     module.setattr("_windows", ctx.windows.take().unwrap_or_else(|| py.None()))?;
+    module.setattr(
+        crate::model::ATTR,
+        ctx.model.take().unwrap_or_else(|| py.None()),
+    )?;
     LOOP_STATE.with(|s| s.set(ctx.loop_state));
     LAST_GLOBALS.with(|c| *c.borrow_mut() = std::mem::take(&mut ctx.last_globals));
     EVENT_STATE.with(|s| s.set(ctx.event_state));
@@ -102,6 +108,7 @@ pub(crate) fn context_exit(module: &Bound<'_, PyModule>, ctx: &mut SketchContext
     }
     ctx.graphics = take_attr(module, "_graphics")?;
     ctx.windows = take_attr(module, "_windows")?;
+    ctx.model = take_attr(module, crate::model::ATTR)?;
     ctx.loop_state = LOOP_STATE.with(|s| s.replace(LoopState::default()));
     ctx.last_globals = LAST_GLOBALS.with(|c| std::mem::take(&mut *c.borrow_mut()));
     ctx.event_state = EVENT_STATE.with(|s| s.replace(EventState::default()));

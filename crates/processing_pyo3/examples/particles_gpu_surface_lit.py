@@ -14,10 +14,7 @@ def setup():
     window_title("GPU surface — color + normals generated on the GPU")
     mode_3d()
 
-    p = create_particles(
-        NX * NY,
-        attributes=[Attribute.position(), Attribute.color(), Attribute.normal()],
-    )
+    p = create_particles(NX * NY)
     idx = p.index_buffer((NX - 1) * (NY - 1) * 6)
     gen = create_compute(load_shader("shaders/gen_colored_surface.wesl"))
     gen.set(indices=idx)

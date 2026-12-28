@@ -16,15 +16,12 @@ def setup():
     sphere = Geometry.sphere(0.08, 8, 6)
 
     capacity = 2000
-    p = create_particles(
-        capacity,
-        attributes=[Attribute.position(), Attribute.color()],
-    )
+    p = create_particles(capacity)
 
-    pos_buf = p.buffer("position")
+    pos_buf = p.buffer(POSITION)
     pos_buf.write([1.0e6] * (capacity * 3))
 
-    color_buf = p.buffer("color")
+    color_buf = p.buffer(COLOR)
     mat = create_material(unlit=True, albedo=color_buf)
 
 

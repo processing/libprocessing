@@ -22,6 +22,7 @@ mod input;
 pub(crate) mod material;
 pub(crate) mod math;
 mod midi;
+mod model;
 mod monitor;
 mod osc;
 pub(crate) mod particles;
@@ -282,6 +283,7 @@ fn no_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
 
 /// Calls the sketch's `name` callback, with an event if it takes a parameter
 /// (`def mouse_pressed(e)`), as py5 and Processing's `mousePressed(MouseEvent)` do.
+/// In a sketch with a model, the model comes first.
 fn call_event_callback(
     module: &Bound<'_, PyModule>,
     locals: &Bound<'_, PyAny>,
@@ -292,6 +294,9 @@ fn call_event_callback(
         return Ok(());
     };
     if !cb.is_callable() {
+        return Ok(());
+    }
+    if model::event(module, &cb, || event(module))? {
         return Ok(());
     }
     let inspect = PyModule::import(module.py(), "inspect")?;
@@ -325,7 +330,7 @@ fn dispatch_event_callbacks(
     let err =
         |e: processing::prelude::error::ProcessingError| PyRuntimeError::new_err(format!("{e}"));
 
-    serial::dispatch(locals)?;
+    serial::dispatch(module, locals)?;
 
     let update_events = |f: &dyn Fn(&mut EventState)| {
         EVENT_STATE.with(|s| {
@@ -928,6 +933,24 @@ pub mod processing_py {
     const BOUNDS_SPHERE: &str = c::BOUNDS_SPHERE;
     #[pymodule_export]
     const BOUNDS_BOX: &str = c::BOUNDS_BOX;
+    #[pymodule_export]
+    const SCATTER_SURFACE: &str = c::SCATTER_SURFACE;
+    #[pymodule_export]
+    const SCATTER_VOLUME: &str = c::SCATTER_VOLUME;
+    #[pymodule_export]
+    const POSITION: &str = c::POSITION;
+    #[pymodule_export]
+    const VELOCITY: &str = c::VELOCITY;
+    #[pymodule_export]
+    const COLOR: &str = c::COLOR;
+    #[pymodule_export]
+    const UV: &str = c::UV;
+    #[pymodule_export]
+    const ROTATION: &str = c::ROTATION;
+    #[pymodule_export]
+    const SCALE: &str = c::SCALE;
+    #[pymodule_export]
+    const LIFE: &str = c::LIFE;
     #[pymodule_export]
     const CLOSE: bool = c::CLOSE;
     #[pymodule_export]
@@ -1611,6 +1634,16 @@ pub mod processing_py {
         ensure_graphics(module)
     }
 
+    /// Runs the sketch's `setup()` and keeps the model it returns for later frames.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn _host_setup(module: &Bound<'_, PyModule>, ns: &Bound<'_, PyAny>) -> PyResult<()> {
+        match ns.get_item("setup") {
+            Ok(setup) => model::setup(module, &setup, ns.get_item("draw").ok().as_ref()),
+            Err(_) => model::clear(module),
+        }
+    }
+
     #[pyfunction]
     #[pyo3(pass_module, signature = (ns, force=false))]
     fn _host_frame(
@@ -1638,10 +1671,11 @@ pub mod processing_py {
             wg.bind(py).borrow().begin_draw()?;
         }
         sync_globals(module, ns)?;
-        let draw_result = match ns.get_item("draw") {
-            Ok(draw) if draw.is_callable() => draw.call0().map(|_| ()),
-            _ => Ok(()),
-        };
+        let draw_result = model::frame(
+            module,
+            ns.get_item("update").ok().as_ref(),
+            ns.get_item("draw").ok().as_ref(),
+        );
         // Finish the frame even when draw() raised
         for wg in &windows {
             wg.bind(py).borrow().end_draw()?;
@@ -1673,6 +1707,19 @@ pub mod processing_py {
     fn no_loop() -> PyResult<()> {
         update_loop_state(|s| s.looping = false);
         Ok(())
+    }
+
+    /// The write counts of the object with this id and everything it reads from.
+    #[pyfunction]
+    fn _changes(id: u64) -> PyResult<Vec<(u64, u64)>> {
+        let entity = bevy::prelude::Entity::try_from_bits(id).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!("{id} is not an object id"))
+        })?;
+        Ok(processing_render::changes(entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?
+            .into_iter()
+            .map(|(entity, count)| (entity.to_bits(), count))
+            .collect())
     }
 
     /// The built-in WESL packages as `{package: {relative path: source}}`.
@@ -2040,7 +2087,7 @@ pub mod processing_py {
             }
 
             if let Some(ref setup) = setup_fn {
-                setup.call0()?;
+                model::setup(module, setup, draw_fn.as_ref())?;
             }
             if exit_requested() {
                 return Ok(());
@@ -2121,7 +2168,8 @@ pub mod processing_py {
                             if let Some(mut graphics) = get_graphics_mut(module)? {
                                 graphics.surface.close_added_windows()?;
                             }
-                            if let Err(e) = setup.call0() {
+                            let draw = globals.get_item("draw").ok();
+                            if let Err(e) = model::setup(module, &setup, draw.as_ref()) {
                                 report_live_error(py, e)?;
                             }
                         }
@@ -2180,7 +2228,8 @@ pub mod processing_py {
                     wg.bind(py).borrow().begin_draw()?;
                 }
                 sync_globals(module, &globals)?;
-                let drawn = draw_fn_ref.call0();
+                let update = locals.get_item("update").ok();
+                let drawn = model::frame(module, update.as_ref(), Some(&*draw_fn_ref));
                 for wg in &windows {
                     wg.bind(py).borrow().end_draw()?;
                 }
@@ -2213,6 +2262,9 @@ pub mod processing_py {
                 }
             })
         });
+
+        // the model's objects are released while the app they belong to exists
+        model::clear(module)?;
 
         // tear down the app while the thread-local is still alive; the eager
         // TLS destructor aborts inside a Bevy resource drop

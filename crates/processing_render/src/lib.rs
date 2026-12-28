@@ -44,8 +44,8 @@ pub use particles::{
     BOUNDS_CLAMP, BOUNDS_REFLECT, BOUNDS_SOFT, BOUNDS_WRAP, COMBINE_ADD, COMBINE_DIV, COMBINE_MAX,
     COMBINE_MIN, COMBINE_MUL, COMBINE_POW, COMBINE_SUB, FALLOFF_CONST, FALLOFF_CUBIC,
     FALLOFF_INVERSE, FALLOFF_INVERSE_SQUARE, FALLOFF_LINEAR, FALLOFF_QUADRATIC, FALLOFF_SMOOTHSTEP,
-    particles_apply, particles_attribute_add, particles_attributes, particles_buffer,
-    particles_capacity, particles_connectivity_indirect, particles_create,
+    ScatterKind, geometry_bounds, particles_apply, particles_attribute_add, particles_attributes,
+    particles_buffer, particles_capacity, particles_connectivity_indirect, particles_create,
     particles_create_from_geometry, particles_destroy, particles_emit, particles_emit_gpu,
     particles_ensure_attribute, particles_gather, particles_kernel_age,
     particles_kernel_attr_combine, particles_kernel_attr_linear, particles_kernel_attr_lookup1d,
@@ -54,8 +54,8 @@ pub use particles::{
     particles_kernel_drag, particles_kernel_field, particles_kernel_force,
     particles_kernel_impulse, particles_kernel_integrate, particles_kernel_noise,
     particles_kernel_orient, particles_kernel_transform, particles_kernel_vortex,
-    particles_reset_indices, particles_scatter_create, particles_scatter_volume_create,
-    particles_set_connectivity, prefix_sum_u32,
+    particles_reset_indices, particles_scatter_create, particles_scatter_kernel,
+    particles_scatter_volume_create, particles_set_connectivity, prefix_sum_u32,
 };
 
 use bevy::{
@@ -448,6 +448,12 @@ pub fn surface_close(surface_entity: Entity) -> error::Result<()> {
 /// How many times a graphics has been drawn or written to; it changes when its picture may have.
 pub fn graphics_changes(graphics_entity: Entity) -> error::Result<u64> {
     app_mut(|app| graphics::changes(app, graphics_entity))
+}
+
+/// How many times an object and everything it reads from may have been written. The list differs
+/// from an earlier one when the object's contents may have changed.
+pub fn changes(entity: Entity) -> error::Result<Vec<(Entity, u64)>> {
+    app_mut(|app| Ok(access::changes(app.world(), entity)))
 }
 
 /// Update window size when resized.
@@ -2096,6 +2102,7 @@ pub fn geometry_normal(entity: Entity, normal: Vec3) -> error::Result<()> {
 pub fn geometry_color(entity: Entity, color: Color) -> error::Result<()> {
     app_mut(|app| {
         access::close_users(app, entity)?;
+        access::wrote(app.world_mut(), entity);
         geometry::color(app.world_mut(), entity, color)
     })
 }
@@ -3532,6 +3539,7 @@ pub fn shader_set(
                 .run_system_cached_with(material::set_property, property)
                 .unwrap()?;
         }
+        access::wrote(app.world_mut(), entity);
         access::dependencies_changed(app.world_mut());
         Ok(())
     })
@@ -3543,6 +3551,24 @@ pub fn compute_set(
     value: shader_value::ShaderValue,
 ) -> error::Result<()> {
     shader_set(entity, name, value)
+}
+
+/// Makes a compute's current parameter values the ones `compute_reset` restores.
+pub fn compute_keep_defaults(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(compute::keep_defaults, entity)
+            .unwrap()
+    })
+}
+
+/// Restores the parameter values kept by `compute_keep_defaults`.
+pub fn compute_reset(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(compute::reset, entity)
+            .unwrap()
+    })
 }
 
 pub fn compute_dispatch(entity: Entity, x: u32, y: u32, z: u32) -> error::Result<()> {

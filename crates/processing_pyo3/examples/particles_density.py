@@ -17,15 +17,8 @@ def setup():
     window_title(f"Neighbour density — {N:,}")
     mode_3d()
 
-    p = create_particles(
-        N,
-        attributes=[
-            Attribute.position(),
-            Attribute.color(),
-            Attribute("density", AttributeFormat.Float),
-        ],
-    )
-    p.buffer("position").write([[uniform(-BOX, BOX) for _ in range(3)] for _ in range(N)])
+    p = create_particles(N)
+    p.buffer(POSITION).write([[uniform(-BOX, BOX) for _ in range(3)] for _ in range(N)])
 
     cells = int(2.0 * BOX / RADIUS) + 2
     g = p.create_grid(min=[-BOX, -BOX, -BOX], cell_size=RADIUS, dims=[cells, cells, cells])

@@ -1549,6 +1549,9 @@ pub fn invalidate_pixels(app: &mut App, entity: Entity) {
     if let Some(mut graphics) = app.world_mut().get_mut::<Graphics>(entity) {
         graphics.pixels = None;
         graphics.dirty = None;
+        if let Some(mut buffer) = app.world_mut().get_mut::<CommandBuffer>(entity) {
+            buffer.changes += 1;
+        }
         mark_unpublished(app.world_mut(), entity);
     }
 }

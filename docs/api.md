@@ -175,12 +175,83 @@ type: `array<f32>`, `array<vec2<f32>>`, `array<vec3<f32>>` or `array<vec4<f32>>`
 array. Reads and writes through the API use tightly packed elements, 12 bytes for a `vec3<f32>`, and the library adds
 and removes the spacing. Binding a typed buffer to an array declared with a different element type is an error.
 
-Particle attributes are typed buffers. `position`, `velocity`, `scale` and `normal` are `vec3<f32>`, `rotation` and
+Particle attributes are typed buffers, created the first time a sketch uses them. The built-in names have constants, as
+in `p.buffer(POSITION)`. `position`, `velocity`, `scale` and `normal` are `vec3<f32>`, `rotation` and
 `color` are `vec4<f32>`, and `uv` is `vec2<f32>`.
 
 A buffer of raw bytes is bound as it is, and the shader's declaration decides how its bytes are read. Vertex data
 bound from a geometry is raw and tightly packed, so a shader declares a geometry's positions as `array<f32>` and reads
 three floats per vertex.
+
+### Particle kernels
+
+`emit` makes new particles and `apply` changes the ones that exist. Both take a constant for a built-in kernel or a
+compute for your own, and the kernel's parameters by name. A built-in kernel starts from its default parameters on each
+call.
+
+```python
+p.emit(250, SCATTER_VOLUME, geometry=duck, seed=frame_count)
+p.apply(NOISE, scale=0.25, strength=0.02)
+p.apply(BOUNDS_BOX, geometry=duck)
+```
+
+`SCATTER_SURFACE` and `SCATTER_VOLUME` place particles on or inside a geometry. The library prepares the geometry the
+first time and again after it changes.
+
+### Sketch model
+
+In Python, a sketch can keep its state in one object instead of globals. The value `setup()` returns is the sketch's
+model. Each frame then runs `update(model)`, if the sketch has one, and `draw(model)`.
+
+```python
+class Ball:
+    x = 0.0
+    speed = 3.0
+
+def setup():
+    size(400, 400)
+    return Ball()
+
+def update(ball):
+    ball.x = (ball.x + ball.speed) % width
+
+def draw(ball):
+    background(20)
+    circle(ball.x, height / 2, 40)
+
+def mouse_pressed(ball):
+    ball.speed = -ball.speed
+```
+
+- `update` can change the model in place, or return a new one that replaces it. Returning nothing keeps the current one.
+- Event callbacks take the model first and then the event, as in `key_pressed(model, event)`. They can also return a new
+  model.
+- `update` runs once before each `draw`, so `no_loop()` pauses both.
+- With hot reload, the model survives an edit. Editing `setup()` makes a new one.
+- When `setup()` returns nothing, the sketch uses globals, and a function named `update` isn't called.
+
+### Lazy functions
+
+In Python, `@lazy` marks a function that runs only when something it uses has changed. Otherwise the call returns the last
+result. Use it for base textures, geometry and other slow steps that change now and then.
+
+```python
+@lazy
+def softened(source, radius):
+    g = create_graphics(width, height)
+    g.begin_draw()
+    g.image(source, 0, 0)
+    g.filter(BLUR, radius)
+    g.end_draw()
+    return g
+```
+
+- The function uses its arguments and the globals it reads, including through the sketch's own functions.
+- An image, `Graphics`, buffer, geometry, material or particle system has changed once it has been written to.
+- Changing the result afterwards doesn't run the function again.
+- `random()` doesn't make the function run again. Reading the clock, a webcam or a video makes it run every time.
+- If it uses something that can't be compared, it runs every time and warns once.
+- It can't draw on the window. Draw into a `Graphics` and return it.
 
 ### DMX
 

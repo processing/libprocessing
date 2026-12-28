@@ -387,21 +387,11 @@ fn shader_value_to_py<'py>(py: Python<'py>, sv: &ShaderValue) -> PyResult<Bound<
 #[pyclass(unsendable)]
 pub struct Compute {
     pub(crate) entity: Entity,
-    /// the geometry it reads on every run, kept alive with it
-    source: Option<Py<crate::graphics::Geometry>>,
 }
 
 impl Compute {
     pub(crate) fn from_entity(entity: Entity) -> Self {
-        Self {
-            entity,
-            source: None,
-        }
-    }
-
-    pub(crate) fn reading(mut self, geometry: Py<crate::graphics::Geometry>) -> Self {
-        self.source = Some(geometry);
-        self
+        Self { entity }
     }
 }
 

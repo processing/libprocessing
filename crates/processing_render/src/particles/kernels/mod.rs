@@ -198,18 +198,14 @@ pub fn particles_kernel_bounds_box() -> error::Result<Entity> {
 }
 
 pub fn particles_kernel_bounds_geometry(geometry_entity: Entity) -> error::Result<Entity> {
-    let (aabb_min, aabb_max) = app_mut(|app| {
-        app.world_mut()
-            .run_system_cached_with(extract_geometry_aabb, geometry_entity)
-            .unwrap()
-    })?;
+    let (aabb_min, aabb_max) = super::geometry_bounds(geometry_entity)?;
     let entity = particles_kernel_bounds_box()?;
     compute_set(entity, "aabb_min", ShaderValue::Float3(aabb_min))?;
     compute_set(entity, "aabb_max", ShaderValue::Float3(aabb_max))?;
     Ok(entity)
 }
 
-fn extract_geometry_aabb(
+pub(crate) fn extract_geometry_aabb(
     In(geom_entity): In<Entity>,
     geometries: Query<&Geometry>,
     meshes: Res<Assets<Mesh>>,

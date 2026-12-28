@@ -23,14 +23,7 @@ def setup():
     window_title(f"Neighbour density — {N:,}")
     mode_3d()
 
-    p = create_particles(
-        N,
-        attributes=[
-            Attribute.position(),
-            Attribute.color(),
-            Attribute("density", AttributeFormat.Float),
-        ],
-    )
+    p = create_particles(N)
 
     positions = []
     for _ in range(N):
@@ -38,7 +31,7 @@ def setup():
         y = uniform(-HALF_Y, HALF_Y)
         z = uniform(-HALF_Z, HALF_Z)
         positions.append([x, y, z])
-    p.buffer("position").write(positions)
+    p.buffer(POSITION).write(positions)
 
     cells_x = int(2.0 * HALF_X / SEARCH) + 2
     cells_y = int(2.0 * HALF_Y / SEARCH) + 2

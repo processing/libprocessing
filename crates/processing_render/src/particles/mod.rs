@@ -39,8 +39,8 @@ pub use neighbors::{
 pub use reduce::{REDUCE_OP_MAX, REDUCE_OP_MIN, REDUCE_OP_SUM, reduce};
 pub use scan::prefix_sum_u32;
 pub use scatter::{
-    particles_scatter_create, particles_scatter_volume_create, prepare_scatter_source,
-    prepare_scatter_volume_source,
+    ScatterKind, geometry_bounds, particles_scatter_create, particles_scatter_kernel,
+    particles_scatter_volume_create, prepare_scatter_source, prepare_scatter_volume_source,
 };
 pub use sort::bitonic_sort_by_key;
 

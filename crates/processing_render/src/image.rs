@@ -224,6 +224,7 @@ pub struct LinkedImageTarget(Entity);
 
 #[derive(Component)]
 #[component(on_insert = access::own_image, on_discard = access::disown_image)]
+#[require(access::Writes)]
 pub struct Image {
     pub handle: Handle<bevy::image::Image>,
     readback_buffer: Buffer,
@@ -626,14 +627,22 @@ pub(crate) struct Finishing<'w, 's> {
     assets: ResMut<'w, Assets<bevy::image::Image>>,
     device: Res<'w, RenderDevice>,
     sources: ResMut<'w, RecentSources>,
-    loading: Query<'w, 's, (&'static Loading, &'static mut Image)>,
+    loading: Query<
+        'w,
+        's,
+        (
+            &'static Loading,
+            &'static mut Image,
+            &'static mut access::Writes,
+        ),
+    >,
     commands: Commands<'w, 's>,
 }
 
 impl Finishing<'_, '_> {
     /// Whether the load finished, completing it if the source is ready.
     fn finish(&mut self, entity: Entity) -> ProcessingResult<bool> {
-        let Ok((Loading(source, format), _)) = self.loading.get(entity) else {
+        let Ok((Loading(source, format), ..)) = self.loading.get(entity) else {
             return Ok(true);
         };
         let (source, format) = (source.clone(), *format);
@@ -670,7 +679,7 @@ impl Finishing<'_, '_> {
             texture_format,
             "Image Readback Buffer",
         )?;
-        let (_, mut image) = self
+        let (_, mut image, mut writes) = self
             .loading
             .get_mut(entity)
             .map_err(|_| ProcessingError::ImageNotFound)?;
@@ -682,6 +691,7 @@ impl Finishing<'_, '_> {
         image.size = size;
         image.translucent = translucent;
         image.coherence = coherence;
+        writes.0 += 1;
         self.sources.0.push(source);
         self.commands.entity(entity).remove::<Loading>();
         Ok(())

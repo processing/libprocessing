@@ -16,7 +16,7 @@ fn err(e: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(e.to_string())
 }
 
-pub fn dispatch(locals: &Bound<'_, PyAny>) -> PyResult<()> {
+pub fn dispatch(module: &Bound<'_, PyModule>, locals: &Bound<'_, PyAny>) -> PyResult<()> {
     let Ok(callback) = locals.get_item("serial_event") else {
         return Ok(());
     };
@@ -35,7 +35,9 @@ pub fn dispatch(locals: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Some(entity) = entity
             && serial_take_ready(entity).map_err(err)?
         {
-            callback.call1((port,))?;
+            if !crate::model::event(module, &callback, || Ok(port.clone().unbind()))? {
+                callback.call1((port,))?;
+            }
         }
     }
     Ok(())

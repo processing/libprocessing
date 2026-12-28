@@ -34,11 +34,9 @@ def setup():
     window_title(f"Lissajous — all points connected — {N:,} pts")
     mode_3d()
 
-    p = create_particles(N, attributes=[Attribute.position(), Attribute.color()])
+    p = create_particles(N)
     # One line = 2 vertices; up to N*MAX_LINKS lines.
-    edges = create_particles(
-        N * MAX_LINKS * 2, attributes=[Attribute.position(), Attribute.color()]
-    )
+    edges = create_particles(N * MAX_LINKS * 2)
     idx = edges.index_buffer(N * MAX_LINKS * 2)  # link fills indices + the dynamic count
 
     cells = int((2.0 * SCALE + 2.0) / CONNECTION_RADIUS) + 1
@@ -61,11 +59,11 @@ def draw():
     curve.set(count=N, time=t, fx=FX, fy=FY, fz=FZ, loops=1.0, scale=SCALE, hue_mix=HUE_MIX)
     p.apply(curve)
 
-    grid.build(p.buffer("position"))
+    grid.build(p.buffer(POSITION))
     edges.reset_indices()
     link.set(
-        edge_pos=edges.buffer("position"),
-        edge_col=edges.buffer("color"),
+        edge_pos=edges.buffer(POSITION),
+        edge_col=edges.buffer(COLOR),
         indices=idx,
         draw_args=edges.draw_args(),
         connection_radius=CONNECTION_RADIUS,

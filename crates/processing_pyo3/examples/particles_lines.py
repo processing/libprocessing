@@ -22,11 +22,8 @@ def setup():
     window_title(f"Particle lines — {N:,}-point torus knot")
     mode_3d()
 
-    p = create_particles(
-        N,
-        attributes=[Attribute.position()],
-    )
-    p.buffer("position").write([list(knot(i / N * tau, 0.0)) for i in range(N)])
+    p = create_particles(N)
+    p.buffer(POSITION).write([list(knot(i / N * tau, 0.0)) for i in range(N)])
 
 
 def draw():
@@ -34,7 +31,7 @@ def draw():
 
     phase = elapsed_time * 0.4
     positions = [list(knot(i / N * tau, phase)) for i in range(N)]
-    p.buffer("position").write(positions)
+    p.buffer(POSITION).write(positions)
 
     t = elapsed_time * 0.12
     r = SCALE * 4.5

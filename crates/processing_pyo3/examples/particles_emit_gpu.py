@@ -26,22 +26,9 @@ def setup():
 
     particle = Geometry.sphere(0.12, 8, 6)
 
-    # Attributes a compute shader binds must exist when its bind group is built,
-    # so declare them (all built-in here). `velocity`/`age` are built-ins now, so
-    # no custom `Attribute(...)` is needed.
-    p = create_particles(
-        CAPACITY,
-        attributes=[
-            Attribute.position(),
-            Attribute.velocity(),
-            Attribute.color(),
-            Attribute.scale(),
-            Attribute.age(),
-            Attribute.life(),
-        ],
-    )
+    p = create_particles(CAPACITY)
 
-    mat = create_material(albedo=p.buffer("color"))
+    mat = create_material(albedo=p.buffer(COLOR))
 
     spawn = create_compute(load_shader("shaders/particles_emit_gpu_spawn.wesl"))
     motion = create_compute(load_shader("shaders/particles_emit_gpu_motion.wesl"))
@@ -60,11 +47,9 @@ def draw():
     t = elapsed_time
     sx = math.cos(t) * 0.4
     sz = math.sin(t) * 0.4
-    spawn.set(pos=[sx, -7.0, sz, 0.0], speed=[SPEED, 0.0, 0.0, 0.0])
-    p.emit_gpu(BURST, spawn)
+    p.emit(BURST, spawn, pos=[sx, -7.0, sz, 0.0], speed=[SPEED, 0.0, 0.0, 0.0])
 
-    motion.set(dt=DT, ttl=TTL, gravity=GRAVITY)
-    p.apply(motion)
+    p.apply(motion, dt=DT, ttl=TTL, gravity=GRAVITY)
 
 
 run()

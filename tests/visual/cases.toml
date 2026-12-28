@@ -396,3 +396,15 @@ frame = 2
 name = "py_texture_formats"
 python = "Demos/Tests/texture_formats.py"
 frame = 3
+
+[[case]]
+name = "py_lazy_textures"
+python = "lazy_textures.py"
+
+[[case]]
+name = "py_lazy_particles"
+python = "lazy_particles.py"
+
+[[case]]
+name = "py_sketch_model"
+python = "sketch_model.py"
