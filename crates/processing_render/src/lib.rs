@@ -1425,8 +1425,12 @@ pub fn image_create(
 
 /// Load an image from disk.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> {
-    let input = (path.to_string(), extension.map(str::to_string));
+pub fn image_load(
+    path: &str,
+    extension: Option<&str>,
+    format: Option<TextureFormat>,
+) -> error::Result<Entity> {
+    let input = (path.to_string(), extension.map(str::to_string), format);
     app_mut(|app| {
         app.world_mut()
             .run_system_cached_with(image::load, input)
@@ -1435,8 +1439,12 @@ pub fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> 
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn image_load(path: &str, extension: Option<&str>) -> error::Result<Entity> {
-    let entity = image_request(path, extension)?;
+pub async fn image_load(
+    path: &str,
+    extension: Option<&str>,
+    format: Option<TextureFormat>,
+) -> error::Result<Entity> {
+    let entity = image_request(path, extension, format)?;
 
     // poll until loaded, yielding to event loop
     while app_mut(|app| image::load_status(app.world(), entity))? == image::LoadStatus::Loading {
@@ -1463,8 +1471,13 @@ pub async fn image_load(path: &str, extension: Option<&str>) -> error::Result<En
 }
 
 /// Start loading an image and return it at once; its size is 0 until the file is read.
-pub fn image_request(path: &str, extension: Option<&str>) -> error::Result<Entity> {
-    let input = (path.to_string(), extension.map(str::to_string));
+/// `format` stores it in a format other than its file's.
+pub fn image_request(
+    path: &str,
+    extension: Option<&str>,
+    format: Option<TextureFormat>,
+) -> error::Result<Entity> {
+    let input = (path.to_string(), extension.map(str::to_string), format);
     app_mut(|app| {
         app.world_mut()
             .run_system_cached_with(image::request, input)
@@ -1538,6 +1551,28 @@ pub fn image_apply_filter(entity: Entity, filter_entity: Entity) -> error::Resul
             p_image.translucent = true;
         }
         Ok(())
+    })
+}
+
+/// The format an image stores its pixels in.
+pub fn image_format(entity: Entity) -> error::Result<TextureFormat> {
+    app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<image::Image>(entity)
+            .ok_or(error::ProcessingError::ImageNotFound)?
+            .texture_format)
+    })
+}
+
+/// The format a graphics stores its canvas in.
+pub fn graphics_format(entity: Entity) -> error::Result<TextureFormat> {
+    app_mut(|app| {
+        Ok(app
+            .world()
+            .get::<graphics::Graphics>(entity)
+            .ok_or(error::ProcessingError::GraphicsNotFound)?
+            .texture_format)
     })
 }
 

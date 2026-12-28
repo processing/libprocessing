@@ -486,10 +486,7 @@ pub fn create(
     )
     .expect("Failed to create readback buffer");
 
-    let is_hdr = matches!(
-        texture_format,
-        TextureFormat::Rgba16Float | TextureFormat::Rgba32Float
-    );
+    let is_hdr = bevy::render::view::texture_format_is_hdr(texture_format);
 
     let mut entity_commands = commands.spawn((
         Camera3d::default(),
@@ -535,7 +532,13 @@ pub fn create(
 
     let entity = entity_commands.id();
     let main_texture = commands
-        .spawn((MainTexture::default(), ChildOf(entity)))
+        .spawn((
+            MainTexture {
+                format: Some(texture_format),
+                ..default()
+            },
+            ChildOf(entity),
+        ))
         .id();
     commands
         .entity(entity)

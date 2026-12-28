@@ -719,6 +719,26 @@ pub mod processing_py {
     #[pymodule_export]
     const CHAR: &str = c::CHAR;
     #[pymodule_export]
+    const RGBA8_SRGB: &str = c::RGBA8_SRGB;
+    #[pymodule_export]
+    const RGBA8: &str = c::RGBA8;
+    #[pymodule_export]
+    const RGBA16F: &str = c::RGBA16F;
+    #[pymodule_export]
+    const RGBA32F: &str = c::RGBA32F;
+    #[pymodule_export]
+    const R8: &str = c::R8;
+    #[pymodule_export]
+    const RG8: &str = c::RG8;
+    #[pymodule_export]
+    const R16F: &str = c::R16F;
+    #[pymodule_export]
+    const RG16F: &str = c::RG16F;
+    #[pymodule_export]
+    const R32F: &str = c::R32F;
+    #[pymodule_export]
+    const RG32F: &str = c::RG32F;
+    #[pymodule_export]
     const NEAREST: &str = c::NEAREST;
     #[pymodule_export]
     const CLAMP: &str = c::CLAMP;
@@ -2698,28 +2718,30 @@ pub mod processing_py {
 
     /// Loads an image from a file and returns an Image object.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (image_file, extension=None))]
+    #[pyo3(pass_module, signature = (image_file, extension=None, *, format=None))]
     fn load_image(
         module: &Bound<'_, PyModule>,
         image_file: &str,
         extension: Option<&str>,
+        format: Option<&str>,
     ) -> PyResult<Image> {
         let graphics =
             get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
-        graphics.load_image(image_file, extension)
+        graphics.load_image(image_file, extension, format)
     }
 
     /// Starts loading an image and returns it at once; its `width` is 0 until it is ready.
     #[pyfunction]
-    #[pyo3(pass_module, signature = (image_file, extension=None))]
+    #[pyo3(pass_module, signature = (image_file, extension=None, *, format=None))]
     fn request_image(
         module: &Bound<'_, PyModule>,
         image_file: &str,
         extension: Option<&str>,
+        format: Option<&str>,
     ) -> PyResult<Image> {
         let graphics =
             get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
-        graphics.request_image(image_file, extension)
+        graphics.request_image(image_file, extension, format)
     }
 
     /// Draws an image to the screen.
@@ -2770,27 +2792,38 @@ pub mod processing_py {
         graphics!(module).image_mode(mode)
     }
 
+    /// Creates an empty image. `format` is `RGBA8_SRGB` (default), `RGBA8`, `RGBA16F`, `RGBA32F`,
+    /// or a one- or two-channel format: `R8`, `RG8`, `R16F`, `RG16F`, `R32F`, `RG32F`.
     #[pyfunction]
-    #[pyo3(pass_module)]
-    fn create_image(module: &Bound<'_, PyModule>, width: u32, height: u32) -> PyResult<Image> {
+    #[pyo3(pass_module, signature = (width, height, *, format=c::RGBA8_SRGB))]
+    fn create_image(
+        module: &Bound<'_, PyModule>,
+        width: u32,
+        height: u32,
+        format: &str,
+    ) -> PyResult<Image> {
         let graphics =
             get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
-        graphics.create_image(width, height)
+        graphics.create_image(width, height, format)
     }
 
     /// Creates an offscreen graphics buffer (Processing `createGraphics`). The
     /// returned `Graphics` renders in the current app — draw into it, use it as a
     /// composite source (`blend`/`copy`), blit it into an image (`copy_from`), or
     /// display it with `image()`. Call `size()` first.
+    ///
+    /// `format` is `RGBA8_SRGB` (default), `RGBA8`, `RGBA16F`, `RGBA32F`, or a one- or
+    /// two-channel format: `R8`, `RG8`, `R16F`, `RG16F`, `R32F`, `RG32F`.
     #[pyfunction]
-    #[pyo3(pass_module)]
+    #[pyo3(pass_module, signature = (width, height, *, format=c::RGBA8_SRGB))]
     fn create_graphics(
         module: &Bound<'_, PyModule>,
         width: u32,
         height: u32,
+        format: &str,
     ) -> PyResult<Graphics> {
         get_graphics(module)?.ok_or_else(|| PyRuntimeError::new_err("call size() first"))?;
-        Graphics::wrap_offscreen(width, height, false)
+        Graphics::wrap_offscreen(width, height, graphics::texture_format(format)?)
     }
 
     /// Opens an additional window (libprocessing extension; not in Processing).
@@ -3691,6 +3724,13 @@ pub mod processing_py {
         args: &Bound<'_, PyTuple>,
     ) -> PyResult<()> {
         graphics!(module).set(x, y, args)
+    }
+
+    /// The numbers the canvas stores at a pixel, as `(r, g, b, a)`.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn get_values(module: &Bound<'_, PyModule>, x: i64, y: i64) -> PyResult<(f32, f32, f32, f32)> {
+        graphics!(module).get_values(x, y)
     }
 
     #[pyfunction]

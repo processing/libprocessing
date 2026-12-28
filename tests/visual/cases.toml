@@ -390,3 +390,9 @@ frame = 2
 name = "py_svg_own_style"
 python = "Demos/Tests/svg_own_style.py"
 frame = 2
+
+# images and graphics in each texture format, written with stored values
+[[case]]
+name = "py_texture_formats"
+python = "Demos/Tests/texture_formats.py"
+frame = 3

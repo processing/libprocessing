@@ -265,12 +265,16 @@ impl Image {
 
 /// Whether tightly packed `data` in `format` holds any pixel with alpha below one
 pub fn has_translucent_pixels(data: &[u8], format: TextureFormat, width: u32, height: u32) -> bool {
-    let Ok(px_size) = pixel_size(format) else {
+    let Ok((channels, sample)) = layout(format) else {
         return true;
     };
-    if px_size == 4 {
+    if channels < 4 {
+        return false;
+    }
+    if matches!(sample, Sample::U8 | Sample::U8Srgb) {
         return data.as_chunks::<4>().0.iter().any(|p| p[3] < u8::MAX);
     }
+    let px_size = channels * if sample == Sample::F16 { 2 } else { 4 };
     match bytes_to_pixels(data, format, width, height, width as usize * px_size) {
         Ok(pixels) => pixels.iter().any(|p| p.alpha < 1.0),
         Err(_) => true,
@@ -347,6 +351,7 @@ pub fn detach(
         world.resource::<Assets<bevy::image::Image>>(),
         world.resource::<RenderDevice>(),
         source,
+        None,
     )?;
     Ok(world
         .resource_mut::<Assets<bevy::image::Image>>()
@@ -357,6 +362,7 @@ fn drawable_copy(
     assets: &Assets<bevy::image::Image>,
     device: &RenderDevice,
     source: &Handle<bevy::image::Image>,
+    format: Option<TextureFormat>,
 ) -> ProcessingResult<bevy::image::Image> {
     let mut image = assets
         .get(source)
@@ -364,6 +370,9 @@ fn drawable_copy(
         .clone();
     image.asset_usage = RenderAssetUsages::all();
     widen_16_bit(&mut image);
+    if let Some(format) = format {
+        store_as(&mut image, format)?;
+    }
     let renderable = image
         .texture_descriptor
         .format
@@ -403,6 +412,28 @@ fn widen_16_bit(image: &mut bevy::image::Image) {
     }
     image.data = Some(floats);
     image.texture_descriptor.format = TextureFormat::Rgba16Float;
+}
+
+/// Stores an image's colors in another format. Plain 8-bit holds the bytes of the sRGB
+/// encoding, which nothing decodes when it is read.
+fn store_as(image: &mut bevy::image::Image, format: TextureFormat) -> ProcessingResult<()> {
+    let encoded = |format| match format {
+        TextureFormat::Rgba8Unorm => TextureFormat::Rgba8UnormSrgb,
+        other => other,
+    };
+    let from = image.texture_descriptor.format;
+    let (from_size, _) = (pixel_size(from)?, pixel_size(format)?);
+    if encoded(from) != encoded(format)
+        && let Some(data) = image.data.take()
+    {
+        let pixels = data
+            .chunks_exact(from_size)
+            .map(|pixel| decode_pixel(pixel, encoded(from)))
+            .collect::<ProcessingResult<Vec<_>>>()?;
+        image.data = Some(pixels_to_bytes(&pixels, encoded(format))?);
+    }
+    image.texture_descriptor.format = format;
+    Ok(())
 }
 
 /// Wraps `handle`, which the new image owns from here on.
@@ -508,11 +539,11 @@ async fn read(
 }
 
 pub fn load(
-    In((path, extension)): In<(String, Option<String>)>,
+    In((path, extension, format)): In<(String, Option<String>, Option<TextureFormat>)>,
     world: &mut World,
 ) -> ProcessingResult<Entity> {
     let source = load_start(world, &path, extension.as_deref())?;
-    let entity = spawn_loading(world, source)?;
+    let entity = spawn_loading(world, source, format)?;
     loop {
         match world.run_system_cached_with(finish, entity).unwrap() {
             Ok(true) => return Ok(entity),
@@ -525,9 +556,9 @@ pub fn load(
     }
 }
 
-/// An image whose source is still loading.
+/// An image whose source is still loading, and the format to store it in if not the file's.
 #[derive(Component)]
-pub struct Loading(Handle<bevy::image::Image>);
+pub struct Loading(Handle<bevy::image::Image>, Option<TextureFormat>);
 
 /// An image whose file could not be read
 #[derive(Component)]
@@ -544,18 +575,22 @@ pub enum LoadStatus {
 
 /// Starts loading `path` and returns its image at once; `finish_requests` fills it in
 pub fn request(
-    In((path, extension)): In<(String, Option<String>)>,
+    In((path, extension, format)): In<(String, Option<String>, Option<TextureFormat>)>,
     world: &mut World,
 ) -> ProcessingResult<Entity> {
     let source = load_start(world, &path, extension.as_deref())?;
-    spawn_loading(world, source)
+    spawn_loading(world, source, format)
 }
 
 fn spawn_loading(
     world: &mut World,
     source: Handle<bevy::image::Image>,
+    format: Option<TextureFormat>,
 ) -> ProcessingResult<Entity> {
-    let texture_format = TextureFormat::Rgba8UnormSrgb;
+    if let Some(format) = format {
+        pixel_size(format)?;
+    }
+    let texture_format = format.unwrap_or(TextureFormat::Rgba8UnormSrgb);
     let readback_buffer = create_readback_buffer(
         world.resource::<RenderDevice>(),
         1,
@@ -579,7 +614,7 @@ fn spawn_loading(
                 translucent: false,
                 coherence: Coherence::InSync,
             },
-            Loading(source),
+            Loading(source, format),
         ))
         .id())
 }
@@ -598,12 +633,12 @@ pub(crate) struct Finishing<'w, 's> {
 impl Finishing<'_, '_> {
     /// Whether the load finished, completing it if the source is ready.
     fn finish(&mut self, entity: Entity) -> ProcessingResult<bool> {
-        let Ok((Loading(source), _)) = self.loading.get(entity) else {
+        let Ok((Loading(source, format), _)) = self.loading.get(entity) else {
             return Ok(true);
         };
-        let source = source.clone();
+        let (source, format) = (source.clone(), *format);
         let result = match self.server.load_state(&source) {
-            LoadState::Loaded => self.finish_loaded(entity, source),
+            LoadState::Loaded => self.finish_loaded(entity, source, format),
             LoadState::Failed(error) => Err(ProcessingError::ImageLoadError(error.to_string())),
             _ => return Ok(false),
         };
@@ -621,8 +656,9 @@ impl Finishing<'_, '_> {
         &mut self,
         entity: Entity,
         source: Handle<bevy::image::Image>,
+        format: Option<TextureFormat>,
     ) -> ProcessingResult<()> {
-        let copy = drawable_copy(&self.assets, &self.device, &source)?;
+        let copy = drawable_copy(&self.assets, &self.device, &source, format)?;
         let size = copy.texture_descriptor.size;
         let texture_format = copy.texture_descriptor.format;
         let translucent = image_translucent(&copy);
@@ -1401,54 +1437,85 @@ pub fn destroy(
     Ok(())
 }
 
+/// How a format stores one channel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sample {
+    U8,
+    /// 8 bits holding the sRGB encoding, which the GPU decodes when it reads
+    U8Srgb,
+    F16,
+    F32,
+}
+
+/// The channels a format stores and how it stores each.
+fn layout(format: TextureFormat) -> ProcessingResult<(usize, Sample)> {
+    Ok(match format {
+        TextureFormat::R8Unorm => (1, Sample::U8),
+        TextureFormat::Rg8Unorm => (2, Sample::U8),
+        TextureFormat::Rgba8Unorm => (4, Sample::U8),
+        TextureFormat::Rgba8UnormSrgb => (4, Sample::U8Srgb),
+        TextureFormat::R16Float => (1, Sample::F16),
+        TextureFormat::Rg16Float => (2, Sample::F16),
+        TextureFormat::Rgba16Float => (4, Sample::F16),
+        TextureFormat::R32Float => (1, Sample::F32),
+        TextureFormat::Rg32Float => (2, Sample::F32),
+        TextureFormat::Rgba32Float => (4, Sample::F32),
+        _ => return Err(ProcessingError::UnsupportedTextureFormat),
+    })
+}
+
 /// Get the size in bytes of a single pixel for the given texture format.
 pub fn pixel_size(format: TextureFormat) -> ProcessingResult<usize> {
-    match format {
-        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => Ok(4),
-        TextureFormat::Rgba16Float => Ok(8),
-        TextureFormat::Rgba32Float => Ok(16),
-        _ => Err(ProcessingError::UnsupportedTextureFormat),
+    let (channels, sample) = layout(format)?;
+    Ok(channels
+        * match sample {
+            Sample::U8 | Sample::U8Srgb => 1,
+            Sample::F16 => 2,
+            Sample::F32 => 4,
+        })
+}
+
+/// The channels a format stores, from red on.
+pub fn channel_count(format: TextureFormat) -> ProcessingResult<usize> {
+    Ok(layout(format)?.0)
+}
+
+/// The pixel that stores `values` unchanged in `format`.
+pub fn pixel_from_stored(format: TextureFormat, values: [f32; 4]) -> LinearRgba {
+    if format.is_srgb() {
+        Srgba::from_f32_array(values).into()
+    } else {
+        LinearRgba::from_f32_array(values)
+    }
+}
+
+/// The values `format` stores for a pixel; a channel it lacks reads 0, or 1 for alpha.
+pub fn stored_from_pixel(format: TextureFormat, pixel: LinearRgba) -> [f32; 4] {
+    if format.is_srgb() {
+        Srgba::from(pixel).to_f32_array()
+    } else {
+        pixel.to_f32_array()
     }
 }
 
 /// Convert LinearRgba pixels to raw bytes in the specified texture format.
+/// A format with fewer than four channels keeps the first ones.
 pub fn pixels_to_bytes(pixels: &[LinearRgba], format: TextureFormat) -> ProcessingResult<Vec<u8>> {
-    match format {
-        TextureFormat::Rgba8Unorm => Ok(pixels.iter().flat_map(|p| p.to_u8_array()).collect()),
-        TextureFormat::Rgba8UnormSrgb => Ok(pixels
-            .iter()
-            .flat_map(|p| Srgba::from(*p).to_u8_array())
-            .collect()),
-        TextureFormat::Rgba16Float => Ok(pixels
-            .iter()
-            .flat_map(|p| {
-                let [r, g, b, a] = p.to_f32_array();
-                [
-                    f16::from_f32(r).to_bits().to_le_bytes(),
-                    f16::from_f32(g).to_bits().to_le_bytes(),
-                    f16::from_f32(b).to_bits().to_le_bytes(),
-                    f16::from_f32(a).to_bits().to_le_bytes(),
-                ]
-                .into_iter()
-                .flatten()
-            })
-            .collect()),
-        TextureFormat::Rgba32Float => Ok(pixels
-            .iter()
-            .flat_map(|p| {
-                let [r, g, b, a] = p.to_f32_array();
-                [
-                    r.to_le_bytes(),
-                    g.to_le_bytes(),
-                    b.to_le_bytes(),
-                    a.to_le_bytes(),
-                ]
-                .into_iter()
-                .flatten()
-            })
-            .collect()),
-        _ => Err(ProcessingError::UnsupportedTextureFormat),
+    let (channels, sample) = layout(format)?;
+    let mut bytes = Vec::with_capacity(pixels.len() * pixel_size(format)?);
+    for pixel in pixels {
+        let values = stored_from_pixel(format, *pixel);
+        for value in &values[..channels] {
+            match sample {
+                Sample::U8 | Sample::U8Srgb => {
+                    bytes.push((value.clamp(0.0, 1.0) * 255.0).round() as u8)
+                }
+                Sample::F16 => bytes.extend(f16::from_f32(*value).to_bits().to_le_bytes()),
+                Sample::F32 => bytes.extend(value.to_le_bytes()),
+            }
+        }
     }
+    Ok(bytes)
 }
 
 /// Convert raw bytes to LinearRgba pixels based on the texture format.
@@ -1469,20 +1536,23 @@ pub fn bytes_to_pixels(
         .collect()
 }
 
+/// One pixel as the GPU reads it: a channel the format lacks is 0, or 1 for alpha.
 pub(crate) fn decode_pixel(c: &[u8], format: TextureFormat) -> ProcessingResult<LinearRgba> {
-    Ok(match format {
-        TextureFormat::Rgba8Unorm => LinearRgba::from_u8_array([c[0], c[1], c[2], c[3]]),
-        TextureFormat::Rgba8UnormSrgb => Srgba::from_u8_array([c[0], c[1], c[2], c[3]]).into(),
-        TextureFormat::Rgba16Float => {
-            let ch = |i: usize| f16::from_bits(u16::from_le_bytes([c[i], c[i + 1]])).to_f32();
-            LinearRgba::from_f32_array([ch(0), ch(2), ch(4), ch(6)])
-        }
-        TextureFormat::Rgba32Float => {
-            let ch = |i: usize| f32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
-            LinearRgba::from_f32_array([ch(0), ch(4), ch(8), ch(12)])
-        }
-        _ => return Err(ProcessingError::UnsupportedTextureFormat),
-    })
+    let (channels, sample) = layout(format)?;
+    let mut values = [0.0, 0.0, 0.0, 1.0];
+    for (channel, value) in values.iter_mut().enumerate().take(channels) {
+        *value = match sample {
+            Sample::U8 | Sample::U8Srgb => c[channel] as f32 / 255.0,
+            Sample::F16 => {
+                f16::from_bits(u16::from_le_bytes([c[channel * 2], c[channel * 2 + 1]])).to_f32()
+            }
+            Sample::F32 => {
+                let at = channel * 4;
+                f32::from_le_bytes([c[at], c[at + 1], c[at + 2], c[at + 3]])
+            }
+        };
+    }
+    Ok(pixel_from_stored(format, values))
 }
 
 /// Create a readback buffer for the given texture dimensions and format.
@@ -1573,6 +1643,45 @@ mod tests {
             width,
             height,
             depth_or_array_layers: 1,
+        }
+    }
+
+    #[test]
+    fn a_format_with_fewer_channels_keeps_the_first_and_reads_the_rest_as_the_gpu_does() {
+        let pixel = LinearRgba::new(0.25, 0.5, 0.75, 0.5);
+        for (format, size, read) in [
+            (TextureFormat::R32Float, 4, [0.25, 0.0, 0.0, 1.0]),
+            (TextureFormat::Rg32Float, 8, [0.25, 0.5, 0.0, 1.0]),
+            (TextureFormat::R16Float, 2, [0.25, 0.0, 0.0, 1.0]),
+            (TextureFormat::Rg16Float, 4, [0.25, 0.5, 0.0, 1.0]),
+            (TextureFormat::Rgba32Float, 16, [0.25, 0.5, 0.75, 0.5]),
+        ] {
+            let bytes = pixels_to_bytes(&[pixel], format).unwrap();
+            assert_eq!(bytes.len(), size, "{format:?}");
+            assert_eq!(pixel_size(format).unwrap(), size);
+            let back = decode_pixel(&bytes, format).unwrap();
+            assert_eq!(back.to_f32_array(), read, "{format:?}");
+            assert!(!has_translucent_pixels(&bytes, format, 1, 1) || format.components() == 4);
+        }
+        let bytes = pixels_to_bytes(&[pixel], TextureFormat::Rg8Unorm).unwrap();
+        assert_eq!(bytes, [64, 128]);
+    }
+
+    #[test]
+    fn stored_values_survive_every_format_unchanged() {
+        let values = [0.5, 0.25, 2.0, -1.0];
+        for format in [TextureFormat::Rgba16Float, TextureFormat::Rgba32Float] {
+            let pixel = pixel_from_stored(format, values);
+            let bytes = pixels_to_bytes(&[pixel], format).unwrap();
+            let back = stored_from_pixel(format, decode_pixel(&bytes, format).unwrap());
+            assert_eq!(back, values, "{format:?}");
+        }
+        for format in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb] {
+            let pixel = pixel_from_stored(format, [128.0 / 255.0, 0.0, 1.0, 1.0]);
+            assert_eq!(
+                pixels_to_bytes(&[pixel], format).unwrap(),
+                [128, 0, 255, 255]
+            );
         }
     }
 
