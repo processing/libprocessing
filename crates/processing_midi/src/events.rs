@@ -1,24 +1,23 @@
+use crate::MidiError;
 use bevy::prelude::*;
 
 #[derive(EntityEvent)]
 pub struct MidiPortAdded {
-  pub entity: Entity,
+    pub entity: Entity,
 }
 
 #[derive(EntityEvent)]
 pub struct MidiPortRemoved {
-  pub entity: Entity,
+    pub entity: Entity,
 }
 
 #[derive(EntityEvent)]
 pub struct MidiConnected {
-  pub entity: Entity,
+    pub entity: Entity,
 }
 
 #[derive(EntityEvent)]
 pub struct MidiDisconnected {
-  pub entity: Entity,
-  pub reason: String,
+    pub entity: Entity,
+    pub reason: MidiError,
 }
-
-

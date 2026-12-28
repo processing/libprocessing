@@ -1,34 +1,32 @@
-
-use bevy::prelude::*;
-use send_wrapper::SendWrapper;
 use crossbeam_channel::Receiver;
 
-use crate::{
-  events::*,
-  components::*,
-};
+use bevy::{platform::time::Instant, prelude::*};
+
+use crate::{MidiError, components::*, events::*};
 
 use std::{
-  time::{
-    Instant,
-    Duration,
-  },
-  sync::{
-    Mutex,
-    MutexGuard,
-  },
+    sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use midir::{
-  MidiIO as MidirIO,
-  MidiInput as MidirInput,
-  MidiOutput as MidirOutput,
-  MidiInputPort as MidirInputPort,
-  MidiOutputPort as MidirOutputPort,
-  MidiInputConnection as MidirInputConnection,
-  MidiOutputConnection as MidirOutputConnection,
+    MidiInput as MidirInput, MidiInputConnection as MidirInputConnection,
+    MidiInputPort as MidirInputPort, MidiOutput as MidirOutput,
+    MidiOutputConnection as MidirOutputConnection, MidiOutputPort as MidirOutputPort,
 };
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) type SendWrapper<T> = send_wrapper::SendWrapper<T>;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type SendWrapper<T> = T;
+
+#[inline(always)]
+pub(crate) fn make_send<T>(x: T) -> SendWrapper<T> {
+    #[cfg(target_arch = "wasm32")]
+    return SendWrapper::new(x);
+    #[cfg(not(target_arch = "wasm32"))]
+    return x;
+}
 
 #[derive(Component)]
 pub struct MidiInputPort(pub(crate) MidiSync<MidirInputPort>);
@@ -38,32 +36,32 @@ pub struct MidiOutputPort(pub(crate) MidiSync<MidirOutputPort>);
 
 #[derive(Component)]
 pub struct InputConnection {
-  _connection: MidiSync<SendWrapper<MidirInputConnection<()>>>,
-  receiver: Receiver<MidiData>,
+    _connection: MidiSync<SendWrapper<MidirInputConnection<()>>>,
+    rx: Receiver<MidiData>,
 }
 
 #[derive(Component)]
 pub struct OutputConnection {
-  connection: MidiSync<MidirOutputConnection>,
+    connection: MidiSync<MidirOutputConnection>,
 }
 
 #[derive(Resource)]
 pub struct PortEnumerationTimer {
-  last_check: Instant,
+    last_check: Option<Instant>,
 }
 
-pub struct MidiPlugin;
+pub struct MidiPluginBackend;
 
-impl Plugin for MidiPlugin {
-  fn build(&self, app: &mut App) {
-    app.register_type::<MidiPort>()
-    .register_type::<MidiPortDirection>()
-    .register_type::<MidiInput>()
-    .register_type::<MidiOutput>()
-    .register_type::<MidiError>();
+impl Plugin for MidiPluginBackend {
+    fn build(&self, app: &mut App) {
+        app.register_type::<MidiPort>()
+            .register_type::<MidiPortDirection>()
+            .register_type::<MidiInput>()
+            .register_type::<MidiOutput>()
+            .register_type::<MidiError>();
 
-    init(app);
-  }
+        init(app);
+    }
 }
 
 /// Wrapper providing `Sync` for midir types that are `Send` but not `Sync`.
@@ -73,171 +71,241 @@ impl Plugin for MidiPlugin {
 pub(crate) struct MidiSync<T>(Mutex<T>);
 
 impl<T> MidiSync<T> {
-  fn new(val: T)-> Self {
-    Self(Mutex::new(val))
-  }
+    fn new(value: T) -> Self {
+        Self(Mutex::new(value))
+    }
 
-  fn lock(&self)-> MutexGuard<'_, T> {
-    self.0.lock().unwrap()
-  }
+    fn lock(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap()
+    }
 }
 
+impl InputConnection {
+    fn open(port: &MidiInputPort, name: &str) -> Result<Self, MidiError> {
+        let input = MidirInput::new(name)?;
+
+        let (tx, rx) = crossbeam_channel::unbounded();
+
+        let connection = input.connect(
+            &*port.0.lock(),
+            name,
+            move |stamp, message, _| {
+                if let &[a, b, c, ..] = message {
+                    let _ = tx.send(MidiData {
+                        stamp,
+                        message: MidiMessage::from([a, b, c]),
+                    });
+                }
+            },
+            (),
+        )?;
+
+        Ok(Self {
+            rx,
+            _connection: MidiSync::new(make_send(connection)),
+        })
+    }
+}
+
+impl OutputConnection {
+    fn open(port: &MidiOutputPort, name: &str) -> Result<Self, MidiError> {
+        let output = MidirOutput::new(name)?;
+        let connection = output.connect(&*port.0.lock(), name)?;
+
+        Ok(Self {
+            connection: MidiSync::new(connection),
+        })
+    }
+}
 
 pub(crate) fn init(app: &mut App) {
-  app.insert_resource(PortEnumerationTimer {
-    last_check: Instant::now() - Duration::from_secs(10),
-  });
+    app.insert_resource(PortEnumerationTimer { last_check: None });
 
-  app.add_systems(
-    PreUpdate,
-    (
-      enumerate_midi_ports,
-      open_midi_inputs,
-      open_midi_outputs,
-      receive_midi_messages,
-      send_midi_messages,
-    )
-    .chain(),
-  );
+    app.add_systems(
+        PreUpdate,
+        (
+            enumerate_midi_ports,
+            open_midi_inputs,
+            open_midi_outputs,
+            receive_midi_messages,
+            send_midi_messages,
+        )
+            .chain(),
+    );
 
-  app.add_observer(on_midi_input_removed);
-  app.add_observer(on_midi_output_removed);
+    app.add_observer(on_midi_input_removed);
+    app.add_observer(on_midi_output_removed);
 }
 
+fn reconcile_ports<P: Component>(
+    commands: &mut Commands,
+    existing: &Query<(Entity, &Name, &MidiPort)>,
+    ports: impl Iterator<Item = (String, P)>,
+    direction: MidiPortDirection,
+) {
+    let mut unmatched = existing
+        .iter()
+        .filter(|(_, _, port)| port.direction == direction)
+        .collect::<Vec<_>>();
 
+    for (name, port) in ports {
+        if let Some(index) = unmatched.iter().position(|(_, n, _)| n.as_str() == name) {
+            unmatched.swap_remove(index);
+            continue;
+        }
 
-
-pub fn enumerate_midi_ports(mut commands: Commands,existing_ports: Query<(Entity,&Name,&MidiPort)>,mut timer: ResMut<PortEnumerationTimer>) {
-  let now=Instant::now();
-  if now.duration_since(timer.last_check) < Duration::from_secs(2) {
-    return;
-  }
-
-  timer.last_check=now;
-
-
-  let inputs_binding=MidirInput::new("processing_midi")
-  .inspect_err(|err| warn!("failed to enumerate MIDI input ports: {err}"));
-  let inputs=inputs_binding.iter()
-  .map(map_ports)
-  .flatten();
-
-  let outputs_binding=MidirOutput::new("processing_midi")
-  .inspect_err(|err| warn!("failed to enumerate MIDI input ports: {err}"));
-  let outputs=outputs_binding.iter()
-  .map(map_ports)
-  .flatten();
-
-  let mut matched_entities=Vec::<Entity>::new();
-
-  for (name,port) in inputs {
-    let already_exists=existing_ports
-    .iter()
-    .any(|(_,name_,port)| name_.as_str()==name && port.direction==MidiPortDirection::Input);
-
-    if !already_exists {
-      let entity=commands.spawn((
-        Name::new(name),
-        MidiPort {
-          direction: MidiPortDirection::Input,
-        },
-        MidiInputPort(MidiSync::new(port)),
-      ))
-      .id();
-
-      commands.entity(entity)
-      .trigger(|entity| MidiPortAdded { entity });
-      continue;
+        commands
+            .spawn((
+                Name::new(name),
+                MidiPort {
+                    direction: direction.clone(),
+                },
+                port,
+            ))
+            .trigger(|entity| MidiPortAdded { entity });
     }
 
-    for (entity,name_,port) in &existing_ports {
-      if name_.as_str()==name && port.direction==MidiPortDirection::Input {
-        matched_entities.push(entity);
-        break;
-      }
+    for (entity, _, _) in unmatched {
+        commands
+            .entity(entity)
+            .trigger(|entity| MidiPortRemoved { entity })
+            .despawn();
     }
-  }
+}
 
-  for (name,port) in outputs {
-    let already_exists=existing_ports.iter()
-    .any(|(_,n,p)| n.as_str()==name && p.direction==MidiPortDirection::Output);
+pub fn enumerate_midi_ports(
+    mut commands: Commands,
+    existing: Query<(Entity, &Name, &MidiPort)>,
+    mut timer: ResMut<PortEnumerationTimer>,
+) {
+    let now = Instant::now();
 
-    if !already_exists {
-      let entity=commands.spawn((
-        Name::new(name),
-        MidiPort {
-          direction: MidiPortDirection::Output,
-        },
-        MidiOutputPort(MidiSync::new(port)),
-      ))
-      .id();
-
-      commands.entity(entity)
-      .trigger(|entity| MidiPortAdded { entity });
-
-      continue;
+    match timer.last_check {
+        Some(last) if now.duration_since(last) < Duration::from_secs(2) => return,
+        _ => (),
     }
 
-    for (entity,name_,port) in &existing_ports {
-      if name_.as_str()==name && port.direction==MidiPortDirection::Output {
-        matched_entities.push(entity);
-        break;
-      }
-    } 
-  }
+    timer.last_check = Some(now);
 
-  for (entity,_,_) in &existing_ports {
-    if !matched_entities.contains(&entity) {
-      commands.entity(entity)
-      .trigger(|entity| MidiPortRemoved { entity });
+    match MidirInput::new("processing_midi") {
+        Err(err) => warn!("failed to enumerate MIDI inputs: {err}"),
+        Ok(input) => {
+            let ports = input.ports().into_iter().filter_map(|port| {
+                let name = input.port_name(&port).ok()?;
+                Some((name, MidiInputPort(MidiSync::new(port))))
+            });
 
-      commands.entity(entity).despawn();
+            reconcile_ports(&mut commands, &existing, ports, MidiPortDirection::Input);
+        }
     }
-  }
+
+    match MidirOutput::new("processing_midi") {
+        Err(err) => warn!("failed to enumerate MIDI outputs: {err}"),
+        Ok(output) => {
+            let ports = output.ports().into_iter().filter_map(|port| {
+                let name = output.port_name(&port).ok()?;
+                Some((name, MidiOutputPort(MidiSync::new(port))))
+            });
+
+            reconcile_ports(&mut commands, &existing, ports, MidiPortDirection::Output);
+        }
+    }
 }
 
-fn map_ports<P: MidirIO>(io_ports: &P)-> impl Iterator<Item=(String,P::Port)> {
-  io_ports.ports()
-  .into_iter()
-  .filter_map(|port| {
-    let name=io_ports.port_name(&port).ok()?;
-
-    Some((name,port))
-  })
+fn connection_failed(commands: &mut Commands, entity: Entity, reason: MidiError) {
+    commands
+        .entity(entity)
+        .insert(reason.clone())
+        .trigger(|entity| MidiDisconnected { entity, reason });
 }
 
+pub fn open_midi_inputs(
+    mut commands: Commands,
+    inputs: Query<(Entity, &MidiInput, Option<&Name>), Added<MidiInput>>,
+    ports: Query<&MidiInputPort>,
+) {
+    for (entity, input, name) in &inputs {
+        let port = match input.port {
+            Some(port) => ports.get(port).ok(),
+            None => ports.iter().next(),
+        };
 
+        let conn_name = match name {
+            Some(name) => name.as_str(),
+            None => &entity.to_string(),
+        };
 
+        let result = port
+            .ok_or_else(|| MidiError::NoInputPort)
+            .and_then(|port| InputConnection::open(port, conn_name));
 
-fn open_midi_inputs() {
-
+        match result {
+            Err(reason) => connection_failed(&mut commands, entity, reason),
+            Ok(connection) => {
+                commands
+                    .entity(entity)
+                    .insert((connection, MidiInputStream::new()))
+                    .trigger(|entity| MidiConnected { entity });
+            }
+        }
+    }
 }
 
-fn open_midi_outputs() {
+pub fn open_midi_outputs(
+    mut commands: Commands,
+    outputs: Query<(Entity, &MidiOutput, Option<&Name>), Added<MidiOutput>>,
+    ports: Query<&MidiOutputPort>,
+) {
+    for (entity, output, name) in &outputs {
+        let conn_name = match name {
+            Some(name) => name.as_str(),
+            None => &entity.to_string(),
+        };
 
+        let result = output
+            .port
+            .ok_or_else(|| MidiError::NoOutputPort)
+            .and_then(|port| ports.get(port).map_err(|_| MidiError::NoOutputPort))
+            .and_then(|port| OutputConnection::open(port, conn_name));
+
+        match result {
+            Err(reason) => connection_failed(&mut commands, entity, reason),
+            Ok(connection) => {
+                commands
+                    .entity(entity)
+                    .insert((connection, MidiOutputStream::new()))
+                    .trigger(|entity| MidiConnected { entity });
+            }
+        }
+    }
 }
 
-fn receive_midi_messages() {
-
+pub fn receive_midi_messages(mut inputs: Query<(&InputConnection, &mut MidiInputStream)>) {
+    for (connection, mut stream) in &mut inputs {
+        stream.messages.extend(connection.rx.try_iter());
+    }
 }
 
-fn send_midi_messages() {
+pub fn send_midi_messages(mut outputs: Query<(&OutputConnection, &mut MidiOutputStream)>) {
+    for (connection, mut stream) in &mut outputs {
+        let mut connection = connection.connection.lock();
 
+        for message in stream.outbox.drain(..) {
+            if let Err(err) = connection.send(&message.msg) {
+                warn!("failed to send MIDI message: {err}");
+            }
+        }
+    }
 }
 
-
-fn on_midi_input_removed(event: On<Remove<MidiInput>>,mut commands: Commands) {
-  let entity=event.event_target();
-
-  commands.entity(entity)
-  .remove::<(InputConnection,MidiInputStream,MidiError)>();
+fn on_midi_input_removed(event: On<Remove<MidiInput>>, mut commands: Commands) {
+    commands
+        .entity(event.event_target())
+        .remove::<(InputConnection, MidiInputStream, MidiError)>();
 }
 
-fn on_midi_output_removed(event: On<Remove<MidiOutput>>,mut commands: Commands) {
-  let entity=event.event_target();
-
-  commands.entity(entity)
-  .remove::<(OutputConnection,MidiOutputStream,MidiError)>();
+fn on_midi_output_removed(event: On<Remove<MidiOutput>>, mut commands: Commands) {
+    commands
+        .entity(event.event_target())
+        .remove::<(OutputConnection, MidiOutputStream, MidiError)>();
 }
-
-
