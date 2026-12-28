@@ -34,10 +34,9 @@ pub fn dispatch(module: &Bound<'_, PyModule>, locals: &Bound<'_, PyAny>) -> PyRe
         let entity = port.cast::<Serial>()?.borrow().entity;
         if let Some(entity) = entity
             && serial_take_ready(entity).map_err(err)?
+            && !crate::model::event(module, &callback, || Ok(port.clone().unbind()))?
         {
-            if !crate::model::event(module, &callback, || Ok(port.clone().unbind()))? {
-                callback.call1((port,))?;
-            }
+            callback.call1((port,))?;
         }
     }
     Ok(())

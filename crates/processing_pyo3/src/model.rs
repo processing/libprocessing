@@ -66,29 +66,18 @@ pub(crate) fn setup(
     module.setattr(ATTR, model)
 }
 
-/// Runs `update(model)`, then `draw(model)`. Without a model, only `draw()`.
-pub(crate) fn frame(
-    module: &Bound<'_, PyModule>,
-    update: Option<&Bound<'_, PyAny>>,
-    draw: Option<&Bound<'_, PyAny>>,
-) -> PyResult<()> {
-    if let Some(update) = update.filter(|update| update.is_callable())
-        && let Some(model) = get(module)
-    {
-        let returned = if positional(update)?.1 > 0 {
-            update.call1((model,))?
-        } else {
-            update.call0()?
-        };
-        replace(module, returned)?;
-    }
-    if let Some(draw) = draw.filter(|draw| draw.is_callable()) {
-        match get(module) {
-            Some(model) if positional(draw)?.1 > 0 => draw.call1((model,))?,
-            _ => draw.call0()?,
-        };
-    }
-    Ok(())
+/// Runs `draw(model)`, or `draw()` if the sketch has no model or `draw` doesn't take it.
+pub(crate) fn draw(module: &Bound<'_, PyModule>, draw: &Bound<'_, PyAny>) -> PyResult<()> {
+    let Some(model) = get(module) else {
+        draw.call0()?;
+        return Ok(());
+    };
+    let returned = if positional(draw)?.1 > 0 {
+        draw.call1((model,))?
+    } else {
+        draw.call0()?
+    };
+    replace(module, returned)
 }
 
 /// Calls an event callback with the model first, if the sketch has one. Returns whether it did.

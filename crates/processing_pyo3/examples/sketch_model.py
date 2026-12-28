@@ -1,6 +1,6 @@
 """Bouncing balls kept in a model instead of globals.
 
-setup() returns the model, and update(), draw() and the event callbacks receive it.
+setup() returns the model, and draw() and the event callbacks receive it.
 Click to add a ball. Press a key to start again.
 """
 from processing_py import *
@@ -27,7 +27,10 @@ def setup():
     return Model()
 
 
-def update(model):
+def draw(model):
+    background(24, 26, 32)
+    no_stroke()
+    fill(240, 170, 90)
     for ball in model.balls:
         ball.x += ball.speed_x
         ball.y += ball.speed_y
@@ -35,13 +38,6 @@ def update(model):
             ball.speed_x = -ball.speed_x
         if ball.y < ball.radius or ball.y > height - ball.radius:
             ball.speed_y = -ball.speed_y
-
-
-def draw(model):
-    background(24, 26, 32)
-    no_stroke()
-    fill(240, 170, 90)
-    for ball in model.balls:
         circle(ball.x, ball.y, ball.radius * 2)
 
 

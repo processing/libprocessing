@@ -201,7 +201,7 @@ first time and again after it changes.
 ### Sketch model
 
 In Python, a sketch can keep its state in one object instead of globals. The value `setup()` returns is the sketch's
-model. Each frame then runs `update(model)`, if the sketch has one, and `draw(model)`.
+model, and `draw` and the event callbacks receive it.
 
 ```python
 class Ball:
@@ -212,10 +212,8 @@ def setup():
     size(400, 400)
     return Ball()
 
-def update(ball):
-    ball.x = (ball.x + ball.speed) % width
-
 def draw(ball):
+    ball.x = (ball.x + ball.speed) % width
     background(20)
     circle(ball.x, height / 2, 40)
 
@@ -223,12 +221,11 @@ def mouse_pressed(ball):
     ball.speed = -ball.speed
 ```
 
-- `update` can change the model in place, or return a new one that replaces it. Returning nothing keeps the current one.
-- Event callbacks take the model first and then the event, as in `key_pressed(model, event)`. They can also return a new
-  model.
-- `update` runs once before each `draw`, so `no_loop()` pauses both.
+- A function can change the model in place, or return a new one that replaces it. Returning nothing keeps the current
+  one.
+- Event callbacks take the model first and then the event, as in `key_pressed(model, event)`.
 - With hot reload, the model survives an edit. Editing `setup()` makes a new one.
-- When `setup()` returns nothing, the sketch uses globals, and a function named `update` isn't called.
+- When `setup()` returns nothing, the sketch uses globals.
 
 ### Lazy functions
 

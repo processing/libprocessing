@@ -1671,11 +1671,10 @@ pub mod processing_py {
             wg.bind(py).borrow().begin_draw()?;
         }
         sync_globals(module, ns)?;
-        let draw_result = model::frame(
-            module,
-            ns.get_item("update").ok().as_ref(),
-            ns.get_item("draw").ok().as_ref(),
-        );
+        let draw_result = match ns.get_item("draw") {
+            Ok(draw) if draw.is_callable() => model::draw(module, &draw),
+            _ => Ok(()),
+        };
         // Finish the frame even when draw() raised
         for wg in &windows {
             wg.bind(py).borrow().end_draw()?;
@@ -2228,8 +2227,7 @@ pub mod processing_py {
                     wg.bind(py).borrow().begin_draw()?;
                 }
                 sync_globals(module, &globals)?;
-                let update = locals.get_item("update").ok();
-                let drawn = model::frame(module, update.as_ref(), Some(&*draw_fn_ref));
+                let drawn = model::draw(module, draw_fn_ref);
                 for wg in &windows {
                     wg.bind(py).borrow().end_draw()?;
                 }
