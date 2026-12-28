@@ -3732,10 +3732,29 @@ pub unsafe extern "C" fn processing_shader_set_grid(
     });
 }
 
+pub const PROCESSING_SHADER_STAGE_VERTEX: u32 = 1;
+pub const PROCESSING_SHADER_STAGE_FRAGMENT: u32 = 2;
+pub const PROCESSING_SHADER_STAGE_COMPUTE: u32 = 4;
+
+/// The stages a shader has an entry point for, as `PROCESSING_SHADER_STAGE_*` bits; 0 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_shader_stages(shader_id: u64) -> u32 {
+    error::clear_error();
+    error::check(|| shader_stages(Entity::from_bits(shader_id))).unwrap_or(0)
+}
+
+/// Runs a compute over `x` by `y` by `z` workgroups.
 #[unsafe(no_mangle)]
 pub extern "C" fn processing_compute_dispatch(compute_id: u64, x: u32, y: u32, z: u32) {
     error::clear_error();
     error::check(|| compute_dispatch(Entity::from_bits(compute_id), x, y, z));
+}
+
+/// Runs a compute over `x` by `y` by `z` invocations, rounded up to whole workgroups.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_compute(compute_id: u64, x: u32, y: u32, z: u32) {
+    error::clear_error();
+    error::check(|| compute_run(Entity::from_bits(compute_id), x, y, z));
 }
 
 #[unsafe(no_mangle)]

@@ -2836,6 +2836,22 @@ pub mod processing_py {
         super::particles::Particles::create(source, attributes)
     }
 
+    /// Runs a compute over `x` by `y` by `z` invocations, after setting any keywords as its
+    /// values. The count is rounded up to whole workgroups.
+    #[pyfunction]
+    #[pyo3(signature = (compute, x, y=1, z=1, **kwargs))]
+    fn compute(
+        compute: &Compute,
+        x: u32,
+        y: u32,
+        z: u32,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        compute.set(kwargs)?;
+        ::processing::prelude::compute_run(compute.entity, x, y, z)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
     /// Creates a compute pass from a shader (Processing-style `createCompute`).
     #[pyfunction]
     fn create_compute(shader: &Shader) -> PyResult<Compute> {

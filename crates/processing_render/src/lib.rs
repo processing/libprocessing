@@ -2440,6 +2440,21 @@ pub fn shader_load(path: &str) -> error::Result<Entity> {
 
 pub fn shader_destroy(entity: Entity) -> error::Result<()> {
     app_mut(|app| {
+        let filter = app
+            .world_mut()
+            .resource_mut::<render::filter::FilterRegistry>()
+            .by_shader
+            .remove(&entity);
+        let compute = app
+            .world_mut()
+            .resource_mut::<compute::ComputeRegistry>()
+            .by_shader
+            .remove(&entity);
+        for made in filter.into_iter().chain(compute) {
+            if let Ok(made) = app.world_mut().get_entity_mut(made) {
+                made.despawn();
+            }
+        }
         app.world_mut()
             .run_system_cached_with(material::custom::destroy_shader, entity)
             .unwrap()
@@ -3500,6 +3515,42 @@ pub fn shader_set(
         access::dependencies_changed(app.world_mut());
         Ok(())
     })
+}
+
+/// The stages a shader has an entry point for: `material::custom::STAGE_*` bits.
+pub fn shader_stages(entity: Entity) -> error::Result<u32> {
+    app_mut(|app| {
+        app.world()
+            .get::<material::custom::Shader>(entity)
+            .map(material::custom::Shader::stages)
+            .ok_or(error::ProcessingError::ShaderNotFound)
+    })
+}
+
+/// The compute kept for a shader used where a compute is expected, made on first use.
+pub fn compute_for_shader(shader: Entity) -> error::Result<Entity> {
+    app_mut(|app| compute::for_shader(app, shader))
+}
+
+/// Runs a compute over `x` by `y` by `z` invocations, rounded up to whole workgroups.
+pub fn compute_run(compute: Entity, x: u32, y: u32, z: u32) -> error::Result<()> {
+    let workgroups = app_mut(|app| {
+        let size = app
+            .world()
+            .get::<compute::Compute>(compute)
+            .ok_or(error::ProcessingError::ComputeNotFound)?
+            .workgroup_size;
+        let limit = app
+            .world()
+            .resource::<bevy::render::renderer::RenderDevice>()
+            .limits()
+            .max_compute_workgroups_per_dimension;
+        compute::workgroups([x, y, z], size, limit)
+    })?;
+    match workgroups {
+        Some([x, y, z]) => compute_dispatch(compute, x, y, z),
+        None => Ok(()),
+    }
 }
 
 pub fn compute_set(
