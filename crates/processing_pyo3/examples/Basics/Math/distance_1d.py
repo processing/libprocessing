@@ -7,56 +7,40 @@ from processing_py import *
 thin = 8
 thick = 36
 
-
-class Model:
-    def __init__(self):
-        self.xpos1 = width / 2
-        self.xpos2 = width / 2
-        self.xpos3 = width / 2
-        self.xpos4 = width / 2
+# One value for each of the four shapes
+xpos = None
+sizes = Vec4(thin, thick, thin, thick)
+speeds = Vec4(1 / 16, 1 / 64, -1 / 16, -1 / 64)
 
 
 def setup():
+    global xpos
     size(640, 360)
     no_stroke()
-    return Model()
+    xpos = Vec4(width / 2, width / 2, width / 2, width / 2)
 
 
-def draw(m):
+def draw():
     background(0.0)
 
     mx = mouse_x * 0.4 - width / 5.0
 
     fill(0.4)
-    rect(m.xpos2, 0, thick, height / 2)
+    rect(xpos[1], 0, thick, height / 2)
     fill(0.8)
-    rect(m.xpos1, 0, thin, height / 2)
+    rect(xpos[0], 0, thin, height / 2)
     fill(0.4)
-    rect(m.xpos4, height / 2, thick, height / 2)
+    rect(xpos[3], height / 2, thick, height / 2)
     fill(0.8)
-    rect(m.xpos3, height / 2, thin, height / 2)
+    rect(xpos[2], height / 2, thin, height / 2)
 
-    m.xpos1 += mx / 16
-    m.xpos2 += mx / 64
-    m.xpos3 -= mx / 16
-    m.xpos4 -= mx / 64
-
-    if m.xpos1 < -thin:
-        m.xpos1 = width
-    if m.xpos1 > width:
-        m.xpos1 = -thin
-    if m.xpos2 < -thick:
-        m.xpos2 = width
-    if m.xpos2 > width:
-        m.xpos2 = -thick
-    if m.xpos3 < -thin:
-        m.xpos3 = width
-    if m.xpos3 > width:
-        m.xpos3 = -thin
-    if m.xpos4 < -thick:
-        m.xpos4 = width
-    if m.xpos4 > width:
-        m.xpos4 = -thick
+    for i in range(4):
+        xpos[i] += mx * speeds[i]
+        # Wrap around at the edges
+        if xpos[i] < -sizes[i]:
+            xpos[i] = width
+        elif xpos[i] > width:
+            xpos[i] = -sizes[i]
 
 
 run()
