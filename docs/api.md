@@ -198,6 +198,36 @@ p.apply(BOUNDS_BOX, geometry=duck)
 `SCATTER_SURFACE` and `SCATTER_VOLUME` place particles on or inside a geometry. The library prepares the geometry the
 first time and again after it changes.
 
+### Sketch model
+
+In Python, a sketch can keep its state in one object instead of globals. The value `setup()` returns is the sketch's
+model, and `draw` and the event callbacks receive it.
+
+```python
+class Ball:
+    x = 0.0
+    speed = 3.0
+
+def setup():
+    size(400, 400)
+    return Ball()
+
+def draw(ball):
+    ball.x = (ball.x + ball.speed) % width
+    background(20)
+    circle(ball.x, height / 2, 40)
+
+def mouse_pressed(ball):
+    ball.speed = -ball.speed
+```
+
+- A function can change the model in place, or return a new one that replaces it. Returning nothing keeps the current
+  one.
+- Event callbacks take the model first and then the event, as in `key_pressed(model, event)`. A file dialog's callback
+  can take the model and the path, as in `file_selected(model, path)`.
+- With hot reload, the model survives an edit. Editing `setup()` makes a new one.
+- When `setup()` returns nothing, the sketch uses globals.
+
 ### Lazy functions
 
 In Python, `@lazy` marks a function that runs only when something it uses has changed. Otherwise the call returns the last
