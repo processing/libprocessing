@@ -240,6 +240,27 @@ pub extern "C" fn processing_surface_create(
     .unwrap_or(0)
 }
 
+/// Create an offscreen surface: an image that a graphics context created on it renders into, and
+/// that `processing_image` can then draw into another graphics context. Returns the surface's
+/// ID, which is also its image ID.
+///
+/// SAFETY:
+/// - Init has been called.
+/// - This is called from the same thread as init.
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_surface_create_offscreen(
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+) -> u64 {
+    error::clear_error();
+    error::check(|| {
+        surface_create_offscreen(width, height, scale_factor, TextureFormat::Rgba16Float)
+    })
+    .map(|e| e.to_bits())
+    .unwrap_or(0)
+}
+
 /// Create a graphics context for a surface.
 ///
 /// SAFETY:
