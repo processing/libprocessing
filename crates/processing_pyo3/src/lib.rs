@@ -1814,51 +1814,55 @@ pub mod processing_py {
 
     /// Hands a dialog's answer to the sketch: returned, and passed to `callback` if there is one.
     fn selected(
+        module: &Bound<'_, PyModule>,
         path: Option<std::path::PathBuf>,
         callback: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Option<String>> {
         let path = path.map(|path| path.to_string_lossy().into_owned());
         if let Some(callback) = callback {
-            callback.call1((path.clone(),))?;
+            model::selected(module, &callback, path.clone())?;
         }
         Ok(path)
     }
 
     /// Asks for a file to open and returns its path, or `None` if the dialog is cancelled.
     #[pyfunction]
-    #[pyo3(signature = (prompt="Select a file", callback=None, *, folder=None))]
+    #[pyo3(pass_module, signature = (prompt="Select a file", callback=None, *, folder=None))]
     fn select_input(
+        module: &Bound<'_, PyModule>,
         prompt: &str,
         callback: Option<Bound<'_, PyAny>>,
         folder: Option<std::path::PathBuf>,
     ) -> PyResult<Option<String>> {
         let path = processing_glfw::desktop::select_input(prompt, folder.as_deref());
-        selected(path, callback)
+        selected(module, path, callback)
     }
 
     /// Asks where to save a file and returns the path, or `None` if the dialog is cancelled.
     #[pyfunction]
-    #[pyo3(signature = (prompt="Save as", callback=None, *, folder=None, name=None))]
+    #[pyo3(pass_module, signature = (prompt="Save as", callback=None, *, folder=None, name=None))]
     fn select_output(
+        module: &Bound<'_, PyModule>,
         prompt: &str,
         callback: Option<Bound<'_, PyAny>>,
         folder: Option<std::path::PathBuf>,
         name: Option<&str>,
     ) -> PyResult<Option<String>> {
         let path = processing_glfw::desktop::select_output(prompt, folder.as_deref(), name);
-        selected(path, callback)
+        selected(module, path, callback)
     }
 
     /// Asks for a folder and returns its path, or `None` if the dialog is cancelled.
     #[pyfunction]
-    #[pyo3(signature = (prompt="Select a folder", callback=None, *, folder=None))]
+    #[pyo3(pass_module, signature = (prompt="Select a folder", callback=None, *, folder=None))]
     fn select_folder(
+        module: &Bound<'_, PyModule>,
         prompt: &str,
         callback: Option<Bound<'_, PyAny>>,
         folder: Option<std::path::PathBuf>,
     ) -> PyResult<Option<String>> {
         let path = processing_glfw::desktop::select_folder(prompt, folder.as_deref());
-        selected(path, callback)
+        selected(module, path, callback)
     }
 
     /// Opens a web page in the default browser.

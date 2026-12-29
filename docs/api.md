@@ -223,7 +223,8 @@ def mouse_pressed(ball):
 
 - A function can change the model in place, or return a new one that replaces it. Returning nothing keeps the current
   one.
-- Event callbacks take the model first and then the event, as in `key_pressed(model, event)`.
+- Event callbacks take the model first and then the event, as in `key_pressed(model, event)`. A file dialog's callback
+  can take the model and the path, as in `file_selected(model, path)`.
 - With hot reload, the model survives an edit. Editing `setup()` makes a new one.
 - When `setup()` returns nothing, the sketch uses globals.
 

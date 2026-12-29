@@ -97,3 +97,17 @@ pub(crate) fn event(
     replace(module, returned)?;
     Ok(true)
 }
+
+/// Calls a file dialog's callback with the path, and the model first if it takes both.
+pub(crate) fn selected(
+    module: &Bound<'_, PyModule>,
+    callback: &Bound<'_, PyAny>,
+    path: Option<String>,
+) -> PyResult<()> {
+    match get(module) {
+        Some(model) if positional(callback)?.0 > 1 => {
+            replace(module, callback.call1((model, path))?)
+        }
+        _ => callback.call1((path,)).map(|_| ()),
+    }
+}
