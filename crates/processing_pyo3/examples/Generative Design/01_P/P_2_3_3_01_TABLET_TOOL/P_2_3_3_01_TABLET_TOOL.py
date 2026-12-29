@@ -98,14 +98,14 @@ image_alpha = 100 / 255
 def setup():
     global tablet, draw_items, font, img
     # use fullscreen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
 
     tablet = Tablet()
     draw_items = []
 
     # font = create_font("Arial")
-    font = create_font("ArnhemFineTT-Normal")  # GAP: create_font() raises "Font not found" for a font that is not installed (Processing falls back to the default font)
+    font = create_font("ArnhemFineTT-Normal")
     text_font(font)
     text_size(font_size_min)
     cursor(CROSS)

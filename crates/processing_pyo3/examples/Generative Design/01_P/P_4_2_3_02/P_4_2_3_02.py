@@ -83,7 +83,7 @@ video_visible = False
 
 def preload():
     global video
-    video = load_movie(video_src)  # GAP: no video playback; load_movie(path) -> Movie is missing
+    video = load_movie(video_src)  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
     file = open(subtitle_src, encoding="utf-8")
     lines = file.read().split("\n")
     file.close()

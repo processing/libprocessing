@@ -1,29 +1,43 @@
 # PrimitivePShape
 #
-# Using a PShape to display a primitive shape (in this case, ellipse).
+# Using a retained geometry to display a primitive shape (in this case, ellipse).
 from processing_py import *
 
-# The PShape object
+# The retained geometries
 circle = None
+outline = None
 
 
 def setup():
-    global circle
+    global circle, outline
     size(640, 360)
-    # Creating the PShape as an ellipse
-    circle = create_shape(ELLIPSE, 0, 0, 100, 50)  # GAP: create_shape(ELLIPSE, x, y, w, h) primitive shape
+    # Everything drawn inside a "with" block is stored in the geometry
+    circle = create_geometry()
+    with circle:
+        no_stroke()
+        fill(1.0)
+        ellipse(0, 0, 100, 50)
+
+    # The outline is a geometry of its own, so it can keep its color
+    outline = create_geometry()
+    with outline:
+        no_fill()
+        stroke(1.0)
+        stroke_weight(4)
+        ellipse(0, 0, 100, 50)
 
 
 def draw():
     background(0.2)
-    # We can dynamically set the stroke and fill of the shape
-    circle.set_stroke(color(1.0))  # GAP: Shape.set_stroke(color)
-    circle.set_stroke_weight(4)  # GAP: Shape.set_stroke_weight
-    circle.set_fill(color(remap(mouse_x, 0, width, 0, 1)))  # GAP: Shape.set_fill(color)
-    # We can use translate to move the PShape
+    # We can use translate to move the geometry
     translate(mouse_x, mouse_y)
-    # Drawing the PShape
-    shape(circle)  # GAP: shape(s) draws a retained shape
+    # The fill is multiplied with the colors stored in a geometry,
+    # so the white ellipse takes on whatever fill we set here
+    fill(remap(mouse_x, 0, width, 0, 1))
+    draw_geometry(circle)
+    # A white fill leaves the outline white
+    fill(1.0)
+    draw_geometry(outline)
 
 
 run()

@@ -57,7 +57,7 @@ def draw():
             bb = img_pixels[j][i].b
             tt = (rr + gg + bb) * 255
             stroke(rr, gg, gg)
-            line(i, j, tt / 10 - 20, i, j, tt / 10)  # GAP: 3D line(x1, y1, z1, x2, y2, z2)
+            line(i, j, tt / 10 - 20, i, j, tt / 10)
 
 
 run()

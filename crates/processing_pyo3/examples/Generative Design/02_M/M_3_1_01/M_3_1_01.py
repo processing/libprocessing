@@ -63,8 +63,8 @@ def draw():
     for y in range(y_count):
         begin_shape(QUAD_STRIP)
         for x in range(x_count + 1):
-            vertex(x, y, 0)  # GAP: vertex(x, y, z) in immediate mode
-            vertex(x, y + 1, 0)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, 0)
+            vertex(x, y + 1, 0)
         end_shape()
 
 

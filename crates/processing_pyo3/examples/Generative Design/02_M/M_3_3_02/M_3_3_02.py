@@ -594,9 +594,9 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)
+                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)
                     end_shape()
 
                     fill(hsva(random(min_h, max_h), random(min_s, max_s) / 100, random(min_b, max_b) / 100, self.mesh_alpha / 100))
@@ -604,9 +604,9 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)
                     end_shape()
 
             elif self.draw_mode == QUADS:
@@ -617,10 +617,10 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)
+                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)
+                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)
 
                     end_shape()
             else:
@@ -632,8 +632,8 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)
 
                 end_shape()
 
@@ -650,8 +650,8 @@ def setup():
     fill(0.0)
 
     # setup lights
-    directional_light(200 / 255, look_at=(-0.0, -0.0, 1))  # GAP: a light added in setup() does not light the shapes drawn in setup()
-    directional_light(200 / 255, look_at=(0.0, 0.0, -1))  # GAP: a light added in setup() does not light the shapes drawn in setup()
+    directional_light(200 / 255, look_at=(-0.0, -0.0, 1))
+    directional_light(200 / 255, look_at=(0.0, 0.0, -1))
     roughness(0.6)  # GAP: no light_specular() / specular() / shininess(); roughness() stands in for lightSpecular(230, 230, 230), specular(color(200)), shininess(5.0)
 
     # setup view

@@ -103,7 +103,7 @@ def draw():
                 h = row_height * 1.5
 
                 begin_shape()
-                fill(0.0, 180 / 255)  # GAP: per-vertex fill() inside begin_shape() is ignored, the whole shape takes one color
+                fill(0.0, 180 / 255)
                 vertex(x, y)
                 vertex(x + w, y)
                 # get component color values + aplha

@@ -55,7 +55,7 @@ def draw_branch(x, y, radius, level):
     # draw center dot
     fill(0.0)
     no_stroke()
-    ellipse(x, y, level * 1.5, level * 1.5)  # GAP: the zero-size ellipse at level 0 logs "slab_allocator: Use-after-free" errors
+    ellipse(x, y, level * 1.5, level * 1.5)
 
     # as long as level is greater than zero, draw sub-branches
     if level > 0:

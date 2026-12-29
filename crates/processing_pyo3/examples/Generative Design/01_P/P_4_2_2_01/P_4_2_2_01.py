@@ -48,7 +48,7 @@ def setup():
     # specify a path to load a video
     # or simply put it into the data folder
     path = "your/path/to/video"
-    movie = load_movie(path)  # GAP: no video playback; load_movie(path) -> Movie is missing
+    movie = load_movie(path)  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
     movie.play()  # GAP: Movie.play()
 
     tile_width = width / tile_count_x

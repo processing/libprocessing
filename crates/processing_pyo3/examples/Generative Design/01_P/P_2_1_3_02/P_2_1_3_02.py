@@ -105,7 +105,7 @@ def draw():
                     elif draw_mode == 2:
                         background_color = 1.0
                         stroke(0.0)
-                        stroke_weight(line_weight)  # GAP: a zero-weight line drawn last in the frame makes every earlier stroke vanish (line_weight ends each tile at 0)
+                        stroke_weight(line_weight)
                     elif draw_mode == 3:
                         background_color = 0.0
                         stroke(stroke_color / 360)

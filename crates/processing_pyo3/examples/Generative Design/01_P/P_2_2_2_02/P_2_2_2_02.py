@@ -99,7 +99,7 @@ def draw():
         # ------ if agent is crossing his path or border was reached ------
         px = int(pos_x)
         py = int(pos_y)
-        if get(px, py) != color(1.0) or reached_border:  # GAP: get() reads the white background back as 0.99999994, which never equals color(1.0), so the agent turns on every step
+        if get(px, py) != color(1.0) or reached_border:
             angle = get_random_angle(direction)
             distance = dist(pos_x, pos_y, pos_x_cross, pos_y_cross)
             if distance >= min_length:

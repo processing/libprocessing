@@ -24,9 +24,9 @@ def draw():
     no_stroke()
     box(90)
     stroke(1.0)
-    line(-100, 0, 0, 100, 0, 0)  # GAP: 3D line(x1, y1, z1, x2, y2, z2)
-    line(0, -100, 0, 0, 100, 0)  # GAP: 3D line(x1, y1, z1, x2, y2, z2)
-    line(0, 0, -100, 0, 0, 100)  # GAP: 3D line(x1, y1, z1, x2, y2, z2)
+    line(-100, 0, 0, 100, 0, 0)
+    line(0, -100, 0, 0, 100, 0)
+    line(0, 0, -100, 0, 0, 100)
 
 
 run()
