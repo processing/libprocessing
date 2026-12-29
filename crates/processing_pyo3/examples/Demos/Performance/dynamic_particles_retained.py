@@ -5,70 +5,64 @@
 # updates their positions and tints and uploads them once per frame.
 from processing_py import *
 
+particle_system = None
+quad = None
+sprite = None
+mat = None
+
 npart_total = 10000
 npart_per_frame = 25
 speed = 1.0
 gravity = 0.05
 part_size = 20
 
-part_lifetime = npart_total // npart_per_frame
+part_lifetime = 0
+positions = []
+velocities = []
+lifetimes = []
+tints = []
 
+fcount = 0
+lastm = 0
+frate = 0
 fint = 3
 
 
-class Model:
-    def __init__(self):
-        self.sprite = load_image("data/sprite.png")
-
-        self.particle_system = create_particles(npart_total, attributes=[Attribute.position(), Attribute.color()])
-        # Each particle's tint comes from the color buffer (the setTint of the original)
-        self.mat = create_material(unlit=True, albedo=self.particle_system.buffer("color"))
-
-        # The sprite quad every particle is drawn with
-        self.quad = create_geometry(topology=TRIANGLES)
-
-        self.positions = []
-        self.velocities = []
-        self.lifetimes = []
-        self.tints = []
-
-        self.fcount = 0
-        self.lastm = 0
-        self.frate = 0
-
-
 def setup():
+    global particle_system, quad, sprite, mat, part_lifetime
     size(640, 480)
     mode_3d()
     frame_rate(120)
 
-    model = Model()
+    sprite = load_image("data/sprite.png")
 
-    model.quad.uv(0, 0)
-    model.quad.vertex(-part_size / 2, -part_size / 2, 0)
-    model.quad.uv(1, 0)
-    model.quad.vertex(+part_size / 2, -part_size / 2, 0)
-    model.quad.uv(1, 1)
-    model.quad.vertex(+part_size / 2, +part_size / 2, 0)
-    model.quad.uv(0, 1)
-    model.quad.vertex(-part_size / 2, +part_size / 2, 0)
+    particle_system = create_particles(npart_total, attributes=[Attribute.position(), Attribute.color()])
+    # Each particle's tint comes from the color buffer (the setTint of the original)
+    mat = create_material(unlit=True, albedo=particle_system.buffer("color"))
+
+    # The sprite quad every particle is drawn with
+    quad = create_geometry(topology=TRIANGLES)
+    quad.uv(0, 0)
+    quad.vertex(-part_size / 2, -part_size / 2, 0)
+    quad.uv(1, 0)
+    quad.vertex(+part_size / 2, -part_size / 2, 0)
+    quad.uv(1, 1)
+    quad.vertex(+part_size / 2, +part_size / 2, 0)
+    quad.uv(0, 1)
+    quad.vertex(-part_size / 2, +part_size / 2, 0)
     for i in (0, 1, 2, 0, 2, 3):
-        model.quad.index(i)
+        quad.index(i)
 
-    init_positions(model.positions, model.tints)
-    init_velocities(model.velocities)
-    init_lifetimes(model.lifetimes)
+    part_lifetime = npart_total // npart_per_frame
+    init_positions()
+    init_velocities()
+    init_lifetimes()
 
-    return model
 
-
-def draw(model):
+def draw():
+    global fcount, lastm, frate
     background(0.0)
 
-    positions = model.positions
-    velocities = model.velocities
-    lifetimes = model.lifetimes
-    tints = model.tints
     for n in range(npart_total):
         lifetimes[n] += 1
         if lifetimes[n] == part_lifetime:
@@ -92,38 +86,38 @@ def draw(model):
         else:
             tints[n] = [0.0, 0.0, 0.0, 0.0]
 
-    model.particle_system.buffer("position").write(positions)
-    model.particle_system.buffer("color").write(tints)
+    particle_system.buffer("position").write(positions)
+    particle_system.buffer("color").write(tints)
 
     no_stroke()
-    material(model.mat)
-    texture(model.sprite)
-    particles(model.particle_system, model.quad)
+    material(mat)
+    texture(sprite)
+    particles(particle_system, quad)
     no_texture()
 
-    model.fcount += 1
+    fcount += 1
     m = millis()
-    if m - model.lastm > 1000 * fint:
-        model.frate = model.fcount / fint
-        model.fcount = 0
-        model.lastm = m
-        print("fps: " + str(model.frate))
-    window_title("fps: " + str(model.frate))
+    if m - lastm > 1000 * fint:
+        frate = fcount / fint
+        fcount = 0
+        lastm = m
+        print("fps: " + str(frate))
+    window_title("fps: " + str(frate))
 
 
-def init_positions(positions, tints):
+def init_positions():
     for n in range(npart_total):
         # Parked far away until the particle is born
         positions.append([0.0, 0.0, -100000.0])
         tints.append([0.0, 0.0, 0.0, 0.0])
 
 
-def init_velocities(velocities):
+def init_velocities():
     for n in range(npart_total):
         velocities.append(Vec2())
 
 
-def init_lifetimes(lifetimes):
+def init_lifetimes():
     # Initializing particles with negative lifetimes so they are added
     # progressively into the screen during the first frames of the sketch
     t = -1

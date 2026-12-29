@@ -4,40 +4,39 @@
 # Press and hold any key to watch the scanning.
 from processing_py import *
 
+img = None
+direction = 1
 
-class Model:
-    def __init__(self):
-        self.img = load_image("data/sea.jpg")
-        self.direction = 1
-        self.signal = 0.0
+signal = 0.0
 
 
 def setup():
+    global img
     size(640, 360)
     pixel_density(1)
     stroke(1.0)
-    m = Model()
+    img = load_image("data/sea.jpg")
     flush()  # make the image's pixels readable right away
-    return m
 
 
-def draw(m):
-    if m.signal > m.img.height - 1 or m.signal < 0:
-        m.direction = m.direction * -1
+def draw():
+    global direction, signal
+    if signal > img.height - 1 or signal < 0:
+        direction = direction * -1
     if mouse_is_pressed:
-        m.signal = abs(mouse_y % m.img.height)
+        signal = abs(mouse_y % img.height)
     else:
-        m.signal += 0.3 * m.direction
+        signal += 0.3 * direction
 
     if key_is_pressed:
-        image(m.img, 0, 0)
-        line(0, m.signal, m.img.width, m.signal)
+        image(img, 0, 0)
+        line(0, signal, img.width, signal)
     else:
-        px = m.img.pixels
+        px = img.pixels
         pixels = load_pixels()
-        signal_offset = int(m.signal) * m.img.width
-        for y in range(m.img.height):
-            pixels[y * width:y * width + m.img.width] = px[signal_offset:signal_offset + m.img.width]
+        signal_offset = int(signal) * img.width
+        for y in range(img.height):
+            pixels[y * width:y * width + img.width] = px[signal_offset:signal_offset + img.width]
         update_pixels(pixels)
 
 

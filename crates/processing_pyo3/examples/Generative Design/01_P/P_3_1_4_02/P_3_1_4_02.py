@@ -37,6 +37,15 @@ from datetime import datetime
 
 from processing_py import *
 
+joined_text = ""
+
+treemap = None
+
+font = None
+
+do_sort = True
+row_direction = "both"
+
 
 # JavaScript division: x / 0 is Infinity (0 / 0 is NaN) instead of an error
 def divide(a, b):
@@ -295,62 +304,56 @@ class Treemap:
             act_index = i + 1
 
 
-class Model:
-    def __init__(self):
-        self.do_sort = True
-        self.row_direction = "both"
-
-        self.font = load_font("data/miso-bold.ttf")
-        # open() resolves against the cwd, so build the path from this file
-        path = os.path.join(os.path.dirname(__file__), "data", "pride_and_prejudice.txt")
-        with open(path, encoding="utf-8") as f:
-            joined_text = f.read().splitlines()
-
-        joined_text = " ".join(joined_text)
-        # If you want to get rid of all number chars too, just uncomment the following line
-        # joined_text = re.sub(r"\d+", "", joined_text)
-        words = re.findall(r"\w+", joined_text, re.ASCII)
-
-        # create the main treemap
-        self.treemap = Treemap(1, 1, width - 3, height - 3, {
-            "sort": self.do_sort,
-            "direction": self.row_direction,
-            "padding": 2,
-            "ignore": []
-        })
-
-        # make a list for the nested treemaps
-        sub_treemaps = [None] * 10
-
-        # count words
-        for i in range(len(words)):
-            w = words[i].lower()
-            index = len(w)
-            # Add only words with less than 10 letters
-            if index < 10:
-                t = sub_treemaps[index]
-                if t is None:
-                    t = self.treemap.add_treemap(index)
-                    sub_treemaps[index] = t
-                t.add_data(w)
-
-        self.treemap.calculate()
-
-
 def setup():
+    global font, joined_text, treemap
     full_screen()
-    return Model()
+
+    font = load_font("data/miso-bold.ttf")
+    # open() resolves against the cwd, so build the path from this file
+    path = os.path.join(os.path.dirname(__file__), "data", "pride_and_prejudice.txt")
+    with open(path, encoding="utf-8") as f:
+        joined_text = f.read().splitlines()
+
+    joined_text = " ".join(joined_text)
+    # If you want to get rid of all number chars too, just uncomment the following line
+    # joined_text = re.sub(r"\d+", "", joined_text)
+    words = re.findall(r"\w+", joined_text, re.ASCII)
+
+    # create the main treemap
+    treemap = Treemap(1, 1, width - 3, height - 3, {
+        "sort": do_sort,
+        "direction": row_direction,
+        "padding": 2,
+        "ignore": []
+    })
+
+    # make a list for the nested treemaps
+    sub_treemaps = [None] * 10
+
+    # count words
+    for i in range(len(words)):
+        w = words[i].lower()
+        index = len(w)
+        # Add only words with less than 10 letters
+        if index < 10:
+            t = sub_treemaps[index]
+            if t is None:
+                t = treemap.add_treemap(index)
+                sub_treemaps[index] = t
+            t.add_data(w)
+
+    treemap.calculate()
 
 
-def draw(m):
+def draw():
     background(1.0)
 
     text_align(CENTER, BASELINE)
 
     stroke_weight(1)
 
-    for i in range(len(m.treemap.items)):
-        sub_treemap = m.treemap.items[i]
+    for i in range(len(treemap.items)):
+        sub_treemap = treemap.items[i]
         if not sub_treemap.ignored:
             # h = remap(i, 0, len(treemap.items), 50, 150)
 
@@ -365,12 +368,12 @@ def draw(m):
                 rect(item.x, item.y, item.w, item.h)
 
                 word = sub_treemap.items[j].data
-                text_font(m.font)
+                text_font(font)
                 text_size(100)
                 text_w = text_width(word)
                 font_size = 100 * (item.w * 0.9) / text_w
                 font_size = min(font_size, (item.h * 0.9))
-                text_font(m.font)
+                text_font(font)
                 text_size(font_size)
 
                 fill(0.0)
@@ -380,47 +383,48 @@ def draw(m):
     no_loop()
 
 
-def key_typed(m):
+def key_typed():
+    global do_sort, row_direction
     # export png
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "r" or key == "R":
-        m.do_sort = not m.do_sort
-        m.treemap.options["sort"] = m.do_sort
-        m.treemap.calculate()
+        do_sort = not do_sort
+        treemap.options["sort"] = do_sort
+        treemap.calculate()
         loop()
     if key == "h" or key == "H":
-        m.row_direction = "horizontal"
-        m.treemap.options["direction"] = m.row_direction
-        m.treemap.calculate()
+        row_direction = "horizontal"
+        treemap.options["direction"] = row_direction
+        treemap.calculate()
         loop()
     if key == "v" or key == "V":
-        m.row_direction = "vertical"
-        m.treemap.options["direction"] = m.row_direction
-        m.treemap.calculate()
+        row_direction = "vertical"
+        treemap.options["direction"] = row_direction
+        treemap.calculate()
         loop()
     if key == "b" or key == "B":
-        m.row_direction = "both"
-        m.treemap.options["direction"] = m.row_direction
-        m.treemap.calculate()
+        row_direction = "both"
+        treemap.options["direction"] = row_direction
+        treemap.calculate()
         loop()
 
     # number key 1 - 9
     if key is not None and key >= "1" and key <= "9":
         num = int(key)
         # search for the pressed number in the ignore list
-        if num in m.treemap.options["ignore"]:
+        if num in treemap.options["ignore"]:
             # found value, so remove it
-            m.treemap.options["ignore"].remove(num)
+            treemap.options["ignore"].remove(num)
         else:
             # not found, so add to list
-            m.treemap.options["ignore"].append(num)
-        m.treemap.calculate()
+            treemap.options["ignore"].append(num)
+        treemap.calculate()
         loop()
     if key == "0":
-        m.treemap.options["ignore"] = []
-        m.treemap.calculate()
+        treemap.options["ignore"] = []
+        treemap.calculate()
         loop()
 
 

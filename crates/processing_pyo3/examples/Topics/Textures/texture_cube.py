@@ -5,33 +5,32 @@
 # geometry and the effect of texture().
 from processing_py import *
 
-
-class Model:
-    def __init__(self):
-        self.tex = load_image("data/berlin-1.jpg")
-        self.cube = textured_cube()
-        self.rotx = PI / 4
-        self.roty = PI / 4
+tex = None
+cube = None
+rotx = PI / 4
+roty = PI / 4
 
 
 def setup():
+    global tex, cube
     size(640, 360)
     mode_3d()
+    tex = load_image("data/berlin-1.jpg")
+    cube = textured_cube()
     fill(1.0)
     stroke(0.17, 0.19, 0.13)
-    return Model()
 
 
-def draw(m):
+def draw():
     background(0.0)
     no_stroke()
     translate(0, 0, -100)
-    rotate_x(m.rotx)
-    rotate_y(m.roty)
+    rotate_x(rotx)
+    rotate_y(roty)
     scale(90)
     unlit()
-    texture(m.tex)
-    draw_geometry(m.cube)
+    texture(tex)
+    draw_geometry(cube)
     no_texture()
 
 
@@ -70,10 +69,11 @@ def textured_cube():
     return g
 
 
-def mouse_dragged(m):
+def mouse_dragged():
+    global rotx, roty
     rate = 0.01
-    m.rotx += (pmouse_y - mouse_y) * rate
-    m.roty += (mouse_x - pmouse_x) * rate
+    rotx += (pmouse_y - mouse_y) * rate
+    roty += (mouse_x - pmouse_x) * rate
 
 
 run()

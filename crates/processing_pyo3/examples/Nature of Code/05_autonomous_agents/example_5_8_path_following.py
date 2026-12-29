@@ -15,45 +15,47 @@
 from processing_py import *
 import math
 
+# Using this variable to decide whether to draw all the stuff
+debug = True
 
-class Model:
-    def __init__(self):
-        # Using this variable to decide whether to draw all the stuff
-        self.debug = True
+# A path object (series of connected points)
+path = None
 
-        # A path object (series of connected points)
-        self.path = new_path()
-
-        # Two vehicles
-        # Each vehicle has different maxspeed and maxforce for demo purposes
-        self.car1 = Vehicle(0, height / 2, 2, 0.04)
-        self.car2 = Vehicle(0, height / 2, 3, 0.1)
+# Two vehicles
+car1 = None
+car2 = None
 
 
 def setup():
+    global car1, car2
     print("Hit space bar to toggle debugging lines.<br>Click the mouse to generate a new path.")
 
     size(640, 360)
-    return Model()
+    new_path()
+
+    # Each vehicle has different maxspeed and maxforce for demo purposes
+    car1 = Vehicle(0, height / 2, 2, 0.04)
+    car2 = Vehicle(0, height / 2, 3, 0.1)
 
 
-def draw(m):
+def draw():
     background(1.0)
     # Display the path
-    m.path.show()
+    path.show()
     # The boids follow the path
-    m.car1.follow(m.path, m.debug)
-    m.car2.follow(m.path, m.debug)
+    car1.follow(path)
+    car2.follow(path)
     # Call the generic run method (update, borders, display, etc.)
-    m.car1.run()
-    m.car2.run()
+    car1.run()
+    car2.run()
 
     # Check if it gets to the end of the path since it's not a loop
-    m.car1.borders(m.path)
-    m.car2.borders(m.path)
+    car1.borders(path)
+    car2.borders(path)
 
 
 def new_path():
+    global path
     # A path is a series of connected points
     # A more sophisticated path might be a curve
     path = Path()
@@ -61,16 +63,16 @@ def new_path():
     path.add_point(random(0, width / 2), random(0, height))
     path.add_point(random(width / 2, width), random(0, height))
     path.add_point(width + 20, height / 2)
-    return path
 
 
-def key_pressed(m):
+def key_pressed():
+    global debug
     if key == " ":
-        m.debug = not m.debug
+        debug = not debug
 
 
-def mouse_pressed(m):
-    m.path = new_path()
+def mouse_pressed():
+    new_path()
 
 
 # Path Following
@@ -128,7 +130,7 @@ class Vehicle:
 
     # This function implements Craig Reynolds' path following algorithm
     # http://www.red3d.com/cwr/steer/PathFollow.html
-    def follow(self, path, debug):
+    def follow(self, path):
         # Predict location 50 (arbitrary choice) frames ahead
         # This could be based on speed
         future = self.velocity.with_mag(50)

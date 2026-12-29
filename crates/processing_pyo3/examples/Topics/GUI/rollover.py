@@ -4,59 +4,63 @@
 # to change the color of the outside rectangle.
 from processing_py import *
 
+rect_x = 0  # Position of square button
+rect_y = 0
+circle_x = 0  # Position of circle button
+circle_y = 0
 rect_size = 90  # Diameter of rect
 circle_size = 93  # Diameter of circle
 
+rect_color = None
+circle_color = None
+base_color = None
 
-class Model:
-    def __init__(self):
-        self.rect_color = color(0.0)
-        self.circle_color = color(1.0)
-        self.base_color = color(0.4)
-        # Position of circle button
-        self.circle_x = width // 2 + circle_size // 2 + 10
-        self.circle_y = height // 2
-        # Position of square button
-        self.rect_x = width // 2 - rect_size - 10
-        self.rect_y = height // 2 - rect_size // 2
-        self.rect_over = False
-        self.circle_over = False
+rect_over = False
+circle_over = False
 
 
 def setup():
+    global rect_color, circle_color, base_color, circle_x, circle_y, rect_x, rect_y
     size(640, 360)
+    rect_color = color(0.0)
+    circle_color = color(1.0)
+    base_color = color(0.4)
+    circle_x = width // 2 + circle_size // 2 + 10
+    circle_y = height // 2
+    rect_x = width // 2 - rect_size - 10
+    rect_y = height // 2 - rect_size // 2
     ellipse_mode(CENTER)
-    return Model()
 
 
-def draw(m):
-    update(m, mouse_x, mouse_y)
+def draw():
+    update(mouse_x, mouse_y)
 
     no_stroke()
-    if m.rect_over:
-        background(m.rect_color)
-    elif m.circle_over:
-        background(m.circle_color)
+    if rect_over:
+        background(rect_color)
+    elif circle_over:
+        background(circle_color)
     else:
-        background(m.base_color)
+        background(base_color)
 
     stroke(1.0)
-    fill(m.rect_color)
-    rect(m.rect_x, m.rect_y, rect_size, rect_size)
+    fill(rect_color)
+    rect(rect_x, rect_y, rect_size, rect_size)
     stroke(0.0)
-    fill(m.circle_color)
-    ellipse(m.circle_x, m.circle_y, circle_size, circle_size)
+    fill(circle_color)
+    ellipse(circle_x, circle_y, circle_size, circle_size)
 
 
-def update(m, x, y):
-    if over_circle(m.circle_x, m.circle_y, circle_size):
-        m.circle_over = True
-        m.rect_over = False
-    elif over_rect(m.rect_x, m.rect_y, rect_size, rect_size):
-        m.rect_over = True
-        m.circle_over = False
+def update(x, y):
+    global circle_over, rect_over
+    if over_circle(circle_x, circle_y, circle_size):
+        circle_over = True
+        rect_over = False
+    elif over_rect(rect_x, rect_y, rect_size, rect_size):
+        rect_over = True
+        circle_over = False
     else:
-        m.circle_over = m.rect_over = False
+        circle_over = rect_over = False
 
 
 def over_rect(x, y, w, h):

@@ -5,68 +5,76 @@
 # the background.
 from processing_py import *
 
+rect_x = 0  # Position of square button
+rect_y = 0
+circle_x = 0  # Position of circle button
+circle_y = 0
 rect_size = 90  # Diameter of rect
 circle_size = 93  # Diameter of circle
-
-
-class Model:
-    def __init__(self):
-        # Position of square button
-        self.rect_x = width // 2 - rect_size - 10
-        self.rect_y = height // 2 - rect_size // 2
-        # Position of circle button
-        self.circle_x = width // 2 + circle_size // 2 + 10
-        self.circle_y = height // 2
-        self.rect_color = color(0.0)
-        self.rect_highlight = color(0.2)
-        self.circle_color = color(1.0)
-        self.circle_highlight = color(0.8)
-        self.current_color = color(0.4)
-        self.rect_over = False
-        self.circle_over = False
+rect_color = None
+circle_color = None
+base_color = None
+rect_highlight = None
+circle_highlight = None
+current_color = None
+rect_over = False
+circle_over = False
 
 
 def setup():
+    global rect_color, rect_highlight, circle_color, circle_highlight, base_color, current_color
+    global circle_x, circle_y, rect_x, rect_y
     size(640, 360)
+    rect_color = color(0.0)
+    rect_highlight = color(0.2)
+    circle_color = color(1.0)
+    circle_highlight = color(0.8)
+    base_color = color(0.4)
+    current_color = base_color
+    circle_x = width // 2 + circle_size // 2 + 10
+    circle_y = height // 2
+    rect_x = width // 2 - rect_size - 10
+    rect_y = height // 2 - rect_size // 2
     ellipse_mode(CENTER)
-    return Model()
 
 
-def draw(m):
-    update(m)
-    background(m.current_color)
+def draw():
+    update(mouse_x, mouse_y)
+    background(current_color)
 
-    if m.rect_over:
-        fill(m.rect_highlight)
+    if rect_over:
+        fill(rect_highlight)
     else:
-        fill(m.rect_color)
+        fill(rect_color)
     stroke(1.0)
-    rect(m.rect_x, m.rect_y, rect_size, rect_size)
+    rect(rect_x, rect_y, rect_size, rect_size)
 
-    if m.circle_over:
-        fill(m.circle_highlight)
+    if circle_over:
+        fill(circle_highlight)
     else:
-        fill(m.circle_color)
+        fill(circle_color)
     stroke(0.0)
-    ellipse(m.circle_x, m.circle_y, circle_size, circle_size)
+    ellipse(circle_x, circle_y, circle_size, circle_size)
 
 
-def update(m):
-    if over_circle(m.circle_x, m.circle_y, circle_size):
-        m.circle_over = True
-        m.rect_over = False
-    elif over_rect(m.rect_x, m.rect_y, rect_size, rect_size):
-        m.rect_over = True
-        m.circle_over = False
+def update(x, y):
+    global circle_over, rect_over
+    if over_circle(circle_x, circle_y, circle_size):
+        circle_over = True
+        rect_over = False
+    elif over_rect(rect_x, rect_y, rect_size, rect_size):
+        rect_over = True
+        circle_over = False
     else:
-        m.circle_over = m.rect_over = False
+        circle_over = rect_over = False
 
 
-def mouse_pressed(m):
-    if m.circle_over:
-        m.current_color = m.circle_color
-    if m.rect_over:
-        m.current_color = m.rect_color
+def mouse_pressed():
+    global current_color
+    if circle_over:
+        current_color = circle_color
+    if rect_over:
+        current_color = rect_color
 
 
 def over_rect(x, y, w, h):

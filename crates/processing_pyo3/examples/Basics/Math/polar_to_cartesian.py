@@ -5,32 +5,36 @@
 # The calculations are x=r*cos(theta) and y=r*sin(theta).
 from processing_py import *
 
+r = 0.0
 
-class Model:
-    def __init__(self):
-        # Initialize all values
-        self.r = height * 0.45
-
-        # Angle and angular velocity, acceleration
-        self.theta = 0
-        self.theta_vel = 0
-        self.theta_acc = 0.0001
+# Angle and angular velocity, acceleration
+theta = 0.0
+theta_vel = 0.0
+theta_acc = 0.0
 
 
 def setup():
+    global r, theta, theta_vel, theta_acc
     size(640, 360)
-    return Model()
+
+    # Initialize all values
+    r = height * 0.45
+    theta = 0
+    theta_vel = 0
+    theta_acc = 0.0001
 
 
-def draw(m):
+def draw():
+    global theta, theta_vel
+
     background(0.0)
 
     # Translate the origin point to the center of the screen
     translate(width / 2, height / 2)
 
     # Convert polar to cartesian
-    x = m.r * cos(m.theta)
-    y = m.r * sin(m.theta)
+    x = r * cos(theta)
+    y = r * sin(theta)
 
     # Draw the ellipse at the cartesian coordinate
     ellipse_mode(CENTER)
@@ -39,8 +43,8 @@ def draw(m):
     ellipse(x, y, 32, 32)
 
     # Apply acceleration and velocity to angle
-    m.theta_vel += m.theta_acc
-    m.theta += m.theta_vel
+    theta_vel += theta_acc
+    theta += theta_vel
 
 
 run()

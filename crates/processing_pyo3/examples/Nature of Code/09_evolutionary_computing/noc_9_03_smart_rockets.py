@@ -22,71 +22,80 @@
 # http://www.blprnt.com/smartrockets/
 from processing_py import *
 
+lifetime = 0  # How long should each generation live
+
+population = None  # Population
+
+lifecycle = 0  # Timer for cycle of generation
+recordtime = 0  # Fastest time to target
+
+target = None  # Target position
+
 # diam = 24          # Size of target
 
-
-class Model:
-    def __init__(self):
-        # The number of cycles we will allow a generation to live
-        self.lifetime = 300
-
-        # Initialize variables
-        self.lifecycle = 0  # Timer for cycle of generation
-        self.recordtime = self.lifetime  # Fastest time to target
-
-        self.target = Obstacle(width / 2 - 12, 24, 24, 24)  # Target position
-
-        # Create a population with a mutation rate, and population max
-        mutation_rate = 0.01
-        self.population = Population(mutation_rate, 50, self.lifetime)
-
-        # Create the obstacle course
-        self.obstacles = []  # an array list to keep track of all the obstacles!
-        self.obstacles.append(Obstacle(width / 2 - 100, height / 2, 200, 10))
+obstacles = []  # an array list to keep track of all the obstacles!
 
 
 def setup():
+    global lifetime, lifecycle, recordtime, target, population, obstacles
     size(640, 360)
-    return Model()
+    # The number of cycles we will allow a generation to live
+    lifetime = 300
+
+    # Initialize variables
+    lifecycle = 0
+    recordtime = lifetime
+
+    target = Obstacle(width / 2 - 12, 24, 24, 24)
+
+    # Create a population with a mutation rate, and population max
+    mutation_rate = 0.01
+    population = Population(mutation_rate, 50)
+
+    # Create the obstacle course
+    obstacles = []
+    obstacles.append(Obstacle(width / 2 - 100, height / 2, 200, 10))
 
 
-def draw(model):
+def draw():
+    global lifecycle, recordtime
     background(0.5)
 
     # Draw the start and target positions
-    model.target.display()
+    target.display()
 
     # If the generation hasn't ended yet
-    if model.lifecycle < model.lifetime:
-        model.population.live(model.obstacles, model.target)
-        if model.population.target_reached() and model.lifecycle < model.recordtime:
-            model.recordtime = model.lifecycle
-        model.lifecycle += 1
+    if lifecycle < lifetime:
+        population.live(obstacles)
+        if population.target_reached() and lifecycle < recordtime:
+            recordtime = lifecycle
+        lifecycle += 1
         # Otherwise a new generation
     else:
-        model.lifecycle = 0
-        model.population.calc_fitness()
-        model.population.selection()
-        model.population.reproduction()
+        lifecycle = 0
+        population.calc_fitness()
+        population.selection()
+        population.reproduction()
 
     # Draw the obstacles
-    for i in range(len(model.obstacles)):
-        model.obstacles[i].display()
+    for i in range(len(obstacles)):
+        obstacles[i].display()
 
     # Display some info
     fill(0.0)
     no_stroke()
-    text("Generation #: " + str(model.population.get_generations()), 10, 18)
-    text("Cycles left: " + str(model.lifetime - model.lifecycle), 10, 36)
-    text("Record cycles: " + str(model.recordtime), 10, 54)
+    text("Generation #: " + str(population.get_generations()), 10, 18)
+    text("Cycles left: " + str(lifetime - lifecycle), 10, 36)
+    text("Record cycles: " + str(recordtime), 10, 54)
 
 
 # Move the target if the mouse is pressed
 # System will adapt to new target
-def mouse_pressed(model):
-    model.target.position.x = mouse_x
-    model.target.position.y = mouse_y
-    model.recordtime = model.lifetime
+def mouse_pressed():
+    global recordtime
+    target.position.x = mouse_x
+    target.position.y = mouse_y
+    recordtime = lifetime
 
 
 # Pathfinding w/ Genetic Algorithms
@@ -94,7 +103,7 @@ def mouse_pressed(model):
 
 # DNA is an array of vectors
 class DNA:
-    def __init__(self, newgenes=None, lifetime=0):
+    def __init__(self, newgenes=None):
         # The maximum strength of the forces
         self.maxforce = 0.1
 
@@ -176,7 +185,7 @@ class Obstacle:
 
 # Initialize the population
 class Population:
-    def __init__(self, m, num, lifetime):
+    def __init__(self, m, num):
         self.mutation_rate = m  # Mutation rate
         self.population = []  # Array to hold the current population
         self.mating_pool = []  # ArrayList which we will use for our "mating pool"
@@ -185,13 +194,13 @@ class Population:
         # make a new set of creatures
         for i in range(num):
             position = Vec2(width / 2, height + 20)
-            self.population.append(Rocket(position, DNA(lifetime=lifetime), num))
+            self.population.append(Rocket(position, DNA(), num))
 
-    def live(self, os, target):
+    def live(self, os):
         # For every creature
         for i in range(len(self.population)):
             # If it finishes, mark it down as done!
-            self.population[i].check_target(target)
+            self.population[i].check_target()
             self.population[i].run(os)
 
     # Did anything finish?
@@ -310,7 +319,7 @@ class Rocket:
             self.display()
 
     # Did I make it to the target?
-    def check_target(self, target):
+    def check_target(self):
         d = dist(self.position.x, self.position.y, target.position.x, target.position.y)
         if d < self.record_dist:
             self.record_dist = d

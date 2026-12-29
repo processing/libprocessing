@@ -9,39 +9,38 @@
 # Click the mouse to add a new boid.
 from processing_py import *
 
+flock = None
+
+title_last_time = 0.0
+title_last_frame = 0
 boid_count = 150
 
-
-class Model:
-    def __init__(self):
-        self.flock = Flock()
-        # Add an initial set of boids into the system
-        for i in range(boid_count):
-            self.flock.add_boid(Boid(width / 2, height / 2))
-        self.title_last_time = 0.0
-        self.title_last_frame = 0
-
-
 def setup():
+    global flock
     size(640, 360)
-    return Model()
+    flock = Flock()
+    # Add an initial set of boids into the system
+    for i in range(boid_count):
+        flock.add_boid(Boid(width / 2, height / 2))
 
 
-def draw(m):
-    title_elapsed = elapsed_time - m.title_last_time
+def draw():
+    global title_last_time, title_last_frame
+
+    title_elapsed = elapsed_time - title_last_time
     if title_elapsed >= 0.5:
-        fps = (frame_count - m.title_last_frame) / title_elapsed
+        fps = (frame_count - title_last_frame) / title_elapsed
         window_title(f"Flocking — {boid_count:,} boids — {fps:.0f} FPS")
-        m.title_last_time = elapsed_time
-        m.title_last_frame = frame_count
+        title_last_time = elapsed_time
+        title_last_frame = frame_count
 
     background(50)
-    m.flock.run()
+    flock.run()
 
 
 # Add a new boid into the System
-def mouse_pressed(m):
-    m.flock.add_boid(Boid(mouse_x, mouse_y))
+def mouse_pressed():
+    flock.add_boid(Boid(mouse_x, mouse_y))
 
 
 # The Flock (a list of Boid objects)

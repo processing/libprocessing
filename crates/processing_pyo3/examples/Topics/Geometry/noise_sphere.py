@@ -5,49 +5,48 @@
 from processing_py import *
 
 cuantos = 4000
-
-
-class Model:
-    def __init__(self):
-        self.radio = height / 3
-        self.rx = 0
-        self.ry = 0
-        # All the hairs are segments of one LINES geometry, moved in place each frame
-        self.pelos = create_geometry(topology=LINES)
-        self.lista = []
-        for i in range(cuantos):
-            self.lista.append(Pelo(i, self.radio, self.pelos))
+lista = []
+radio = 0
+rx = 0
+ry = 0
+# All the hairs are segments of one LINES geometry, moved in place each frame
+pelos = None
 
 
 def setup():
+    global radio, pelos
     size(640, 360)
     mode_3d()
+    radio = height / 3
+    pelos = create_geometry(topology=LINES)
+    for i in range(cuantos):
+        lista.append(Pelo(i))
     noise_detail(3)
-    return Model()
 
 
-def draw(m):
+def draw():
+    global rx, ry
     background(0.0)
 
     rxp = ((mouse_x - (width / 2)) * 0.005)
     ryp = ((mouse_y - (height / 2)) * 0.005)
-    m.rx = (m.rx * 0.9) + (rxp * 0.1)
-    m.ry = (m.ry * 0.9) + (ryp * 0.1)
-    rotate_y(m.rx)
-    rotate_x(m.ry)
+    rx = (rx * 0.9) + (rxp * 0.1)
+    ry = (ry * 0.9) + (ryp * 0.1)
+    rotate_y(rx)
+    rotate_x(ry)
     fill(0.0)
     no_stroke()
-    sphere(m.radio)
+    sphere(radio)
 
     for i in range(cuantos):
-        m.lista[i].dibujar(m.radio, m.pelos)
+        lista[i].dibujar()
     # Lines take the stroke color, multiplied by the vertex colors
     stroke(1.0)
-    draw_geometry(m.pelos)
+    draw_geometry(pelos)
 
 
 class Pelo:
-    def __init__(self, index, radio, pelos):
+    def __init__(self, index):
         self.z = random(-radio, radio)
         self.phi = random(TWO_PI)
         self.largo = random(1.15, 1.2)
@@ -59,7 +58,7 @@ class Pelo:
         pelos.color(0.78, 0.78, 0.78, 0.59)
         pelos.vertex(0, 0, 0)
 
-    def dibujar(self, radio, pelos):
+    def dibujar(self):
         off = (noise(millis() * 0.0005, sin(self.phi)) - 0.5) * 0.3
         offb = (noise(millis() * 0.0007, sin(self.z) * 0.01) - 0.5) * 0.3
 
