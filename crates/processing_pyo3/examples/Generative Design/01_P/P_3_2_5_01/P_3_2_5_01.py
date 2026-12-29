@@ -36,74 +36,75 @@ from datetime import datetime
 
 from processing_py import *
 
-font = None
-
-text_typed = "TYPE & CODE"
-draw_mode = 1
 font_size = 250
 padding = 10
-n_off = 0
-point_density = 8
-
-colors = []
 
 paths = None
-text_img = None
+
+
+class Model:
+    def __init__(self):
+        self.font = load_font("data/FiraSansCompressed-Bold.otf")
+
+        self.text_typed = "TYPE & CODE"
+        self.draw_mode = 1
+        self.n_off = 0
+        self.point_density = 8
+
+        self.colors = [color(65 / 255, 105 / 255, 185 / 255), color(245 / 255, 95 / 255, 80 / 255), color(15 / 255, 233 / 255, 118 / 255)]
+
+        self.text_img = None
 
 
 def setup():
-    global font, colors
     size(1600, 800)
-    font = load_font("data/FiraSansCompressed-Bold.otf")
     frame_rate(25)
     rect_mode(CENTER)
 
-    colors = [color(65 / 255, 105 / 255, 185 / 255), color(245 / 255, 95 / 255, 80 / 255), color(15 / 255, 233 / 255, 118 / 255)]
+    m = Model()
+    setup_text(m)
+    return m
 
-    setup_text()
 
-
-def setup_text():
-    global text_img
+def setup_text(m):
     # create an offscreen graphics object to draw the text into
-    text_img = create_graphics(width, height)
-    text_img.begin_draw()
-    text_img.background(1.0)
-    text_img.fill(0.0)
-    text_img.text_font(font)
-    text_img.text_size(font_size)
-    text_img.text(text_typed, 100, font_size + 50)
-    text_img.end_draw()
-    text_img.load_pixels()
+    m.text_img = create_graphics(width, height)
+    m.text_img.begin_draw()
+    m.text_img.background(1.0)
+    m.text_img.fill(0.0)
+    m.text_img.text_font(m.font)
+    m.text_img.text_size(font_size)
+    m.text_img.text(m.text_typed, 100, font_size + 50)
+    m.text_img.end_draw()
+    m.text_img.load_pixels()
 
 
-def draw():
-    global n_off
+def draw(m):
     background(1.0)
 
-    n_off += 1
+    m.n_off += 1
 
-    for x in range(0, text_img.width, point_density):
-        for y in range(0, text_img.height, point_density):
+    for x in range(0, m.text_img.width, m.point_density):
+        for y in range(0, m.text_img.height, m.point_density):
             # Calculate the index for the pixels array from x and y
-            index = x + y * text_img.width
+            index = x + y * m.text_img.width
             # Get the red value from image
-            r = text_img.pixels[index].r
+            r = m.text_img.pixels[index].r
 
             if r < 0.5:
-                if draw_mode == 1:
+                if m.draw_mode == 1:
                     stroke_weight(1)
 
                     noise_fac = remap(mouse_x, 0, width, 0, 1)
                     length_fac = remap(mouse_y, 0, height, 0.01, 1)
 
-                    num = noise((x + n_off) * noise_fac, y * noise_fac)
+                    num = noise((x + m.n_off) * noise_fac, y * noise_fac)
                     if num < 0.6:
-                        stroke(colors[0])
+                        stroke(m.colors[0])
                     elif num < 0.7:
-                        stroke(colors[1])
+                        stroke(m.colors[1])
                     else:
-                        stroke(colors[2])
+                        stroke(m.colors[2])
 
                     push()
                     translate(x, y)
@@ -111,28 +112,28 @@ def draw():
                     line(0, 0, font_size * length_fac, 0)
                     pop()
 
-                if draw_mode == 2:
+                if m.draw_mode == 2:
                     stroke(0.0, 0.0, 0.0)
                     stroke_weight(1)
                     no_stroke()
                     push()
                     translate(x, y)
 
-                    num = noise((x + n_off) / 10, y / 10)
+                    num = noise((x + m.n_off) / 10, y / 10)
 
                     if num < 0.6:
-                        fill(colors[0])
+                        fill(m.colors[0])
                     elif num < 0.7:
-                        fill(colors[1])
+                        fill(m.colors[1])
                     else:
-                        fill(colors[2])
+                        fill(m.colors[2])
 
-                    w = noise((x - n_off) / 10, (y + n_off * 0.1) / 10) * 20
-                    h = noise((x - n_off) / 10, (y + n_off * 0.1) / 10) * 10
+                    w = noise((x - m.n_off) / 10, (y + m.n_off * 0.1) / 10) * 20
+                    h = noise((x - m.n_off) / 10, (y + m.n_off * 0.1) / 10) * 10
                     ellipse(0, 0, w, h)  # rect() is cool too
                     pop()
 
-                if draw_mode == 3:
+                if m.draw_mode == 3:
                     stroke(0.0, 0.0, 0.0)
                     stroke_weight(1)
                     no_stroke()
@@ -140,23 +141,23 @@ def draw():
                     num = random(1)
 
                     if num < 0.6:
-                        fill(colors[0])
+                        fill(m.colors[0])
                     elif num < 0.7:
-                        fill(colors[1])
+                        fill(m.colors[1])
                     else:
-                        fill(colors[2])
+                        fill(m.colors[2])
 
                     push()
                     begin_shape()
                     for i in range(3):
-                        ox = (noise((i * 1000 + x - n_off) / 30, (i * 3000 + y + n_off) / 30) - 0.5) * point_density * 6
-                        oy = (noise((i * 2000 + x - n_off) / 30, (i * 4000 + y + n_off) / 30) - 0.5) * point_density * 6
+                        ox = (noise((i * 1000 + x - m.n_off) / 30, (i * 3000 + y + m.n_off) / 30) - 0.5) * m.point_density * 6
+                        oy = (noise((i * 2000 + x - m.n_off) / 30, (i * 4000 + y + m.n_off) / 30) - 0.5) * m.point_density * 6
                         vertex(x + ox, y + oy)
                     end_shape(CLOSE)
                     pop()
 
-                if draw_mode == 4:
-                    stroke(colors[0])
+                if m.draw_mode == 4:
+                    stroke(m.colors[0])
                     stroke_weight(3)
 
                     point(x - 10, y - 10)
@@ -165,52 +166,50 @@ def draw():
 
                     for i in range(5):
                         if i == 1:
-                            stroke(colors[1])
+                            stroke(m.colors[1])
                         elif i == 3:
-                            stroke(colors[2])
+                            stroke(m.colors[2])
 
                         if i % 2 == 0:
-                            ox = noise((10000 + i * 100 + x - n_off) / 10) * 10
-                            oy = noise((20000 + i * 100 + x - n_off) / 10) * 10
+                            ox = noise((10000 + i * 100 + x - m.n_off) / 10) * 10
+                            oy = noise((20000 + i * 100 + x - m.n_off) / 10) * 10
                             point(x + ox, y + oy)
                         else:
-                            ox = noise((30000 + i * 100 + x - n_off) / 10) * 10
-                            oy = noise((40000 + i * 100 + x - n_off) / 10) * 10
+                            ox = noise((30000 + i * 100 + x - m.n_off) / 10) * 10
+                            oy = noise((40000 + i * 100 + x - m.n_off) / 10) * 10
                             point(x - ox, y - oy)
 
 
-def key_pressed():
-    global text_typed, draw_mode, point_density
+def key_pressed(m):
     if key_code == CONTROL:
         save_frame(timestamp() + ".png")
 
     if key_code == DELETE or key_code == BACKSPACE:
-        text_typed = text_typed[0 : max(0, len(text_typed) - 1)]
-        setup_text()
+        m.text_typed = m.text_typed[0 : max(0, len(m.text_typed) - 1)]
+        setup_text(m)
     if key_code == ENTER:
-        text_typed += "\n"
-        setup_text()
+        m.text_typed += "\n"
+        setup_text(m)
     if key_code == LEFT_ARROW:
-        draw_mode -= 1
-        if draw_mode < 1:
-            draw_mode = 4
+        m.draw_mode -= 1
+        if m.draw_mode < 1:
+            m.draw_mode = 4
     if key_code == RIGHT_ARROW:
-        draw_mode += 1
-        if draw_mode > 4:
-            draw_mode = 1
+        m.draw_mode += 1
+        if m.draw_mode > 4:
+            m.draw_mode = 1
     if key_code == DOWN_ARROW:
-        point_density -= 1
-        if point_density < 4:
-            point_density = 4
+        m.point_density -= 1
+        if m.point_density < 4:
+            m.point_density = 4
     if key_code == UP_ARROW:
-        point_density += 1
+        m.point_density += 1
 
 
-def key_typed():
-    global text_typed
+def key_typed(m):
     if key is not None and ord(key) >= 32:
-        text_typed += key
-        setup_text()
+        m.text_typed += key
+        setup_text(m)
 
 
 def timestamp():

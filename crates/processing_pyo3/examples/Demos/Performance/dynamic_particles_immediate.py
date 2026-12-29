@@ -4,43 +4,51 @@
 # tinted image() call every frame.
 from processing_py import *
 
-sprite = None
-
 npart_total = 10000
 npart_per_frame = 25
 speed = 1.0
 gravity = 0.05
 part_size = 20
 
-part_lifetime = 0
-positions = []
-velocities = []
-lifetimes = []
+part_lifetime = npart_total // npart_per_frame
 
-fcount = 0
-lastm = 0
-frate = 0
 fint = 3
 
 
+class Model:
+    def __init__(self):
+        self.sprite = load_image("data/sprite.png")
+
+        self.positions = []
+        self.velocities = []
+        self.lifetimes = []
+
+        self.fcount = 0
+        self.lastm = 0
+        self.frate = 0
+
+
 def setup():
-    global sprite, part_lifetime
     size(640, 480)
     mode_3d()
     frame_rate(120)
 
-    sprite = load_image("data/sprite.png")
+    model = Model()
 
-    part_lifetime = npart_total // npart_per_frame
-    init_positions()
-    init_velocities()
-    init_lifetimes()
+    init_positions(model.positions)
+    init_velocities(model.velocities)
+    init_lifetimes(model.lifetimes)
+
+    return model
 
 
-def draw():
-    global fcount, lastm, frate
+def draw(model):
     background(0.0)
 
+    sprite = model.sprite
+    positions = model.positions
+    velocities = model.velocities
+    lifetimes = model.lifetimes
     for n in range(npart_total):
         lifetimes[n] += 1
         if lifetimes[n] == part_lifetime:
@@ -63,35 +71,35 @@ def draw():
                 positions[n].y += velocities[n].y
 
                 velocities[n].y += gravity
-            draw_particle(positions[n], opacity)
+            draw_particle(sprite, positions[n], opacity)
 
-    fcount += 1
+    model.fcount += 1
     m = millis()
-    if m - lastm > 1000 * fint:
-        frate = fcount / fint
-        fcount = 0
-        lastm = m
-        print("fps: " + str(frate))
-    window_title("fps: " + str(frate))
+    if m - model.lastm > 1000 * fint:
+        model.frate = model.fcount / fint
+        model.fcount = 0
+        model.lastm = m
+        print("fps: " + str(model.frate))
+    window_title("fps: " + str(model.frate))
 
 
-def draw_particle(center, opacity):
+def draw_particle(sprite, center, opacity):
     no_stroke()
     tint(1.0, opacity)
     image(sprite, center.x - part_size / 2, center.y - part_size / 2, part_size, part_size)
 
 
-def init_positions():
+def init_positions(positions):
     for n in range(npart_total):
         positions.append(Vec2())
 
 
-def init_velocities():
+def init_velocities(velocities):
     for n in range(npart_total):
         velocities.append(Vec2())
 
 
-def init_lifetimes():
+def init_lifetimes(lifetimes):
     # Initializing particles with negative lifetimes so they are added
     # progressively into the screen during the first frames of the sketch
     t = -1

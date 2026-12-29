@@ -4,60 +4,59 @@
 # speed and direction of the moving shapes.
 from processing_py import *
 
-xpos1 = 0.0
-xpos2 = 0.0
-xpos3 = 0.0
-xpos4 = 0.0
 thin = 8
 thick = 36
 
 
+class Model:
+    def __init__(self):
+        self.xpos1 = width / 2
+        self.xpos2 = width / 2
+        self.xpos3 = width / 2
+        self.xpos4 = width / 2
+
+
 def setup():
-    global xpos1, xpos2, xpos3, xpos4
     size(640, 360)
     no_stroke()
-    xpos1 = width / 2
-    xpos2 = width / 2
-    xpos3 = width / 2
-    xpos4 = width / 2
+    return Model()
 
 
-def draw():
-    global xpos1, xpos2, xpos3, xpos4
+def draw(m):
     background(0.0)
 
     mx = mouse_x * 0.4 - width / 5.0
 
     fill(0.4)
-    rect(xpos2, 0, thick, height / 2)
+    rect(m.xpos2, 0, thick, height / 2)
     fill(0.8)
-    rect(xpos1, 0, thin, height / 2)
+    rect(m.xpos1, 0, thin, height / 2)
     fill(0.4)
-    rect(xpos4, height / 2, thick, height / 2)
+    rect(m.xpos4, height / 2, thick, height / 2)
     fill(0.8)
-    rect(xpos3, height / 2, thin, height / 2)
+    rect(m.xpos3, height / 2, thin, height / 2)
 
-    xpos1 += mx / 16
-    xpos2 += mx / 64
-    xpos3 -= mx / 16
-    xpos4 -= mx / 64
+    m.xpos1 += mx / 16
+    m.xpos2 += mx / 64
+    m.xpos3 -= mx / 16
+    m.xpos4 -= mx / 64
 
-    if xpos1 < -thin:
-        xpos1 = width
-    if xpos1 > width:
-        xpos1 = -thin
-    if xpos2 < -thick:
-        xpos2 = width
-    if xpos2 > width:
-        xpos2 = -thick
-    if xpos3 < -thin:
-        xpos3 = width
-    if xpos3 > width:
-        xpos3 = -thin
-    if xpos4 < -thick:
-        xpos4 = width
-    if xpos4 > width:
-        xpos4 = -thick
+    if m.xpos1 < -thin:
+        m.xpos1 = width
+    if m.xpos1 > width:
+        m.xpos1 = -thin
+    if m.xpos2 < -thick:
+        m.xpos2 = width
+    if m.xpos2 > width:
+        m.xpos2 = -thick
+    if m.xpos3 < -thin:
+        m.xpos3 = width
+    if m.xpos3 > width:
+        m.xpos3 = -thin
+    if m.xpos4 < -thick:
+        m.xpos4 = width
+    if m.xpos4 > width:
+        m.xpos4 = -thick
 
 
 run()

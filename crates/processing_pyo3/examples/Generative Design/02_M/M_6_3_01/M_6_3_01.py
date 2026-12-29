@@ -462,7 +462,7 @@ class WikipediaGraph:
         # prevent text from disappearing
         self.freeze_time = False
 
-        self.font = create_font("Miso")  # GAP: create_font() raises "Font not found" for a font that is not installed (Processing falls back to the default font)
+        self.font = create_font("Miso")
 
     # ------ methods ------
 
@@ -744,7 +744,7 @@ class WikipediaGraph:
 
         return False
 
-    def mouse_released(self):
+    def mouse_released(self, last_mouse_button):
         if self.selected_node != None:
             self.selected_node = None
 
@@ -801,51 +801,52 @@ class WikipediaGraph:
 # start with this keyword
 start_keyword = "Superegg"
 
-zoom = 0.75
 
-# the graph
-my_wikipedia_graph = None
+class Model:
+    def __init__(self):
+        self.zoom = 0.75
 
-# ------ mouse interaction ------
+        # the graph
+        self.my_wikipedia_graph = WikipediaGraph()
 
-dragging = False
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-click_offset_x = 0
-click_offset_y = 0
-last_mouse_button = 0
+        # ------ mouse interaction ------
+
+        self.dragging = False
+        self.click_x = 0
+        self.click_y = 0
+        self.click_offset_x = 0
+        self.click_offset_y = 0
+        self.last_mouse_button = 0
 
 
 def setup():
-    global my_wikipedia_graph
     size(800, 800)
     no_stroke()
 
     # make window resizable
     window_resizable(True)
 
-    # construct a new WikipediaGraph
-    my_wikipedia_graph = WikipediaGraph()
+    model = Model()
 
     # add the first node to the graph
-    start_node = my_wikipedia_graph.add_node(start_keyword, 0, 0)
+    start_node = model.my_wikipedia_graph.add_node(start_keyword, 0, 0)
     start_node.was_clicked = True
 
+    return model
 
-def draw():
+
+def draw(model):
     background(1.0)
 
     # ------ update zooming and position of graph ------
-    my_wikipedia_graph.set_zoom(zoom)
+    model.my_wikipedia_graph.set_zoom(model.zoom)
     # canvas dragging
-    if dragging:
-        my_wikipedia_graph.set_offset(click_offset_x + (mouse_x - click_x), click_offset_y + (mouse_y - click_y))
+    if model.dragging:
+        model.my_wikipedia_graph.set_offset(model.click_offset_x + (mouse_x - model.click_x), model.click_offset_y + (mouse_y - model.click_y))
 
     # ------ update and draw graph ------
-    my_wikipedia_graph.update()
-    my_wikipedia_graph.draw()
+    model.my_wikipedia_graph.update()
+    model.my_wikipedia_graph.draw()
 
 
 # converts special chars in a string to be suitable for a url
@@ -855,46 +856,43 @@ def encode_url(url):
 
 # ------ key and mouse events ------
 
-def key_pressed():
-    global zoom
+def key_pressed(model):
     if key_code == UP_ARROW:
-        zoom *= 1.05
+        model.zoom *= 1.05
     if key_code == DOWN_ARROW:
-        zoom /= 1.05
-    zoom = constrain(zoom, 0.05, 1)
+        model.zoom /= 1.05
+    model.zoom = constrain(model.zoom, 0.05, 1)
 
     if key == "s" or key == "S":
         save_frame(timestamp() + ".png")
 
 
-def mouse_pressed():
-    global last_mouse_button, dragging, click_x, click_y, click_offset_x, click_offset_y
-    last_mouse_button = mouse_button
+def mouse_pressed(model):
+    model.last_mouse_button = mouse_button
 
     # tell graph that mouse was pressed
-    event_handled = my_wikipedia_graph.mouse_pressed()
+    event_handled = model.my_wikipedia_graph.mouse_pressed()
     # if the graph didn't do anything with the mouse event
     if not event_handled:
         # canvas dragging
         if mouse_button == RIGHT:
-            dragging = True
-            click_x = mouse_x
-            click_y = mouse_y
-            click_offset_x = my_wikipedia_graph.offset.x
-            click_offset_y = my_wikipedia_graph.offset.y
+            model.dragging = True
+            model.click_x = mouse_x
+            model.click_y = mouse_y
+            model.click_offset_x = model.my_wikipedia_graph.offset.x
+            model.click_offset_y = model.my_wikipedia_graph.offset.y
 
 
-def mouse_released():
-    global dragging
-    event_handled = my_wikipedia_graph.mouse_released()
-    dragging = False
+def mouse_released(model):
+    event_handled = model.my_wikipedia_graph.mouse_released(model.last_mouse_button)
+    model.dragging = False
 
 
-def mouse_entered():
+def mouse_entered(model):
     loop()
 
 
-def mouse_exited():
+def mouse_exited(model):
     no_loop()
 
 

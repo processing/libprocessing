@@ -42,61 +42,62 @@ from processing_py import *
 
 shape = None
 
-joints = 5
-line_length = 100
-speed_relation = 2
-center = None
-pendulum_path = []
-angle = 0
 max_angle = 360
-speed = 0
 
-show_pendulum = True
-show_pendulum_path = True
+
+class Model:
+    def __init__(self):
+        self.joints = 5
+        self.line_length = 100
+        self.speed_relation = 2
+        self.center = Vec2(width / 2, height / 2)
+        self.pendulum_path = []
+        self.angle = 0
+        self.speed = 0
+
+        self.show_pendulum = True
+        self.show_pendulum_path = True
 
 
 def setup():
-    global center
     full_screen()
     no_fill()
     stroke_weight(1)
 
-    center = Vec2(width / 2, height / 2)
+    m = Model()
+    start_drawing(m)
+    return m
 
-    start_drawing()
 
-
-def start_drawing():
-    global pendulum_path, angle, speed
-    pendulum_path = []
+def start_drawing(m):
+    m.pendulum_path = []
     # new empty array for each joint
-    for i in range(joints):
-        pendulum_path.append([])
+    for i in range(m.joints):
+        m.pendulum_path.append([])
 
-    angle = 0
-    speed = 8 / pow(1.75, joints - 1) / pow(2, speed_relation - 1)
+    m.angle = 0
+    m.speed = 8 / pow(1.75, m.joints - 1) / pow(2, m.speed_relation - 1)
 
 
-def draw():
-    global angle
+def draw(m):
     background(1.0)
 
-    angle += speed
+    m.angle += m.speed
 
     # each frame, create new positions for each joint
-    if angle <= max_angle + speed:
+    if m.angle <= max_angle + m.speed:
         # start at the center position
-        pos = center.copy()
+        pos = m.center.copy()
 
-        for i in range(joints):
-            a = angle * pow(speed_relation, i)
+        for i in range(m.joints):
+            a = m.angle * pow(m.speed_relation, i)
             if i % 2 == 1:
                 a = -a
             next_pos = Vec2.from_angle(radians(a))
-            next_pos = next_pos.with_mag((joints - i) / joints * line_length)
+            next_pos = next_pos.with_mag((m.joints - i) / m.joints * m.line_length)
             next_pos += pos
 
-            if show_pendulum:
+            if m.show_pendulum:
                 no_stroke()
                 fill(0.0, 0.1)
                 ellipse(pos.x, pos.y, 4, 4)
@@ -104,63 +105,62 @@ def draw():
                 stroke(0.0, 0.1)
                 line(pos.x, pos.y, next_pos.x, next_pos.y)
 
-            pendulum_path[i].append(next_pos)
+            m.pendulum_path[i].append(next_pos)
             pos = next_pos
 
     # draw the path for each joint
-    if show_pendulum_path:
+    if m.show_pendulum_path:
         stroke_weight(1.6)
-        for i in range(len(pendulum_path)):
-            path = pendulum_path[i]
+        for i in range(len(m.pendulum_path)):
+            path = m.pendulum_path[i]
 
             begin_shape()
-            path_hue = remap(i, 0, joints, 120, 360)
+            path_hue = remap(i, 0, m.joints, 120, 360)
             stroke(hsva(path_hue, 0.8, 0.6, 0.5))
             for j in range(len(path)):
                 vertex(path[j].x, path[j].y)
             end_shape()
 
 
-def key_pressed():
-    global joints, line_length, speed_relation, show_pendulum, show_pendulum_path
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key_code == DELETE or key_code == BACKSPACE:
-        start_drawing()
+        start_drawing(m)
 
     if key_code == UP_ARROW:
-        line_length += 2
-        start_drawing()
+        m.line_length += 2
+        start_drawing(m)
     if key_code == DOWN_ARROW:
-        line_length -= 2
-        start_drawing()
+        m.line_length -= 2
+        start_drawing(m)
     if key_code == LEFT_ARROW:
-        joints -= 1
-        if joints < 1:
-            joints = 1
-        start_drawing()
+        m.joints -= 1
+        if m.joints < 1:
+            m.joints = 1
+        start_drawing(m)
     if key_code == RIGHT_ARROW:
-        joints += 1
-        if joints > 10:
-            joints = 10
-        start_drawing()
+        m.joints += 1
+        if m.joints > 10:
+            m.joints = 10
+        start_drawing(m)
 
     if key == "+":
-        speed_relation += 0.5
-        if speed_relation > 5:
-            speed_relation = 5
-        start_drawing()
+        m.speed_relation += 0.5
+        if m.speed_relation > 5:
+            m.speed_relation = 5
+        start_drawing(m)
     if key == "-":
-        speed_relation -= 0.5
-        if speed_relation < 2:
-            speed_relation = 2
-        start_drawing()
+        m.speed_relation -= 0.5
+        if m.speed_relation < 2:
+            m.speed_relation = 2
+        start_drawing(m)
 
     if key == "1":
-        show_pendulum = not show_pendulum
+        m.show_pendulum = not m.show_pendulum
     if key == "2":
-        show_pendulum_path = not show_pendulum_path
+        m.show_pendulum_path = not m.show_pendulum_path
 
 
 def timestamp():

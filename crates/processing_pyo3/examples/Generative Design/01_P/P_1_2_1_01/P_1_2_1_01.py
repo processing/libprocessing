@@ -34,11 +34,8 @@ from datetime import datetime
 
 from processing_py import *
 
-tile_count_x = 2
-tile_count_y = 10
-
-colors_left = [None] * tile_count_y
-colors_right = [None] * tile_count_y
+colors_left = [None] * 10
+colors_right = [None] * 10
 colors = []
 
 interpolate_shortest = True
@@ -51,7 +48,7 @@ def setup():
 
 
 def draw():
-    global tile_count_x, tile_count_y, colors
+    global colors
     tile_count_x = int(remap(mouse_x, 0, width, 2, 100))
     tile_count_y = int(remap(mouse_y, 0, height, 2, 10))
     tile_width = width / tile_count_x

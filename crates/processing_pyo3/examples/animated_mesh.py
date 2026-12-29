@@ -37,10 +37,6 @@ def setup():
 
 
 def draw():
-    global geometry
-    global grid_size
-    global offset
-    global spacing
     global time
 
     camera_position(150.0, -150.0, 150.0)

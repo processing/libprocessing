@@ -45,98 +45,98 @@ from datetime import datetime
 
 from processing_py import *
 
-line_width = 3
-line_color = None
 
-mv = True
-mh = True
-md1 = True
-md2 = True
-pen_count = 1
+class Model:
+    def __init__(self):
+        self.line_width = 3
+        self.line_color = color(0.0)
 
-show_axes = True
+        self.mv = True
+        self.mh = True
+        self.md1 = True
+        self.md2 = True
+        self.pen_count = 1
 
-img = None
+        self.show_axes = True
+
+        # Create an offscreen graphics object to draw into
+        self.img = create_graphics(width, height)
+        self.img.pixel_density(1)
 
 
 def setup():
-    global line_color, img
     # Please work with a square canvas
     size(800, 800)
     no_cursor()
     no_fill()
-    line_color = color(0.0)
-
-    # Create an offscreen graphics object to draw into
-    img = create_graphics(width, height)
-    img.pixel_density(1)  # GAP: Graphics.pixel_density(density) setter (pixel_density is a read-only property on Graphics)
 
     background(1.0)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
-    image(img, 0, 0)
+    image(m.img, 0, 0)
 
-    img.begin_draw()
-    img.stroke_weight(line_width)
-    img.stroke(line_color)
+    m.img.begin_draw()
+    m.img.stroke_weight(m.line_width)
+    m.img.stroke(m.line_color)
 
     if mouse_is_pressed and mouse_button == LEFT:
-        w = width / pen_count
-        h = height / pen_count
+        w = width / m.pen_count
+        h = height / m.pen_count
         x = mouse_x % w
         y = mouse_y % h
         px = x - (mouse_x - pmouse_x)
         py = y - (mouse_y - pmouse_y)
 
-        for i in range(pen_count):
-            for j in range(pen_count):
+        for i in range(m.pen_count):
+            for j in range(m.pen_count):
                 ox = i * w
                 oy = j * h
 
                 # Normal position
-                img.line(x + ox, y + oy, px + ox, py + oy)
+                m.img.line(x + ox, y + oy, px + ox, py + oy)
                 # Horizontal mirror or all three other mirrors
-                if mh or md2 and md1 and mv:
-                    img.line(w - x + ox, y + oy, w - px + ox, py + oy)
+                if m.mh or m.md2 and m.md1 and m.mv:
+                    m.img.line(w - x + ox, y + oy, w - px + ox, py + oy)
                 # Vertical mirror
-                if mv or md2 and md1 and mh:
-                    img.line(x + ox, h - y + oy, px + ox, h - py + oy)
+                if m.mv or m.md2 and m.md1 and m.mh:
+                    m.img.line(x + ox, h - y + oy, px + ox, h - py + oy)
                 # Horizontal and vertical mirror
-                if mv and mh or md2 and md1:
-                    img.line(w - x + ox, h - y + oy, w - px + ox, h - py + oy)
+                if m.mv and m.mh or m.md2 and m.md1:
+                    m.img.line(w - x + ox, h - y + oy, w - px + ox, h - py + oy)
 
                 # When mirroring diagonally, flip X and Y inputs.
-                if md1 or md2 and mv and mh:
-                    img.line(y + ox, x + oy, py + ox, px + oy)
-                if md1 and mh or md2 and mv:
-                    img.line(y + ox, w - x + oy, py + ox, w - px + oy)
-                if md1 and mv or md2 and mh:
-                    img.line(h - y + ox, x + oy, h - py + ox, px + oy)
-                if md1 and mv and mh or md2:
-                    img.line(h - y + ox, w - x + oy, h - py + ox, w - px + oy)
-    img.end_draw()
+                if m.md1 or m.md2 and m.mv and m.mh:
+                    m.img.line(y + ox, x + oy, py + ox, px + oy)
+                if m.md1 and m.mh or m.md2 and m.mv:
+                    m.img.line(y + ox, w - x + oy, py + ox, w - px + oy)
+                if m.md1 and m.mv or m.md2 and m.mh:
+                    m.img.line(h - y + ox, x + oy, h - py + ox, px + oy)
+                if m.md1 and m.mv and m.mh or m.md2:
+                    m.img.line(h - y + ox, w - x + oy, h - py + ox, w - px + oy)
+    m.img.end_draw()
 
-    if show_axes:
-        w = width / pen_count
-        h = height / pen_count
+    if m.show_axes:
+        w = width / m.pen_count
+        h = height / m.pen_count
 
         # draw mirror axes and tiles
-        for i in range(pen_count):
-            for j in range(pen_count):
+        for i in range(m.pen_count):
+            for j in range(m.pen_count):
                 x = i * w
                 y = j * h
 
                 stroke(0.0, 50 / 255)
                 stroke_weight(1)
-                if mh:
+                if m.mh:
                     line(x + w / 2, y, x + w / 2, y + h)
-                if mv:
+                if m.mv:
                     line(x, y + h / 2, x + w, y + h / 2)
-                if md1:
+                if m.md1:
                     line(x, y, x + w, y + h)
-                if md2:
+                if m.md2:
                     line(x + w, y, x, y + h)
 
                 stroke(15 / 255, 233 / 255, 118 / 255, 50 / 255)
@@ -144,57 +144,56 @@ def draw():
                 rect(i * w, j * h, w - 1, h - 1)
 
         # draw pen
-        fill(line_color)
+        fill(m.line_color)
         no_stroke()
-        ellipse(mouse_x, mouse_y, line_width + 2, line_width + 2)
+        ellipse(mouse_x, mouse_y, m.line_width + 2, m.line_width + 2)
         stroke(0.0, 50 / 255)
         no_fill()
-        ellipse(mouse_x, mouse_y, line_width + 1, line_width + 1)
+        ellipse(mouse_x, mouse_y, m.line_width + 1, m.line_width + 1)
 
 
-def key_pressed():
-    global pen_count, line_width, mv, mh, md1, md2, line_color, show_axes
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key_code == DELETE or key_code == BACKSPACE:
-        img.begin_draw()
-        img.clear()
-        img.end_draw()
+        m.img.begin_draw()
+        m.img.clear()
+        m.img.end_draw()
 
     if key_code == RIGHT_ARROW:
-        pen_count += 1
+        m.pen_count += 1
     if key_code == LEFT_ARROW:
-        pen_count = max(1, pen_count - 1)
+        m.pen_count = max(1, m.pen_count - 1)
 
     if key_code == UP_ARROW:
-        line_width += 1
+        m.line_width += 1
     if key_code == DOWN_ARROW:
-        line_width = max(1, line_width - 1)
+        m.line_width = max(1, m.line_width - 1)
 
     if key == "1":
-        mv = not mv
+        m.mv = not m.mv
     if key == "2":
-        mh = not mh
+        m.mh = not m.mh
     if key == "3":
-        md1 = not md1
+        m.md1 = not m.md1
     if key == "4":
-        md2 = not md2
+        m.md2 = not m.md2
 
     if key == "5":
-        line_color = color(0.0)
+        m.line_color = color(0.0)
     if key == "6":
-        line_color = color(15 / 255, 233 / 255, 118 / 255)
+        m.line_color = color(15 / 255, 233 / 255, 118 / 255)
     if key == "7":
-        line_color = color(245 / 255, 95 / 255, 80 / 255)
+        m.line_color = color(245 / 255, 95 / 255, 80 / 255)
     if key == "8":
-        line_color = color(65 / 255, 105 / 255, 185 / 255)
+        m.line_color = color(65 / 255, 105 / 255, 185 / 255)
     if key == "9":
-        line_color = color(1.0, 231 / 255, 108 / 255)
+        m.line_color = color(1.0, 231 / 255, 108 / 255)
     if key == "0":
-        line_color = color(1.0)
+        m.line_color = color(1.0)
 
     if key == "d" or key == "D":
-        show_axes = not show_axes
+        m.show_axes = not m.show_axes
 
 
 def timestamp():

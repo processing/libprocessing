@@ -34,14 +34,6 @@ from processing_py import *
 # ------ initial parameters and declarations ------
 
 point_count = 1000
-lissajous_points = []
-
-freq_x = 4
-freq_y = 7
-phi = 15
-
-mod_freq_x = 3
-mod_freq_y = 2
 
 line_weight = 1
 line_color = color(0.0)
@@ -52,34 +44,47 @@ connection_radius = 100
 connection_ramp = 6
 
 
+class Model:
+    def __init__(self):
+        self.lissajous_points = []
+
+        self.freq_x = 4
+        self.freq_y = 7
+        self.phi = 15
+
+        self.mod_freq_x = 3
+        self.mod_freq_y = 2
+
+
 def setup():
     size(800, 800)
 
-    calculate_lissajous_points()
-    draw_lissajous()
+    m = Model()
+    calculate_lissajous_points(m)
+    draw_lissajous(m)
+    return m
 
 
-def draw():
+def draw(m):
     pass
 
 
-def calculate_lissajous_points():
-    global lissajous_points
-    lissajous_points = []
+def calculate_lissajous_points(m):
+    m.lissajous_points = []
 
     for i in range(point_count + 1):
         angle = remap(i, 0, point_count, 0, TWO_PI)
 
-        x = sin(angle * freq_x + radians(phi)) * cos(angle * mod_freq_x)
-        y = sin(angle * freq_y) * cos(angle * mod_freq_y)
+        x = sin(angle * m.freq_x + radians(m.phi)) * cos(angle * m.mod_freq_x)
+        y = sin(angle * m.freq_y) * cos(angle * m.mod_freq_y)
 
         x = x * (width / 2 - 30)
         y = y * (height / 2 - 30)
 
-        lissajous_points.append(Vec2(x, y))
+        m.lissajous_points.append(Vec2(x, y))
 
 
-def draw_lissajous():
+def draw_lissajous(m):
     # alpha values are in the range 0 to 100
     background(1.0)
     stroke_weight(line_weight)
@@ -91,8 +96,8 @@ def draw_lissajous():
 
     for i1 in range(point_count):
         for i2 in range(i1):
-            p1 = lissajous_points[i1]
-            p2 = lissajous_points[i2]
+            p1 = m.lissajous_points[i1]
+            p2 = m.lissajous_points[i2]
 
             d = dist(p1.x, p1.y, p2.x, p2.y)
             a = pow(1 / (d / connection_radius + 1), 6)
@@ -103,44 +108,43 @@ def draw_lissajous():
     pop_matrix()
 
 
-def key_pressed():
-    global freq_x, freq_y, phi, mod_freq_x, mod_freq_y
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + ".png")
 
     if key == "1":
-        freq_x -= 1
+        m.freq_x -= 1
     if key == "2":
-        freq_x += 1
-    freq_x = max(freq_x, 1)
+        m.freq_x += 1
+    m.freq_x = max(m.freq_x, 1)
 
     if key == "3":
-        freq_y -= 1
+        m.freq_y -= 1
     if key == "4":
-        freq_y += 1
-    freq_y = max(freq_y, 1)
+        m.freq_y += 1
+    m.freq_y = max(m.freq_y, 1)
 
     if key_code == LEFT_ARROW:
-        phi -= 15
+        m.phi -= 15
     if key_code == RIGHT_ARROW:
-        phi += 15
+        m.phi += 15
 
     if key == "7":
-        mod_freq_x -= 1
+        m.mod_freq_x -= 1
     if key == "8":
-        mod_freq_x += 1
-    mod_freq_x = max(mod_freq_x, 1)
+        m.mod_freq_x += 1
+    m.mod_freq_x = max(m.mod_freq_x, 1)
 
     if key == "9":
-        mod_freq_y -= 1
+        m.mod_freq_y -= 1
     if key == "0":
-        mod_freq_y += 1
-    mod_freq_y = max(mod_freq_y, 1)
+        m.mod_freq_y += 1
+    m.mod_freq_y = max(m.mod_freq_y, 1)
 
-    calculate_lissajous_points()
-    draw_lissajous()
+    calculate_lissajous_points(m)
+    draw_lissajous(m)
 
-    print("freqX: " + str(freq_x) + ", freqY: " + str(freq_y) + ", phi: " + str(phi) + ", modFreqX: " + str(mod_freq_x) + ", modFreqY: " + str(mod_freq_y))
+    print("freqX: " + str(m.freq_x) + ", freqY: " + str(m.freq_y) + ", phi: " + str(m.phi) + ", modFreqX: " + str(m.mod_freq_x) + ", modFreqY: " + str(m.mod_freq_y))
 
 
 def timestamp():

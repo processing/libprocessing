@@ -31,17 +31,18 @@ x_count = 4
 # number of grid points vertical
 y_count = 4
 
-# variables for rotation
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-rotation_x = 0
-rotation_y = 0
-target_rotation_x = 0
-target_rotation_y = 0
-click_rotation_x = 0
-click_rotation_y = 0
+
+class Model:
+    def __init__(self):
+        # variables for rotation
+        self.click_x = 0
+        self.click_y = 0
+        self.rotation_x = 0
+        self.rotation_y = 0
+        self.target_rotation_x = 0
+        self.target_rotation_y = 0
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
 
 
 def setup():
@@ -50,12 +51,13 @@ def setup():
 
     fill(1.0)
     stroke_weight(1 / 80.0)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
 
-    set_view()
+    set_view(m)
 
     scale(40)
 
@@ -63,32 +65,30 @@ def draw():
     for y in range(y_count):
         begin_shape(QUAD_STRIP)
         for x in range(x_count + 1):
-            vertex(x, y, 0)  # GAP: vertex(x, y, z) in immediate mode
-            vertex(x, y + 1, 0)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, 0)
+            vertex(x, y + 1, 0)
         end_shape()
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(m):
+    m.click_x = mouse_x
+    m.click_y = mouse_y
+    m.click_rotation_x = m.rotation_x
+    m.click_rotation_y = m.rotation_y
 
 
-def set_view():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y
+def set_view(m):
     # translate(width * 0.5, height * 0.5) is not needed: the 3D origin is the canvas center
 
     if mouse_is_pressed:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
-        target_rotation_x = click_rotation_x + offset_x / width * TWO_PI
-        target_rotation_y = min(max(click_rotation_y + offset_y / height * TWO_PI, -HALF_PI), HALF_PI)
-        rotation_x += (target_rotation_x - rotation_x) * 0.25
-        rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(-rotation_y)
-    rotate_y(rotation_x)
+        offset_x = mouse_x - m.click_x
+        offset_y = mouse_y - m.click_y
+        m.target_rotation_x = m.click_rotation_x + offset_x / width * TWO_PI
+        m.target_rotation_y = min(max(m.click_rotation_y + offset_y / height * TWO_PI, -HALF_PI), HALF_PI)
+        m.rotation_x += (m.target_rotation_x - m.rotation_x) * 0.25
+        m.rotation_y += (m.target_rotation_y - m.rotation_y) * 0.25
+    rotate_x(-m.rotation_y)
+    rotate_y(m.rotation_x)
 
 
 def timestamp():

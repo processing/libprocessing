@@ -41,26 +41,30 @@ from processing_py import *
 
 tile_count = 20
 
-color_left = color(197 / 255, 0.0, 123 / 255)
-color_right = color(87 / 255, 35 / 255, 129 / 255)
 
-alpha_left = 100
-alpha_right = 100
+class Model:
+    def __init__(self):
+        self.color_left = color(197 / 255, 0.0, 123 / 255)
+        self.color_right = color(87 / 255, 35 / 255, 129 / 255)
 
-act_random_seed = 0
-act_stroke_cap = ROUND
+        self.alpha_left = 100
+        self.alpha_right = 100
+
+        self.act_random_seed = 0
+        self.act_stroke_cap = ROUND
 
 
 def setup():
     size(600, 600)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
     no_fill()
-    stroke_cap(act_stroke_cap)
+    stroke_cap(m.act_stroke_cap)
 
-    random_seed(act_random_seed)
+    random_seed(m.act_random_seed)
 
     for grid_y in range(tile_count):
         for grid_x in range(tile_count):
@@ -70,60 +74,58 @@ def draw():
             toggle = int(random(0, 2))
 
             if toggle == 0:
-                stroke(color_left.with_alpha(alpha_left / 100))
+                stroke(m.color_left.with_alpha(m.alpha_left / 100))
                 stroke_weight(mouse_x // 10)
                 line(pos_x, pos_y, pos_x + width // tile_count, pos_y + height // tile_count)
             if toggle == 1:
-                stroke(color_right.with_alpha(alpha_right / 100))
+                stroke(m.color_right.with_alpha(m.alpha_right / 100))
                 stroke_weight(mouse_y // 10)
                 line(pos_x, pos_y + width // tile_count, pos_x + height // tile_count, pos_y)
 
 
-def mouse_pressed():
-    global act_random_seed
-    act_random_seed = int(random(100000))
+def mouse_pressed(m):
+    m.act_random_seed = int(random(100000))
 
 
-def key_released():
-    global act_stroke_cap, color_left, color_right, alpha_left, alpha_right
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        act_stroke_cap = ROUND
+        m.act_stroke_cap = ROUND
     if key == "2":
-        act_stroke_cap = SQUARE
+        m.act_stroke_cap = SQUARE
     if key == "3":
-        act_stroke_cap = PROJECT
+        m.act_stroke_cap = PROJECT
 
     if key == "4":
-        if color_left == color(0.0):
-            color_left = hsva(323, 1.0, 0.77)
+        if m.color_left == color(0.0):
+            m.color_left = hsva(323, 1.0, 0.77)
         else:
-            color_left = color(0.0)
+            m.color_left = color(0.0)
     if key == "5":
-        if color_right == color(0.0):
-            color_right = hsva(273, 0.73, 0.51)
+        if m.color_right == color(0.0):
+            m.color_right = hsva(273, 0.73, 0.51)
         else:
-            color_right = color(0.0)
+            m.color_right = color(0.0)
 
     if key == "6":
-        if alpha_left == 100:
-            alpha_left = 50
+        if m.alpha_left == 100:
+            m.alpha_left = 50
         else:
-            alpha_left = 100
+            m.alpha_left = 100
     if key == "7":
-        if alpha_right == 100:
-            alpha_right = 50
+        if m.alpha_right == 100:
+            m.alpha_right = 50
         else:
-            alpha_right = 100
+            m.alpha_right = 100
 
     if key == "0":
-        act_stroke_cap = ROUND
-        color_left = color(0.0)
-        color_right = color(0.0)
-        alpha_left = 100
-        alpha_right = 100
+        m.act_stroke_cap = ROUND
+        m.color_left = color(0.0)
+        m.color_right = color(0.0)
+        m.alpha_left = 100
+        m.alpha_right = 100
 
 
 # timestamp

@@ -234,95 +234,95 @@ class Attractor:
 
 default_colors = [color(0.0)]
 
-colors = None
-act_layer = 0
-
-freeze = False
-
 max_count = 150
-x_count = 0  # slider 0 - max_count
-y_count = 0  # slider 0 - max_count
-layer_count = 0  # slider 1 - 9
-old_x_count = 0
-old_y_count = 0
-old_layer_count = 0
-grid_step_x = 0  # slider 1 - 100
-grid_step_y = 0  # slider 1 - 100
-old_grid_step_x = 0
-old_grid_step_y = 0
-
-attractor_smooth = True  # toggle "attractor function normal"
-attractor_twirl = False  # toggle "attractor function twirl"
-attractor_radius = 150  # slider 1 - 1000
-attractor_strength = 3  # slider 0 - 10
-attractor_ramp = 1  # slider 0.1 - 3
-node_damping = 0.1  # slider 0 - 1
-
-invert_background = False  # toggle
-line_weight = 1  # slider 1 - 20
-line_alpha = 50  # slider 0 - 100
-draw_x = True  # toggle
-draw_y = False  # toggle
-lock_x = True  # toggle
-lock_y = False  # toggle
-
-draw_lines = True  # toggle
-draw_curves = False  # toggle
-
-# nodes array
-nodes = []
-for iz in range(9):
-    layer = []
-    for iy in range(max_count * 2 + 1):
-        layer.append([None] * (max_count * 2 + 1))
-    nodes.append(layer)
-
-# attraktor
-my_attractor = None
 
 
-# ------ mouse interaction ------
+class Model:
+    def __init__(self):
+        self.colors = None
+        self.act_layer = 0
 
-dragging = False
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-click_offset_x = 0
-click_offset_y = 0
-mouse_in_window = False
+        self.freeze = False
 
+        self.x_count = 0  # slider 0 - max_count
+        self.y_count = 0  # slider 0 - max_count
+        self.layer_count = 0  # slider 1 - 9
+        self.old_x_count = 0
+        self.old_y_count = 0
+        self.old_layer_count = 0
+        self.grid_step_x = 0  # slider 1 - 100
+        self.grid_step_y = 0  # slider 1 - 100
+        self.old_grid_step_x = 0
+        self.old_grid_step_y = 0
 
-# ------ image output ------
+        self.attractor_smooth = True  # toggle "attractor function normal"
+        self.attractor_twirl = False  # toggle "attractor function twirl"
+        self.attractor_radius = 150  # slider 1 - 1000
+        self.attractor_strength = 3  # slider 0 - 10
+        self.attractor_ramp = 1  # slider 0.1 - 3
+        self.node_damping = 0.1  # slider 0 - 1
 
-save_one_frame = False
+        self.invert_background = False  # toggle
+        self.line_weight = 1  # slider 1 - 20
+        self.line_alpha = 50  # slider 0 - 100
+        self.draw_x = True  # toggle
+        self.draw_y = False  # toggle
+        self.lock_x = True  # toggle
+        self.lock_y = False  # toggle
+
+        self.draw_lines = True  # toggle
+        self.draw_curves = False  # toggle
+
+        # nodes array
+        self.nodes = []
+        for iz in range(9):
+            layer = []
+            for iy in range(max_count * 2 + 1):
+                layer.append([None] * (max_count * 2 + 1))
+            self.nodes.append(layer)
+
+        # attraktor
+        self.my_attractor = Attractor()
+        self.my_attractor.set_mode(Attractor.SMOOTH)
+
+        # ------ mouse interaction ------
+
+        self.dragging = False
+        self.offset_x = 0
+        self.offset_y = 0
+        self.click_x = 0
+        self.click_y = 0
+        self.click_offset_x = 0
+        self.click_offset_y = 0
+        self.mouse_in_window = False
+
+        # ------ image output ------
+
+        self.save_one_frame = False
 
 
 def setup():
-    global my_attractor
     size(1000, 1000)
 
     # make window resizable
     window_resizable(True)
 
-    # init attractor
-    my_attractor = Attractor()
-    my_attractor.set_mode(Attractor.SMOOTH)
+    m = Model()
 
     # init grid
-    reset()
+    reset(m)
 
     frame_rate(30)
 
+    return m
 
-def draw():
-    global offset_x, offset_y, old_x_count, old_y_count, old_layer_count, save_one_frame
 
+def draw(m):
     # ------ white/black background ------
 
     bg_color = color(1.0)
     circle_color = color(0.0)
-    if invert_background:
+    if m.invert_background:
         bg_color = color(0.0)
         circle_color = color(1.0)
     background(bg_color)
@@ -331,114 +331,114 @@ def draw():
 
     no_fill()
     stroke(0.0, 1.0)
-    stroke_weight(line_weight)
+    stroke_weight(m.line_weight)
 
     # ------ canvas dragging ------
 
-    if dragging:
-        offset_x = click_offset_x + (mouse_x - click_x)
-        offset_y = click_offset_y + (mouse_y - click_y)
+    if m.dragging:
+        m.offset_x = m.click_offset_x + (mouse_x - m.click_x)
+        m.offset_y = m.click_offset_y + (mouse_y - m.click_y)
 
     # ------ set view ------
 
     push_matrix()
-    translate(width / 2 + offset_x, height / 2 + offset_y)
+    translate(width / 2 + m.offset_x, height / 2 + m.offset_y)
 
     # ------ set parameters ------
 
-    if x_count != old_x_count or y_count != old_y_count or layer_count != old_layer_count:
-        old_x_count = x_count
-        old_y_count = y_count
-        old_layer_count = layer_count
+    if m.x_count != m.old_x_count or m.y_count != m.old_y_count or m.layer_count != m.old_layer_count:
+        m.old_x_count = m.x_count
+        m.old_y_count = m.y_count
+        m.old_layer_count = m.layer_count
 
-    if nodes[0][0][0].damping != node_damping:
+    if m.nodes[0][0][0].damping != m.node_damping:
         # tell all nodes the new damping values
-        update_damping()
+        update_damping(m)
 
-    if attractor_smooth:
-        my_attractor.set_mode(Attractor.SMOOTH)
+    if m.attractor_smooth:
+        m.my_attractor.set_mode(Attractor.SMOOTH)
     else:
-        my_attractor.set_mode(Attractor.TWIRL)
+        m.my_attractor.set_mode(Attractor.TWIRL)
 
-    my_attractor.radius = attractor_radius
-    my_attractor.ramp = attractor_ramp
+    m.my_attractor.radius = m.attractor_radius
+    m.my_attractor.ramp = m.attractor_ramp
     if mouse_is_pressed and mouse_button == LEFT:
         if not key_is_pressed:
             # attraction, if left click
-            my_attractor.strength = -attractor_strength
+            m.my_attractor.strength = -m.attractor_strength
         elif key_is_pressed and key_code == SHIFT:
             # repulsion, if shift + left click
-            my_attractor.strength = attractor_strength
+            m.my_attractor.strength = m.attractor_strength
     else:
         # otherwise no attraction or repulsion
-        my_attractor.strength = 0
+        m.my_attractor.strength = 0
 
     # set attractor at the mouse position
-    my_attractor.x = (mouse_x - width / 2 - offset_x)
-    my_attractor.y = (mouse_y - height / 2 - offset_y)
-    my_attractor.z = 0
+    m.my_attractor.x = (mouse_x - width / 2 - m.offset_x)
+    m.my_attractor.y = (mouse_y - height / 2 - m.offset_y)
+    m.my_attractor.z = 0
 
     # ------ attract and update node positions ------
 
-    for iz in range(layer_count):
-        if iz == act_layer or act_layer == (-1):
-            for iy in range(max_count - y_count, max_count + y_count + 1):
-                for ix in range(max_count - x_count, max_count + x_count + 1):
-                    my_attractor.attract(nodes[iz][iy][ix])
-                    nodes[iz][iy][ix].update(lock_x, lock_y, False)
+    for iz in range(m.layer_count):
+        if iz == m.act_layer or m.act_layer == (-1):
+            for iy in range(max_count - m.y_count, max_count + m.y_count + 1):
+                for ix in range(max_count - m.x_count, max_count + m.x_count + 1):
+                    m.my_attractor.attract(m.nodes[iz][iy][ix])
+                    m.nodes[iz][iy][ix].update(m.lock_x, m.lock_y, False)
 
     # ------ draw lines ------
 
     line_drawn = False
 
     # x
-    if draw_x and x_count > 0:
-        for iz in range(layer_count - 1, -1, -1):
-            c = colors[iz % len(colors)]
-            stroke(red(c), green(c), blue(c), line_alpha / 100)
-            for iy in range(max_count - y_count, max_count + y_count + 1):
-                draw_line(nodes[iz][iy], x_count, draw_curves)
+    if m.draw_x and m.x_count > 0:
+        for iz in range(m.layer_count - 1, -1, -1):
+            c = m.colors[iz % len(m.colors)]
+            stroke(red(c), green(c), blue(c), m.line_alpha / 100)
+            for iy in range(max_count - m.y_count, max_count + m.y_count + 1):
+                draw_line(m.nodes[iz][iy], m.x_count, m.draw_curves)
         line_drawn = True
 
     # y
-    if draw_y and y_count > 0:
-        for iz in range(layer_count - 1, -1, -1):
-            c = colors[iz % len(colors)]
-            stroke(red(c), green(c), blue(c), line_alpha / 100)
-            for ix in range(max_count - x_count, max_count + x_count + 1):
+    if m.draw_y and m.y_count > 0:
+        for iz in range(m.layer_count - 1, -1, -1):
+            c = m.colors[iz % len(m.colors)]
+            stroke(red(c), green(c), blue(c), m.line_alpha / 100)
+            for ix in range(max_count - m.x_count, max_count + m.x_count + 1):
                 pts = [None] * (max_count * 2 + 1)
                 ii = 0
                 for iy in range(max_count * 2 + 1):
-                    pts[ii] = nodes[iz][iy][ix]
+                    pts[ii] = m.nodes[iz][iy][ix]
                     ii += 1
-                draw_line(pts, y_count, draw_curves)
+                draw_line(pts, m.y_count, m.draw_curves)
         line_drawn = True
 
     # if no lines were drawn, draw dots
     if not line_drawn:
-        for iz in range(layer_count - 1, -1, -1):
-            c = colors[iz % len(colors)]
-            stroke(red(c), green(c), blue(c), line_alpha / 100)
-            for iy in range(max_count - y_count, max_count + y_count + 1):
-                for ix in range(max_count - x_count, max_count + x_count + 1):
-                    n = nodes[iz][iy][ix]
+        for iz in range(m.layer_count - 1, -1, -1):
+            c = m.colors[iz % len(m.colors)]
+            stroke(red(c), green(c), blue(c), m.line_alpha / 100)
+            for iy in range(max_count - m.y_count, max_count + m.y_count + 1):
+                for ix in range(max_count - m.x_count, max_count + m.x_count + 1):
+                    n = m.nodes[iz][iy][ix]
                     point(n.x, n.y)
 
     pop_matrix()
 
     # ------ draw attractor radius ------
 
-    if mouse_in_window and not save_one_frame:
+    if m.mouse_in_window and not m.save_one_frame:
         no_fill()
         stroke_weight(1)
         stroke(circle_color.with_alpha(0.2))
-        ellipse(mouse_x, mouse_y, my_attractor.radius * 2, my_attractor.radius * 2)
+        ellipse(mouse_x, mouse_y, m.my_attractor.radius * 2, m.my_attractor.radius * 2)
 
     # ------ image output ------
 
-    if save_one_frame:
+    if m.save_one_frame:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        m.save_one_frame = False
 
 
 # ------ subroutines ------
@@ -495,14 +495,14 @@ def draw_line(points, len_, curves):
     end_shape()
 
 
-def init_grid():
+def init_grid(m):
     for iz in range(9):
         for iy in range(max_count * 2 + 1):
             for ix in range(max_count * 2 + 1):
-                x_pos = (ix - max_count) * grid_step_x
-                y_pos = (iy - max_count) * grid_step_y
+                x_pos = (ix - max_count) * m.grid_step_x
+                y_pos = (iy - max_count) * m.grid_step_y
 
-                if nodes[iz][iy][ix] == None:
+                if m.nodes[iz][iy][ix] == None:
                     n = Node(x_pos, y_pos, 0)
                     n.min_x = -20000
                     n.max_x = 20000
@@ -511,7 +511,7 @@ def init_grid():
                     n.min_z = 0
                     n.max_z = 0
                 else:
-                    n = nodes[iz][iy][ix]
+                    n = m.nodes[iz][iy][ix]
                     n.x = x_pos
                     n.y = y_pos
                     n.z = 0
@@ -519,158 +519,146 @@ def init_grid():
                     n.velocity.y = 0
                     n.velocity.z = 0
 
-                n.damping = node_damping
+                n.damping = m.node_damping
 
-                nodes[iz][iy][ix] = n
+                m.nodes[iz][iy][ix] = n
 
 
-def scale_grid(the_factor_x, the_factor_y, the_factor_z):
+def scale_grid(m, the_factor_x, the_factor_y, the_factor_z):
     for iz in range(9):
         for iy in range(max_count * 2 + 1):
             for ix in range(max_count * 2 + 1):
-                nodes[iz][iy][ix].x *= the_factor_x
-                nodes[iz][iy][ix].y *= the_factor_y
-                nodes[iz][iy][ix].z *= the_factor_z
+                m.nodes[iz][iy][ix].x *= the_factor_x
+                m.nodes[iz][iy][ix].y *= the_factor_y
+                m.nodes[iz][iy][ix].z *= the_factor_z
 
 
-def update_damping():
+def update_damping(m):
     for iz in range(9):
         for iy in range(max_count * 2 + 1):
             for ix in range(max_count * 2 + 1):
-                nodes[iz][iy][ix].damping = node_damping
+                m.nodes[iz][iy][ix].damping = m.node_damping
 
 
 # ------ functions for reset and presets ------
 
-def reset():
-    global colors, offset_x, offset_y
-    colors = default_colors
-    set_paras(60, 150, 1, 10, 2, 250, 3, 1, 0.05, False, 1, 50, True, False, False, False, True, False)
+def reset(m):
+    m.colors = default_colors
+    set_paras(m, 60, 150, 1, 10, 2, 250, 3, 1, 0.05, False, 1, 50, True, False, False, False, True, False)
 
-    init_grid()
+    init_grid(m)
 
-    offset_x = 0
-    offset_y = 0
+    m.offset_x = 0
+    m.offset_y = 0
 
-    set_act_layer(0)
-
-
-def set1():
-    global colors
-    colors = [None] * 9
-    colors[0] = color(0.0, 130 / 255, 164 / 255)
-    colors[1] = color(181 / 255, 157 / 255, 0.0)
-    colors[2] = color(45 / 255, 137 / 255, 123 / 255)
-    colors[3] = color(90 / 255, 144 / 255, 82 / 255)
-    colors[4] = color(135 / 255, 150 / 255, 41 / 255)
-    colors[5] = color(22 / 255, 133 / 255, 143 / 255)
-    colors[6] = color(67 / 255, 140 / 255, 102 / 255)
-    colors[7] = color(112 / 255, 147 / 255, 61 / 255)
-    colors[8] = color(158 / 255, 153 / 255, 20 / 255)
-
-    set_paras(120, 120, 2, 3, 3, 150, 3, 1, 0.1, False, 1, 50, True, False, False, False, False, False)
-    init_grid()
+    set_act_layer(m, 0)
 
 
-def set2():
-    global colors
-    colors = [None] * 1
-    colors[0] = color(0.0, 130 / 255, 164 / 255)
+def set1(m):
+    m.colors = [None] * 9
+    m.colors[0] = color(0.0, 130 / 255, 164 / 255)
+    m.colors[1] = color(181 / 255, 157 / 255, 0.0)
+    m.colors[2] = color(45 / 255, 137 / 255, 123 / 255)
+    m.colors[3] = color(90 / 255, 144 / 255, 82 / 255)
+    m.colors[4] = color(135 / 255, 150 / 255, 41 / 255)
+    m.colors[5] = color(22 / 255, 133 / 255, 143 / 255)
+    m.colors[6] = color(67 / 255, 140 / 255, 102 / 255)
+    m.colors[7] = color(112 / 255, 147 / 255, 61 / 255)
+    m.colors[8] = color(158 / 255, 153 / 255, 20 / 255)
 
-    set_paras(100, 100, 1, 4, 4, 100, 3, 1, 0.1, True, 2, 75, True, False, False, True, False, False)
-    init_grid()
+    set_paras(m, 120, 120, 2, 3, 3, 150, 3, 1, 0.1, False, 1, 50, True, False, False, False, False, False)
+    init_grid(m)
 
 
-def set3():
-    global colors
-    colors = [None] * 3
+def set2(m):
+    m.colors = [None] * 1
+    m.colors[0] = color(0.0, 130 / 255, 164 / 255)
+
+    set_paras(m, 100, 100, 1, 4, 4, 100, 3, 1, 0.1, True, 2, 75, True, False, False, True, False, False)
+    init_grid(m)
+
+
+def set3(m):
+    m.colors = [None] * 3
     for i in range(3):
-        colors[i] = color(1.0)
+        m.colors[i] = color(1.0)
 
-    set_paras(4, 150, 3, 70, 3.5, 400, 5, 1, 0.1, True, 1, 50, True, True, False, False, False, False)
-    init_grid()
-
-
-def set4():
-    global colors
-    colors = [None] * 3
-
-    colors[0] = hsva(273, 0.73, 0.51)
-    colors[1] = hsva(52, 1.0, 0.71)
-    colors[2] = hsva(192, 1.0, 0.64)
-
-    set_paras(130, 3, 3, 4, 100, 600, 3, 1, 0.1, False, 1, 50, False, True, False, False, False, False)
-    init_grid()
+    set_paras(m, 4, 150, 3, 70, 3.5, 400, 5, 1, 0.1, True, 1, 50, True, True, False, False, False, False)
+    init_grid(m)
 
 
-def set_paras(the_x_count, the_y_count, the_layer_count, the_grid_step_x, the_grid_step_y,
+def set4(m):
+    m.colors = [None] * 3
+
+    m.colors[0] = hsva(273, 0.73, 0.51)
+    m.colors[1] = hsva(52, 1.0, 0.71)
+    m.colors[2] = hsva(192, 1.0, 0.64)
+
+    set_paras(m, 130, 3, 3, 4, 100, 600, 3, 1, 0.1, False, 1, 50, False, True, False, False, False, False)
+    init_grid(m)
+
+
+def set_paras(m, the_x_count, the_y_count, the_layer_count, the_grid_step_x, the_grid_step_y,
               the_attractor_radius, the_attractor_strength, the_attractor_ramp, the_node_damping,
               the_invert_background, the_line_weigth, the_line_alpha, the_draw_x, the_draw_y, the_draw_curves, the_attractor_twirl,
               the_lock_x, the_lock_y):
-    global x_count, y_count, layer_count, old_x_count, old_y_count, old_layer_count
-    global grid_step_x, grid_step_y, old_grid_step_x, old_grid_step_y
-    global attractor_radius, attractor_strength, attractor_ramp, node_damping
-    global invert_background, line_weight, line_alpha, draw_x, draw_y, lock_x, lock_y
-    global draw_lines, draw_curves, attractor_smooth, attractor_twirl, act_layer
-
-    x_count = the_x_count
-    y_count = the_y_count
-    layer_count = the_layer_count
-    act_layer = min(act_layer, layer_count - 1)
-    old_x_count = the_x_count
-    old_y_count = the_y_count
-    old_layer_count = layer_count
+    m.x_count = the_x_count
+    m.y_count = the_y_count
+    m.layer_count = the_layer_count
+    m.act_layer = min(m.act_layer, m.layer_count - 1)
+    m.old_x_count = the_x_count
+    m.old_y_count = the_y_count
+    m.old_layer_count = m.layer_count
 
     # a new grid step scales the existing grid
-    grid_step_x = the_grid_step_x
-    if old_grid_step_x != 0:
-        scale_grid(grid_step_x / old_grid_step_x, 1, 1)
-    old_grid_step_x = grid_step_x
-    grid_step_y = the_grid_step_y
-    if old_grid_step_y != 0:
-        scale_grid(1, grid_step_y / old_grid_step_y, 1)
-    old_grid_step_y = grid_step_y
+    m.grid_step_x = the_grid_step_x
+    if m.old_grid_step_x != 0:
+        scale_grid(m, m.grid_step_x / m.old_grid_step_x, 1, 1)
+    m.old_grid_step_x = m.grid_step_x
+    m.grid_step_y = the_grid_step_y
+    if m.old_grid_step_y != 0:
+        scale_grid(m, 1, m.grid_step_y / m.old_grid_step_y, 1)
+    m.old_grid_step_y = m.grid_step_y
 
-    attractor_radius = the_attractor_radius
-    attractor_strength = the_attractor_strength
-    attractor_ramp = the_attractor_ramp
-    node_damping = the_node_damping
+    m.attractor_radius = the_attractor_radius
+    m.attractor_strength = the_attractor_strength
+    m.attractor_ramp = the_attractor_ramp
+    m.node_damping = the_node_damping
 
-    invert_background = the_invert_background
-    line_weight = the_line_weigth
-    line_alpha = the_line_alpha
-    draw_x = the_draw_x
-    draw_y = the_draw_y
+    m.invert_background = the_invert_background
+    m.line_weight = the_line_weigth
+    m.line_alpha = the_line_alpha
+    m.draw_x = the_draw_x
+    m.draw_y = the_draw_y
 
-    lock_x = the_lock_x
-    lock_y = the_lock_y
+    m.lock_x = the_lock_x
+    m.lock_y = the_lock_y
 
     the_draw_lines = not the_draw_curves
-    draw_lines = the_draw_lines
-    draw_curves = the_draw_curves
+    m.draw_lines = the_draw_lines
+    m.draw_curves = the_draw_curves
 
     the_attractor_smooth = not the_attractor_twirl
-    attractor_smooth = the_attractor_smooth
-    attractor_twirl = the_attractor_twirl
+    m.attractor_smooth = the_attractor_smooth
+    m.attractor_twirl = the_attractor_twirl
 
 
-def set_act_layer(the_layer):
-    global act_layer
-    act_layer = the_layer
+def set_act_layer(m, the_layer):
+    m.act_layer = the_layer
 
     if the_layer == -1:
         print("Currently affected layer: all")
         for i in range(9):
-            freeze_layer(i)
+            freeze_layer(m, i)
     else:
         print("Currently affected layer: " + str(the_layer + 1))
-        freeze_layer(act_layer)
+        freeze_layer(m, m.act_layer)
 
 
-def freeze_layer(iz):
+def freeze_layer(m, iz):
     for iy in range(max_count * 2 + 1):
         for ix in range(max_count * 2 + 1):
-            n = nodes[iz][iy][ix]
+            n = m.nodes[iz][iy][ix]
             n.velocity.x = 0
             n.velocity.y = 0
             n.velocity.z = 0
@@ -678,53 +666,48 @@ def freeze_layer(iz):
 
 # ------ key and mouse events ------
 
-def key_pressed():
-    global save_one_frame, freeze
+def key_pressed(m):
     if key == "r" or key == "R":
         # reset()
-        init_grid()
+        init_grid(m)
     if key == "s" or key == "S":
-        save_one_frame = True
+        m.save_one_frame = True
 
     if key == " ":
-        freeze = not freeze
-        if freeze:
+        m.freeze = not m.freeze
+        if m.freeze:
             no_loop()
         else:
             loop()
 
     if key != None and len(key) == 1:
         k = ord(key) - 49
-        if k >= 0 and k < 9 and k < layer_count:
-            set_act_layer(k)
+        if k >= 0 and k < 9 and k < m.layer_count:
+            set_act_layer(m, k)
     if key == "0":
-        set_act_layer(-1)
+        set_act_layer(m, -1)
 
 
-def mouse_pressed():
-    global dragging, click_x, click_y, click_offset_x, click_offset_y
+def mouse_pressed(m):
     if mouse_button == RIGHT:
-        dragging = True
-        click_x = mouse_x
-        click_y = mouse_y
-        click_offset_x = offset_x
-        click_offset_y = offset_y
+        m.dragging = True
+        m.click_x = mouse_x
+        m.click_y = mouse_y
+        m.click_offset_x = m.offset_x
+        m.click_offset_y = m.offset_y
 
 
-def mouse_released():
-    global dragging
-    dragging = False
+def mouse_released(m):
+    m.dragging = False
 
 
-def mouse_entered():
-    global mouse_in_window
-    mouse_in_window = True
+def mouse_entered(m):
+    m.mouse_in_window = True
     loop()
 
 
-def mouse_exited():
-    global mouse_in_window
-    mouse_in_window = False
+def mouse_exited(m):
+    m.mouse_in_window = False
     no_loop()
 
 

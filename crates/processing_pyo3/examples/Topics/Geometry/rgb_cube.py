@@ -4,23 +4,22 @@
 # This RGB color cube displays smooth transitions between these colors.
 from processing_py import *
 
-xmag = 0
-ymag = 0
-new_xmag = 0
-new_ymag = 0
-cube = None
+
+class Model:
+    def __init__(self):
+        self.xmag = 0
+        self.ymag = 0
+        self.cube = build_cube()
 
 
 def setup():
-    global cube
     size(640, 360)
     mode_3d()
     no_stroke()
-    cube = build_cube()
+    return Model()
 
 
-def draw():
-    global xmag, ymag, new_xmag, new_ymag
+def draw(m):
     background(0.5)
 
     push_matrix()
@@ -29,19 +28,19 @@ def draw():
     new_xmag = mouse_x / width * TWO_PI
     new_ymag = mouse_y / height * TWO_PI
 
-    diff = xmag - new_xmag
+    diff = m.xmag - new_xmag
     if abs(diff) > 0.01:
-        xmag -= diff / 4.0
+        m.xmag -= diff / 4.0
 
-    diff = ymag - new_ymag
+    diff = m.ymag - new_ymag
     if abs(diff) > 0.01:
-        ymag -= diff / 4.0
+        m.ymag -= diff / 4.0
 
-    rotate_x(-ymag)
-    rotate_y(-xmag)
+    rotate_x(-m.ymag)
+    rotate_y(-m.xmag)
 
     scale(90)
-    draw_geometry(cube)
+    draw_geometry(m.cube)
 
     pop_matrix()
 

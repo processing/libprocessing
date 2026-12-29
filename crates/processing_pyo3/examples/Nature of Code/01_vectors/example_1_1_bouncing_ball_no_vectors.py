@@ -12,37 +12,40 @@
 # Example 1-1: Bouncing Ball, no vectors
 from processing_py import *
 
-# Variables for position and speed of ball.
-x = 100
-y = 100
-xspeed = 2.5
-yspeed = 2
+
+class Model:
+    def __init__(self):
+        # Variables for position and speed of ball.
+        self.x = 100
+        self.y = 100
+        self.xspeed = 2.5
+        self.yspeed = 2
 
 
 def setup():
     size(640, 360)
     background(1.0)
+    return Model()
 
 
-def draw():
-    global x, y, xspeed, yspeed
+def draw(m):
     background(1.0)
 
     # Move the ball according to its speed.
-    x = x + xspeed
-    y = y + yspeed
+    m.x = m.x + m.xspeed
+    m.y = m.y + m.yspeed
 
     # Check for bouncing.
-    if x > width or x < 0:
-        xspeed = xspeed * -1
-    if y > height or y < 0:
-        yspeed = yspeed * -1
+    if m.x > width or m.x < 0:
+        m.xspeed = m.xspeed * -1
+    if m.y > height or m.y < 0:
+        m.yspeed = m.yspeed * -1
 
     stroke(0.0)
     fill(0.5)
     stroke_weight(2)
     # Draw the ball at the position (x,y).
-    circle(x, y, 48)
+    circle(m.x, m.y, 48)
 
 
 run()

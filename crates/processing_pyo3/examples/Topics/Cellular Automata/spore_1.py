@@ -8,48 +8,50 @@
 # like wanting to move to the same space) and in random order.
 from processing_py import *
 
-w = None
-numcells = 0
 maxcells = 6700
-cells = []
-spore_color = None
 # set lower for smoother animation, higher for faster simulation
 runs_per_loop = 10000
 black = color(0.0, 0.0, 0.0)
+spore_color = color(0.67, 1.0, 0.5)
+
+
+class Model:
+    def __init__(self):
+        self.w = World()
+        self.numcells = 0
+        self.cells = []
 
 
 def setup():
     size(640, 360)
     pixel_density(1)
     frame_rate(24)
-    reset()
+    return reset()
 
 
 def reset():
-    global w, spore_color
     clear_screen()
-    w = World()
-    spore_color = color(0.67, 1.0, 0.5)
-    seed()
+    m = Model()
+    seed(m)
+    return m
 
 
-def seed():
-    global numcells
+def seed(m):
     # Add cells at random places
     for i in range(maxcells):
         c_x = int(random(width))
         c_y = int(random(height))
-        if w.getpix(c_x, c_y) == black:
-            w.setpix(c_x, c_y, spore_color)
-            cells.append(Cell(c_x, c_y))
-            numcells += 1
+        if m.w.getpix(c_x, c_y) == black:
+            m.w.setpix(c_x, c_y, spore_color)
+            m.cells.append(Cell(c_x, c_y))
+            m.numcells += 1
 
 
-def draw():
+def draw(m):
     # Run cells in random order
     for i in range(runs_per_loop):
-        selected = min(int(random(numcells)), numcells - 1)
-        cells[selected].run()
+        selected = min(int(random(m.numcells)), m.numcells - 1)
+        m.cells[selected].run(m)
 
 
 def clear_screen():
@@ -62,7 +64,9 @@ class Cell:
         self.y = yin
 
     # Perform action based on surroundings
-    def run(self):
+    def run(self, m):
+        w = m.w
+
         # Fix cell coordinates
         while self.x < 0:
             self.x += width
@@ -75,12 +79,12 @@ class Cell:
 
         # Cell instructions
         if w.getpix(self.x + 1, self.y) == black:
-            self.move(0, 1)
+            self.move(w, 0, 1)
         elif w.getpix(self.x, self.y - 1) != black and w.getpix(self.x, self.y + 1) != black:
-            self.move(int(random(9)) - 4, int(random(9)) - 4)
+            self.move(w, int(random(9)) - 4, int(random(9)) - 4)
 
     # Will move the cell (dx, dy) units if that space is empty
-    def move(self, dx, dy):
+    def move(self, w, dx, dy):
         if w.getpix(self.x + dx, self.y + dy) == black:
             w.setpix(self.x + dx, self.y + dy, w.getpix(self.x, self.y))
             w.setpix(self.x, self.y, color(0.0))
@@ -115,11 +119,8 @@ class World:
         return get(x, y)
 
 
-def mouse_pressed():
-    global numcells
-    numcells = 0
-    cells.clear()
-    reset()
+def mouse_pressed(m):
+    return reset()
 
 
 run()

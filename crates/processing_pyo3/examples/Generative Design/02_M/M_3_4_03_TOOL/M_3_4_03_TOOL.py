@@ -604,9 +604,9 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)
+                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)
                     end_shape()
 
                     fill(hsva(random(min_h, max_h), random(min_s, max_s) / 100, random(min_b, max_b) / 100, self.mesh_alpha / 100))
@@ -614,9 +614,9 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)
                     end_shape()
 
             elif self.draw_mode == QUADS:
@@ -627,10 +627,10 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)
+                    vertex(points[iv + 1][iu + 1].x + r1, points[iv + 1][iu + 1].y + r2, points[iv + 1][iu + 1].z + r3)
+                    vertex(points[iv][iu + 1].x + r1, points[iv][iu + 1].y + r2, points[iv][iu + 1].z + r3)
 
                     end_shape()
             else:
@@ -642,22 +642,15 @@ class Mesh:
                     r1 = self.mesh_distortion * random(-1, 1)
                     r2 = self.mesh_distortion * random(-1, 1)
                     r3 = self.mesh_distortion * random(-1, 1)
-                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
-                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)  # GAP: vertex(x, y, z) in immediate mode
+                    vertex(points[iv][iu].x + r1, points[iv][iu].y + r2, points[iv][iu].z + r3)
+                    vertex(points[iv + 1][iu].x + r1, points[iv + 1][iu].y + r2, points[iv + 1][iu].z + r3)
 
                 end_shape()
 
         pop_style()
 
 
-# ------ image output ------
-
-save_one_frame = False
-
-
 # ------ initial parameters and declarations ------
-
-my_meshes = []
 
 form = Mesh.FIGURE8TORUS  # 0 - 20
 mesh_specular = 150  # 0 - 255
@@ -696,18 +689,26 @@ random_scale_range = 1.0  # 1 - 4
 mesh_distortion = 0  # 0 - 2
 
 
-# ------ mouse interaction ------
+class Model:
+    def __init__(self):
+        # ------ image output ------
 
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-rotation_x = -0.5
-rotation_y = 0
-target_rotation_x = 0
-target_rotation_y = 0
-click_rotation_x = 0
-click_rotation_y = 0
+        self.save_one_frame = False
+
+        # ------ initial parameters and declarations ------
+
+        self.my_meshes = []
+
+        # ------ mouse interaction ------
+
+        self.click_x = 0
+        self.click_y = 0
+        self.rotation_x = -0.5
+        self.rotation_y = 0
+        self.target_rotation_x = 0
+        self.target_rotation_y = 0
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
 
 
 def setup():
@@ -716,10 +717,10 @@ def setup():
 
     no_stroke()
 
+    return Model()
 
-def draw():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y, save_one_frame, my_meshes
 
+def draw(model):
     # Set general drawing mode
     if use_blend_black:
         background(0.0)
@@ -736,30 +737,30 @@ def draw():
     # translate(width * 0.5, height * 0.5) is not needed: the 3D origin is the canvas center
 
     if mouse_is_pressed and mouse_button == RIGHT:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
+        offset_x = mouse_x - model.click_x
+        offset_y = mouse_y - model.click_y
 
-        target_rotation_x = click_rotation_x + offset_x / width * TWO_PI
-        target_rotation_y = min(max(click_rotation_y + offset_y / height * TWO_PI, -HALF_PI), HALF_PI)
+        model.target_rotation_x = model.click_rotation_x + offset_x / width * TWO_PI
+        model.target_rotation_y = min(max(model.click_rotation_y + offset_y / height * TWO_PI, -HALF_PI), HALF_PI)
 
-        rotation_x += (target_rotation_x - rotation_x) * 0.25
-        rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(-rotation_y)
-    rotate_y(rotation_x)
+        model.rotation_x += (model.target_rotation_x - model.rotation_x) * 0.25
+        model.rotation_y += (model.target_rotation_y - model.rotation_y) * 0.25
+    rotate_x(-model.rotation_y)
+    rotate_y(model.rotation_x)
 
     scale(mesh_scale)
 
     # Generate meshes
     random_seed(0)
 
-    if mesh_count != len(my_meshes):
-        my_meshes = []
+    if mesh_count != len(model.my_meshes):
+        model.my_meshes = []
 
         for i in range(mesh_count):
-            my_meshes.append(Mesh())
+            model.my_meshes.append(Mesh())
 
     # Set parameters and draw meshes
-    window_title("Current form: " + my_meshes[0].get_form_name())
+    window_title("Current form: " + model.my_meshes[0].get_form_name())
 
     for i in range(mesh_count):
         push_matrix()
@@ -771,66 +772,64 @@ def draw():
         v_center = random(random_v_center - random_v_center_range / 2, random_v_center + random_v_center_range / 2)
         v_range = random(random_v_range)
 
-        my_meshes[i].set_form(form)
+        model.my_meshes[i].set_form(form)
 
         if draw_triangles and draw_no_strip:
-            my_meshes[i].set_draw_mode(TRIANGLES)
+            model.my_meshes[i].set_draw_mode(TRIANGLES)
         elif draw_triangles and draw_strip:
-            my_meshes[i].set_draw_mode(TRIANGLE_STRIP)
+            model.my_meshes[i].set_draw_mode(TRIANGLE_STRIP)
         elif draw_quads and draw_no_strip:
-            my_meshes[i].set_draw_mode(QUADS)
+            model.my_meshes[i].set_draw_mode(QUADS)
         elif draw_quads and draw_strip:
-            my_meshes[i].set_draw_mode(QUAD_STRIP)
+            model.my_meshes[i].set_draw_mode(QUAD_STRIP)
 
-        my_meshes[i].set_u_count(u_count)
-        my_meshes[i].set_v_count(v_count)
+        model.my_meshes[i].set_u_count(u_count)
+        model.my_meshes[i].set_v_count(v_count)
 
-        my_meshes[i].set_u_min(u_center - u_range / 2)
-        my_meshes[i].set_u_max(u_center + u_range / 2)
-        my_meshes[i].set_v_min(v_center - v_range / 2)
-        my_meshes[i].set_v_max(v_center + v_range / 2)
+        model.my_meshes[i].set_u_min(u_center - u_range / 2)
+        model.my_meshes[i].set_u_max(u_center + u_range / 2)
+        model.my_meshes[i].set_v_min(v_center - v_range / 2)
+        model.my_meshes[i].set_v_max(v_center + v_range / 2)
 
-        my_meshes[i].set_param(0, param_extra)
+        model.my_meshes[i].set_param(0, param_extra)
 
         rh = random(min_hue, max_hue)
         rs = random(min_saturation, max_saturation)
         rb = random(min_brightness, max_brightness)
-        my_meshes[i].set_color_range(rh, rh, rs, rs, rb, rb, mesh_alpha)
+        model.my_meshes[i].set_color_range(rh, rh, rs, rs, rb, rb, mesh_alpha)
 
-        my_meshes[i].set_mesh_distortion(mesh_distortion)
+        model.my_meshes[i].set_mesh_distortion(mesh_distortion)
 
-        my_meshes[i].update()
-        my_meshes[i].draw()
+        model.my_meshes[i].update()
+        model.my_meshes[i].draw()
 
         pop_matrix()
 
     pop_matrix()
 
     # Image output
-    if save_one_frame:
+    if model.save_one_frame:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        model.save_one_frame = False
 
 
-def key_pressed():
-    global save_one_frame
+def key_pressed(model):
     if key == "s" or key == "S":
-        save_one_frame = True
+        model.save_one_frame = True
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(model):
+    model.click_x = mouse_x
+    model.click_y = mouse_y
+    model.click_rotation_x = model.rotation_x
+    model.click_rotation_y = model.rotation_y
 
 
-def mouse_entered():
+def mouse_entered(model):
     loop()
 
 
-def mouse_exited():
+def mouse_exited(model):
     no_loop()
 
 

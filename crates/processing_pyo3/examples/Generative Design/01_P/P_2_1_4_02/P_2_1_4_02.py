@@ -48,7 +48,7 @@ def setup():
     global video
     size(cols * box_spacing, rows * box_spacing)
 
-    video = load_movie("data/ball.mov")  # GAP: no video playback; load_movie(path) -> Movie is missing
+    video = load_movie("data/ball.mov")  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
 
     video.size(cols, rows)  # GAP: Movie.size(w, h)
 

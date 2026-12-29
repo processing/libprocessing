@@ -59,7 +59,7 @@ class DrawItem:
         self.font_size = 0
         self.letter = " "
 
-    def draw(self):
+    def draw(self, font):
         push_matrix()
         translate(self.x, self.y)
         rotate(self.angle)
@@ -70,64 +70,61 @@ class DrawItem:
         text(self.letter, 0, 0)
         pop_matrix()
 
-
-tablet = None
-
-x = 0
-y = 0
-step_size = 5.0
-
-font = None
 letters = "Sie hören nicht die folgenden Gesänge, Die Seelen, denen ich die ersten sang, Zerstoben ist das freundliche Gedränge, Verklungen ach! der erste Wiederklang."
 font_size_min = 5
-angle_distortion = 0.0
 
-counter = 0
-
-draw_items = []
-undo_index = 0
-
-show_undelay = False
-img = None
 image_alpha = 100 / 255
 
-# click_pos_x = 0
-# click_pos_y = 0
+
+class Model:
+    def __init__(self):
+        self.tablet = Tablet()
+
+        self.x = 0
+        self.y = 0
+
+        # font = create_font("Arial")
+        self.font = create_font("ArnhemFineTT-Normal")
+        self.angle_distortion = 0.0
+
+        self.counter = 0
+
+        self.draw_items = []
+        self.undo_index = 0
+
+        self.show_undelay = False
+        # load an image in background
+        self.img = load_image("data/underlay.png")
+
+        # click_pos_x = 0
+        # click_pos_y = 0
 
 
 def setup():
-    global tablet, draw_items, font, img
     # use fullscreen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
 
-    tablet = Tablet()
-    draw_items = []
-
-    # font = create_font("Arial")
-    font = create_font("ArnhemFineTT-Normal")  # GAP: create_font() raises "Font not found" for a font that is not installed (Processing falls back to the default font)
-    text_font(font)
+    m = Model()
+    text_font(m.font)
     text_size(font_size_min)
     cursor(CROSS)
-
-    # load an image in background
-    img = load_image("data/underlay.png")
+    return m
 
 
-def draw():
-    global x, y, step_size, counter
+def draw(m):
     if mouse_is_pressed:
         # gamma values optimized for wacom intuos 3
-        pressure = gamma(tablet.get_pressure() * 1.1, 2.5)
+        pressure = gamma(m.tablet.get_pressure() * 1.1, 2.5)
 
-        d = dist(x, y, mouse_x, mouse_y)
+        d = dist(m.x, m.y, mouse_x, mouse_y)
         new_font_size = font_size_min + 200 * pressure
-        text_font(font)
+        text_font(m.font)
         text_size(new_font_size)
-        new_letter = letters[counter]
+        new_letter = letters[m.counter]
         step_size = text_width(new_letter)
 
-        angle = atan2(mouse_y - y, mouse_x - x)
+        angle = atan2(mouse_y - m.y, mouse_x - m.x)
 
         if key_is_pressed and key_code == SHIFT:
             angle = round(8 * angle / TWO_PI)
@@ -137,67 +134,64 @@ def draw():
                 d = 0
 
         if d > step_size:
-            angle += random(angle_distortion)
+            angle += random(m.angle_distortion)
 
             drw = DrawItem()
             drw.angle = angle
-            drw.x = x
-            drw.y = y
+            drw.x = m.x
+            drw.y = m.y
             drw.letter = new_letter
             drw.font_size = new_font_size
-            drw.draw()
-            draw_items.append(drw)
+            drw.draw(m.font)
+            m.draw_items.append(drw)
 
-            counter += 1
-            if counter > len(letters) - 1:
-                counter = 0
+            m.counter += 1
+            if m.counter > len(letters) - 1:
+                m.counter = 0
 
-            x = x + cos(angle) * step_size
-            y = y + sin(angle) * step_size
+            m.x = m.x + cos(angle) * step_size
+            m.y = m.y + sin(angle) * step_size
 
 
-def mouse_pressed():
-    global undo_index, x, y
-    undo_index = len(draw_items)
-    x = mouse_x
-    y = mouse_y
+def mouse_pressed(m):
+    m.undo_index = len(m.draw_items)
+    m.x = mouse_x
+    m.y = mouse_y
 
     # remember click position
     # click_pos_x = mouse_x
     # click_pos_y = mouse_y
 
 
-def key_released():
-    global draw_items, undo_index, show_undelay
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key_code == DELETE or key_code == BACKSPACE:
         background(1.0)
-        draw_items = []
-        undo_index = 0
+        m.draw_items = []
+        m.undo_index = 0
     if key == "u" or key == "U":
-        show_undelay = not show_undelay
-    if show_undelay:
+        m.show_undelay = not m.show_undelay
+    if m.show_undelay:
         background(1.0)
-        re_draw_all_draw_items()
+        re_draw_all_draw_items(m)
         tint(1.0, image_alpha)
-        image(img, 0, 0)
+        image(m.img, 0, 0)
     else:
-        re_draw_all_draw_items()
+        re_draw_all_draw_items(m)
 
     if key == "z" or key == "Z":
-        undo_index = undo_draw_items(undo_index)
-        re_draw_all_draw_items()
+        m.undo_index = undo_draw_items(m.draw_items, m.undo_index)
+        re_draw_all_draw_items(m)
 
 
-def key_pressed():
-    global angle_distortion
+def key_pressed(m):
     # angle_distortion ctrls arrowkeys up/down
     if key_code == UP_ARROW:
-        angle_distortion += 0.1
+        m.angle_distortion += 0.1
     if key_code == DOWN_ARROW:
-        angle_distortion -= 0.1
+        m.angle_distortion -= 0.1
 
 
 # gamma ramp, non linaer mapping ...
@@ -209,14 +203,14 @@ def timestamp():
     return datetime.now().strftime("%y%m%d_%H%M%S")
 
 
-def re_draw_all_draw_items():
+def re_draw_all_draw_items(m):
     background(1.0)
-    for i in range(len(draw_items)):
-        tmp = draw_items[i]
-        tmp.draw()
+    for i in range(len(m.draw_items)):
+        tmp = m.draw_items[i]
+        tmp.draw(m.font)
 
 
-def undo_draw_items(the_undo_index):
+def undo_draw_items(draw_items, the_undo_index):
     the_undo_index -= 1
     if len(draw_items) > 0 and the_undo_index >= 0:
         for i in range(len(draw_items) - 1, the_undo_index, -1):

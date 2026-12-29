@@ -31,27 +31,26 @@ from datetime import datetime
 
 from processing_py import *
 
-point_count = 0
-freq = 2
-phi = 0
-mod_freq = 12
-
-draw_frequency = True
-draw_modulation = True
 draw_combination = True
 
-angle = 0
-y = 0
+
+class Model:
+    def __init__(self):
+        self.point_count = width
+        self.freq = 2
+        self.phi = 0
+        self.mod_freq = 12
+
+        self.draw_frequency = True
+        self.draw_modulation = True
 
 
 def setup():
-    global point_count
     size(800, 400)
-    point_count = width
+    return Model()
 
 
-def draw():
-    global angle, y
+def draw(m):
     background(1.0)
     stroke_weight(1)
     no_fill()
@@ -59,23 +58,23 @@ def draw():
     translate(0, height / 2)
 
     # draw oscillator with freq and phi
-    if draw_frequency:
+    if m.draw_frequency:
         stroke(0.0, 0.51, 0.64)
         begin_shape()
-        for i in range(point_count + 1):
-            angle = remap(i, 0, point_count, 0, TWO_PI)
-            y = sin(angle * freq + radians(phi))
+        for i in range(m.point_count + 1):
+            angle = remap(i, 0, m.point_count, 0, TWO_PI)
+            y = sin(angle * m.freq + radians(m.phi))
             y = y * (height // 4)
             vertex(i, y)
         end_shape()
 
     # draw oscillator with modFreq
-    if draw_modulation:
+    if m.draw_modulation:
         stroke(0.0, 0.51, 0.64, 0.5)
         begin_shape()
-        for i in range(point_count + 1):
-            angle = remap(i, 0, point_count, 0, TWO_PI)
-            y = cos(angle * mod_freq)
+        for i in range(m.point_count + 1):
+            angle = remap(i, 0, m.point_count, 0, TWO_PI)
+            y = cos(angle * m.mod_freq)
             y = y * (height // 4)
             vertex(i, y)
         end_shape()
@@ -84,44 +83,43 @@ def draw():
     stroke(0.0)
     stroke_weight(2)
     begin_shape()
-    for i in range(point_count + 1):
-        angle = remap(i, 0, point_count, 0, TWO_PI)
-        info = sin(angle * freq + radians(phi))
-        carrier = cos(angle * mod_freq)
+    for i in range(m.point_count + 1):
+        angle = remap(i, 0, m.point_count, 0, TWO_PI)
+        info = sin(angle * m.freq + radians(m.phi))
+        carrier = cos(angle * m.mod_freq)
         y = info * carrier
         y = y * (height // 4)
         vertex(i, y)
     end_shape()
 
 
-def key_pressed():
-    global draw_frequency, draw_modulation, freq, phi, mod_freq
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + ".png")
 
     if key == "i" or key == "I":
-        draw_frequency = not draw_frequency
+        m.draw_frequency = not m.draw_frequency
     if key == "c" or key == "C":
-        draw_modulation = not draw_modulation
+        m.draw_modulation = not m.draw_modulation
 
     if key == "1":
-        freq -= 1
+        m.freq -= 1
     if key == "2":
-        freq += 1
-    freq = max(freq, 1)
+        m.freq += 1
+    m.freq = max(m.freq, 1)
 
     if key_code == LEFT_ARROW:
-        phi -= 15
+        m.phi -= 15
     if key_code == RIGHT_ARROW:
-        phi += 15
+        m.phi += 15
 
     if key == "7":
-        mod_freq -= 1
+        m.mod_freq -= 1
     if key == "8":
-        mod_freq += 1
-    mod_freq = max(mod_freq, 1)
+        m.mod_freq += 1
+    m.mod_freq = max(m.mod_freq, 1)
 
-    print("freq: " + str(freq) + ", phi: " + str(phi) + ", modFreq: " + str(mod_freq))
+    print("freq: " + str(m.freq) + ", phi: " + str(m.phi) + ", modFreq: " + str(m.mod_freq))
 
 
 def timestamp():

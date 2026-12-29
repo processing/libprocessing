@@ -8,41 +8,38 @@
 # like wanting to move to the same space) and in random order.
 from processing_py import *
 
-w = None
 maxcells = 8000
-numcells = 0
-cells = []
-spore1 = None
-spore2 = None
-spore3 = None
-spore4 = None
 black = color(0.0, 0.0, 0.0)
+spore1 = color(0.5, 0.67, 1.0)
+spore2 = color(0.25, 0.5, 1.0)
+spore3 = color(1.0, 0.5, 0.67)
+spore4 = color(1.0, 0.25, 0.5)
 # set lower for smoother animation, higher for faster simulation
 runs_per_loop = 10000
+
+
+class Model:
+    def __init__(self):
+        self.w = World()
+        self.numcells = 0
+        self.cells = []
 
 
 def setup():
     size(640, 360)
     pixel_density(1)
     frame_rate(24)
-    reset()
+    return reset()
 
 
 def reset():
-    global w, spore1, spore2, spore3, spore4, numcells
     clear_screen()
-    w = World()
-    spore1 = color(0.5, 0.67, 1.0)
-    spore2 = color(0.25, 0.5, 1.0)
-    spore3 = color(1.0, 0.5, 0.67)
-    spore4 = color(1.0, 0.25, 0.5)
-    numcells = 0
-    cells.clear()
-    seed()
+    m = Model()
+    seed(m)
+    return m
 
 
-def seed():
-    global numcells
+def seed(m):
     # Add cells at random places
     for i in range(maxcells):
         c_x = int(random(width))
@@ -56,17 +53,17 @@ def seed():
             c = spore3
         else:
             c = spore4
-        if w.getpix(c_x, c_y) == black:
-            w.setpix(c_x, c_y, c)
-            cells.append(Cell(c_x, c_y))
-            numcells += 1
+        if m.w.getpix(c_x, c_y) == black:
+            m.w.setpix(c_x, c_y, c)
+            m.cells.append(Cell(c_x, c_y))
+            m.numcells += 1
 
 
-def draw():
+def draw(m):
     # Run cells in random order
     for i in range(runs_per_loop):
-        selected = min(int(random(numcells)), numcells - 1)
-        cells[selected].run()
+        selected = min(int(random(m.numcells)), m.numcells - 1)
+        m.cells[selected].run(m)
 
 
 def clear_screen():
@@ -79,7 +76,9 @@ class Cell:
         self.y = yin
 
     # Perform action based on surroundings
-    def run(self):
+    def run(self, m):
+        w = m.w
+
         # Fix cell coordinates
         while self.x < 0:
             self.x += width
@@ -97,59 +96,59 @@ class Cell:
         my_color = w.getpix(x, y)
         if my_color == spore1:
             if w.getpix(x - 1, y + 1) == black and w.getpix(x + 1, y + 1) == black and w.getpix(x, y + 1) == black:
-                self.move(0, 1)
+                self.move(w, 0, 1)
             elif w.getpix(x - 1, y) == spore2 and w.getpix(x - 1, y - 1) != black:
-                self.move(0, -1)
+                self.move(w, 0, -1)
             elif w.getpix(x - 1, y) == spore2 and w.getpix(x - 1, y - 1) == black:
-                self.move(-1, -1)
+                self.move(w, -1, -1)
             elif w.getpix(x + 1, y) == spore1 and w.getpix(x + 1, y - 1) != black:
-                self.move(0, -1)
+                self.move(w, 0, -1)
             elif w.getpix(x + 1, y) == spore1 and w.getpix(x + 1, y - 1) == black:
-                self.move(1, -1)
+                self.move(w, 1, -1)
             else:
-                self.move(int(random(3)) - 1, 0)
+                self.move(w, int(random(3)) - 1, 0)
         elif my_color == spore2:
             if w.getpix(x - 1, y + 1) == black and w.getpix(x + 1, y + 1) == black and w.getpix(x, y + 1) == black:
-                self.move(0, 1)
+                self.move(w, 0, 1)
             elif w.getpix(x + 1, y) == spore1 and w.getpix(x + 1, y - 1) != black:
-                self.move(0, -1)
+                self.move(w, 0, -1)
             elif w.getpix(x + 1, y) == spore1 and w.getpix(x + 1, y - 1) == black:
-                self.move(1, -1)
+                self.move(w, 1, -1)
             elif w.getpix(x - 1, y) == spore2 and w.getpix(x - 1, y - 1) != black:
-                self.move(0, -1)
+                self.move(w, 0, -1)
             elif w.getpix(x - 1, y) == spore2 and w.getpix(x - 1, y - 1) == black:
-                self.move(-1, -1)
+                self.move(w, -1, -1)
             else:
-                self.move(int(random(3)) - 1, 0)
+                self.move(w, int(random(3)) - 1, 0)
         elif my_color == spore3:
             if w.getpix(x - 1, y - 1) == black and w.getpix(x + 1, y - 1) == black and w.getpix(x, y - 1) == black:
-                self.move(0, -1)
+                self.move(w, 0, -1)
             elif w.getpix(x - 1, y) == spore4 and w.getpix(x - 1, y + 1) != black:
-                self.move(0, 1)
+                self.move(w, 0, 1)
             elif w.getpix(x - 1, y) == spore4 and w.getpix(x - 1, y + 1) == black:
-                self.move(-1, 1)
+                self.move(w, -1, 1)
             elif w.getpix(x + 1, y) == spore3 and w.getpix(x + 1, y + 1) != black:
-                self.move(0, 1)
+                self.move(w, 0, 1)
             elif w.getpix(x + 1, y) == spore3 and w.getpix(x + 1, y + 1) == black:
-                self.move(1, 1)
+                self.move(w, 1, 1)
             else:
-                self.move(int(random(3)) - 1, 0)
+                self.move(w, int(random(3)) - 1, 0)
         elif my_color == spore4:
             if w.getpix(x - 1, y - 1) == black and w.getpix(x + 1, y - 1) == black and w.getpix(x, y - 1) == black:
-                self.move(0, -1)
+                self.move(w, 0, -1)
             elif w.getpix(x + 1, y) == spore3 and w.getpix(x + 1, y + 1) != black:
-                self.move(0, 1)
+                self.move(w, 0, 1)
             elif w.getpix(x + 1, y) == spore3 and w.getpix(x + 1, y + 1) == black:
-                self.move(1, 1)
+                self.move(w, 1, 1)
             elif w.getpix(x - 1, y) == spore4 and w.getpix(x - 1, y + 1) != black:
-                self.move(0, 1)
+                self.move(w, 0, 1)
             elif w.getpix(x - 1, y) == spore4 and w.getpix(x - 1, y + 1) == black:
-                self.move(-1, 1)
+                self.move(w, -1, 1)
             else:
-                self.move(int(random(3)) - 1, 0)
+                self.move(w, int(random(3)) - 1, 0)
 
     # Will move the cell (dx, dy) units if that space is empty
-    def move(self, dx, dy):
+    def move(self, w, dx, dy):
         if w.getpix(self.x + dx, self.y + dy) == black:
             w.setpix(self.x + dx, self.y + dy, w.getpix(self.x, self.y))
             w.setpix(self.x, self.y, color(0.0))
@@ -184,8 +183,8 @@ class World:
         return get(x, y)
 
 
-def mouse_pressed():
-    reset()
+def mouse_pressed(m):
+    return reset()
 
 
 run()

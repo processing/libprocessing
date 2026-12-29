@@ -25,41 +25,43 @@ import os
 
 from processing_py import *
 
-shapes = []
-file_names = []
-dir = None
-shape_count = 0
-counter = 0
+# replace this location with a folder on your machine
+dir = "data"
+
+
+class Model:
+    def __init__(self):
+        self.shapes = []
+        self.file_names = []
+        self.shape_count = 0
+        self.counter = 0
+
+        # ------ load shapes ------
+        if os.path.isdir(dir):
+            contents = os.listdir(dir)
+            self.shapes = [None] * len(contents)
+            self.file_names = [None] * len(contents)
+            for i in range(len(contents)):
+                # skip hidden files and folders starting with a dot, load .png files only
+                if contents[i][0] == ".":
+                    continue
+                elif contents[i].lower().endswith(".svg"):
+                    child_file = os.path.join(dir, contents[i])
+                    self.shapes[self.shape_count] = load_svg(child_file).geometry()
+                    self.file_names[self.shape_count] = contents[i]
+                    self.shape_count += 1
 
 
 def setup():
-    global shapes, file_names, dir, shape_count
     size(256, 256)
-    # ------ load shapes ------
-
-    # replace this location with a folder on your machine
-    dir = "data"
-    if os.path.isdir(dir):
-        contents = os.listdir(dir)
-        shapes = [None] * len(contents)
-        file_names = [None] * len(contents)
-        for i in range(len(contents)):
-            # skip hidden files and folders starting with a dot, load .png files only
-            if contents[i][0] == ".":
-                continue
-            elif contents[i].lower().endswith(".svg"):
-                child_file = os.path.join(dir, contents[i])
-                shapes[shape_count] = load_svg(child_file).geometry()
-                file_names[shape_count] = contents[i]
-                shape_count += 1
     background(1.0)
+    return Model()
 
 
-def draw():
-    global counter
+def draw(m):
     background(1.0)
     fill(255)
-    draw_geometry(shapes[counter], 0, 0, width, height)
+    draw_geometry(m.shapes[m.counter], 0, 0, width, height)
     pixels = load_pixels()
 
     sum_r = 0
@@ -80,17 +82,17 @@ def draw():
     sum_b /= len(pixels)
     average_grey_scale = sum_r * 0.222 + sum_g * 0.707 + sum_b * 0.071
 
-    print(str(counter) + "  " + file_names[counter] + "  average greyscale -> " + str(round(average_grey_scale)) + "  " + str((1 - average_grey_scale / 255.0) * 100) + " %")
+    print(str(m.counter) + "  " + m.file_names[m.counter] + "  average greyscale -> " + str(round(average_grey_scale)) + "  " + str((1 - average_grey_scale / 255.0) * 100) + " %")
 
     # rename files
     name_prefix = str(round(average_grey_scale)).zfill(3)
-    if not file_names[counter].startswith(name_prefix):
-        svg_file = os.path.join(dir, file_names[counter])
-        new_name = name_prefix + "_" + file_names[counter]
+    if not m.file_names[m.counter].startswith(name_prefix):
+        svg_file = os.path.join(dir, m.file_names[m.counter])
+        new_name = name_prefix + "_" + m.file_names[m.counter]
         os.rename(svg_file, os.path.join(dir, new_name))
 
-    counter += 1
-    if counter >= shape_count:
+    m.counter += 1
+    if m.counter >= m.shape_count:
         no_loop()
 
 

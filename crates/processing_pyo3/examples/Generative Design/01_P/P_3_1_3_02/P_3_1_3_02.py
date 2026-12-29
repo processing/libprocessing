@@ -36,43 +36,40 @@ from datetime import datetime
 
 from processing_py import *
 
-font = None
-lines = []
-joined_text = ""
-
 alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜß,.;:!? "
-counters = [0] * len(alphabet)
-draw_letters = [False] * len(alphabet)
 
 char_size = 0.0
 char_color = 0
-pos_x = 20
-pos_y = 50
 
-draw_lines = False
-draw_text = True
+
+class Model:
+    def __init__(self):
+        # open() resolves against the cwd, so build the path from this file
+        path = os.path.join(os.path.dirname(__file__), "data", "faust_kurz.txt")
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()  # load the text to analyse
+        self.joined_text = " ".join(lines)
+
+        self.counters = [0] * len(alphabet)
+
+        self.font = create_font("Courier")
+
+        self.draw_letters = [True] * len(alphabet)
+
+        self.draw_lines = False
+        self.draw_text = True
 
 
 def setup():
-    global lines, joined_text, font
     size(1200, 800)
-    # open() resolves against the cwd, so build the path from this file
-    path = os.path.join(os.path.dirname(__file__), "data", "faust_kurz.txt")
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()  # load the text to analyse
-    joined_text = " ".join(lines)
+    model = Model()
 
-    font = create_font("Courier")
-
-    for i in range(len(alphabet)):
-        draw_letters[i] = True
-
-    count_characters()
+    count_characters(model)
+    return model
 
 
-def draw():
-    global pos_x, pos_y
-    text_font(font)
+def draw(model):
+    text_font(model.font)
     background(1.0)
     no_stroke()
 
@@ -82,9 +79,9 @@ def draw():
     old_y = 0
 
     # go through all characters in the text to draw them
-    for i in range(len(joined_text)):
+    for i in range(len(model.joined_text)):
         # again, find the index of the current letter in the alphabet
-        s = joined_text[i].upper()
+        s = model.joined_text[i].upper()
         uppercase_char = s[0]
         index = alphabet.find(uppercase_char)
         if index < 0:
@@ -98,62 +95,61 @@ def draw():
         m = constrain(m, 0, 1)
         inter_y = lerp(pos_y, sort_y, m)
 
-        if draw_letters[index]:
-            if draw_lines:
+        if model.draw_letters[index]:
+            if model.draw_lines:
                 if old_x != 0 and old_y != 0:
                     stroke(0.71, 0.62, 0.0, 0.39)
                     line(old_x, old_y, pos_x, inter_y)
                 old_x = pos_x
                 old_y = inter_y
 
-            if draw_text:
-                text(joined_text[i], pos_x, inter_y)
+            if model.draw_text:
+                text(model.joined_text[i], pos_x, inter_y)
         else:
             old_x = 0
             old_y = 0
 
-        pos_x = int(pos_x + text_width(joined_text[i]))
+        pos_x = int(pos_x + text_width(model.joined_text[i]))
         if pos_x >= width - 200 and uppercase_char == " ":
             pos_y += 40
             pos_x = 20
 
 
-def count_characters():
-    for i in range(len(joined_text)):
+def count_characters(model):
+    for i in range(len(model.joined_text)):
         # get one char from the text and turn it to uppercase
-        s = joined_text[i].upper()
+        s = model.joined_text[i].upper()
         # take the first char of the result
         uppercase_char = s[0]
         # get the position of this char inside the alphabet string
         index = alphabet.find(uppercase_char)
         # increase the respective counter
         if index >= 0:
-            counters[index] += 1
+            model.counters[index] += 1
 
 
-def key_released():
-    global draw_lines, draw_text
+def key_released(model):
     if key_code == CONTROL:
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        draw_lines = not draw_lines
+        model.draw_lines = not model.draw_lines
     if key == "2":
-        draw_text = not draw_text
+        model.draw_text = not model.draw_text
 
     if key == "3":
         for i in range(len(alphabet)):
-            draw_letters[i] = False
+            model.draw_letters[i] = False
     if key == "4":
-        draw_text = True
+        model.draw_text = True
         for i in range(len(alphabet)):
-            draw_letters[i] = True
+            model.draw_letters[i] = True
     if key is not None:
         s = key.upper()
         uppercase_key = s[0]
         index = alphabet.find(uppercase_key)
         if index >= 0:
-            draw_letters[index] = not draw_letters[index]
+            model.draw_letters[index] = not model.draw_letters[index]
 
 
 # timestamp

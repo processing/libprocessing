@@ -33,31 +33,30 @@ from datetime import datetime
 
 from processing_py import *
 
-x = 0
-y = 0
-step_size = 5.0
-
-font = None
 letters = "Sie hören nicht die folgenden Gesänge, Die Seelen, denen ich die ersten sang, Zerstoben ist das freundliche Gedränge, Verklungen ach! der erste Wiederklang."
 font_size_min = 3
-angle_distortion = 0.0
 
-counter = 0
+
+class Model:
+    def __init__(self):
+        self.x = mouse_x
+        self.y = mouse_y
+
+        self.font = create_font("American Typewriter")
+        # font = create_font("ArnhemFineTT-Normal")
+        self.angle_distortion = 0.0
+
+        self.counter = 0
 
 
 def setup():
-    global x, y, font
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
     cursor(CROSS)
 
-    x = mouse_x
-    y = mouse_y
-
-    font = create_font("American Typewriter")
-    # font = create_font("ArnhemFineTT-Normal")
-    text_font(font)
+    m = Model()
+    text_font(m.font)
     text_size(font_size_min)
     text_align(LEFT)
     fill(0.0)
@@ -66,37 +65,37 @@ def setup():
     # img = load_image(select_input("select a background image"))
     # image(img, 0, 0, width, height)
 
+    return m
 
-def draw():
-    global x, y, step_size, counter
+
+def draw(m):
     if mouse_is_pressed:
-        d = dist(x, y, mouse_x, mouse_y)
-        text_font(font)
+        d = dist(m.x, m.y, mouse_x, mouse_y)
+        text_font(m.font)
         text_size(font_size_min + d / 2)
-        new_letter = letters[counter]
+        new_letter = letters[m.counter]
         step_size = text_width(new_letter)
 
         if d > step_size:
-            angle = atan2(mouse_y - y, mouse_x - x)
+            angle = atan2(mouse_y - m.y, mouse_x - m.x)
 
             push_matrix()
-            translate(x, y)
-            rotate(angle + random(angle_distortion))
+            translate(m.x, m.y)
+            rotate(angle + random(m.angle_distortion))
             text(new_letter, 0, 0)
             pop_matrix()
 
-            counter += 1
-            if counter > len(letters) - 1:
-                counter = 0
+            m.counter += 1
+            if m.counter > len(letters) - 1:
+                m.counter = 0
 
-            x = x + cos(angle) * step_size
-            y = y + sin(angle) * step_size
+            m.x = m.x + cos(angle) * step_size
+            m.y = m.y + sin(angle) * step_size
 
 
-def mouse_pressed():
-    global x, y
-    x = mouse_x
-    y = mouse_y
+def mouse_pressed(m):
+    m.x = mouse_x
+    m.y = mouse_y
 
 
 def key_released():
@@ -106,13 +105,12 @@ def key_released():
         background(1.0)
 
 
-def key_pressed():
-    global angle_distortion
+def key_pressed(m):
     # angle_distortion ctrls arrowkeys up/down
     if key_code == UP_ARROW:
-        angle_distortion += 0.1
+        m.angle_distortion += 0.1
     if key_code == DOWN_ARROW:
-        angle_distortion -= 0.1
+        m.angle_distortion -= 0.1
 
 
 def timestamp():

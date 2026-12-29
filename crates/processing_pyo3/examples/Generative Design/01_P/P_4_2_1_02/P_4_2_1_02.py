@@ -42,60 +42,59 @@ class CollageItem:
         self.index_to_image = -1
 
 
-images = []
-image_names = []
-image_count = 0
+class Model:
+    def __init__(self):
+        self.images = []
+        self.image_names = []
+        image_count = 0
 
-layer1_items = []
-layer2_items = []
-layer3_items = []
+        # ------ load images ------
+        # replace this location with a folder on your machine
+        dir = "data"
+
+        if os.path.isdir(dir):
+            contents = sorted(os.listdir(dir))
+            self.images = [None] * len(contents)
+            self.image_names = [None] * len(contents)
+            for i in range(len(contents)):
+                # skip hidden files and folders starting with a dot, load .png files only
+                if contents[i][0] == ".":
+                    continue
+                elif contents[i].lower().endswith(".png"):
+                    child_file = os.path.join(dir, contents[i])
+                    self.images[image_count] = load_image(child_file)
+                    self.image_names[image_count] = contents[i]
+                    print(str(image_count) + " " + contents[i] + "  " + child_file)
+                    image_count += 1
+
+        # ------ init ------
+        # generate_collage_items(image names, filename prefix, count, angle,distance, angle range,distance range, scale start,scale end, rotation start,rotation end)
+        # filname prefix               : Alle Bilder, deren Name so beginnt, werden für diesen Layer verwendet
+        # count                        : Anzahl der Bilder
+        # angle                        : Winkel, um die sich die Bilder scharen
+        # distance                     : Distanz vom Mittelpunkt, um die sich die Bilder scharen
+        # angle range                  : Winkelbereich, in dem die Bilder gestreut werden (z.B. TWO_PI/3 füllt einen Drittel-Kreis)
+        # distance range               : Bereich für die Distanz, in der die Bilder gestreut werden (z.B. distance=300 und distanceRange=100 streut die Positionen in einen Ring von 100 Pixel Dicke)
+        # scale start, scale end       : Minimaler und maximaler Wert für den zufälligen Skalierungsfaktor
+        # rotation start, rotation end : Minimaler und maximaler Wert für den zufälligen Rotationswinkel
+
+        self.layer1_items = generate_collage_items(self.image_names, "layer1", 100, 0, height / 2, TWO_PI, height, 0.1, 0.5, 0, 0)
+        self.layer2_items = generate_collage_items(self.image_names, "layer2", 150, 0, height / 2, TWO_PI, height, 0.1, 0.3, -PI / 6, PI / 6)
+        self.layer3_items = generate_collage_items(self.image_names, "layer3", 110, 0, height / 2, TWO_PI, height, 0.1, 0.2, 0, 0)
 
 
 def setup():
-    global images, image_names, image_count
-    global layer1_items, layer2_items, layer3_items
     size(1024, 768)
     image_mode(CENTER)
     background(1.0)
 
-    # ------ load images ------
-    # replace this location with a folder on your machine
-    dir = "data"
-
-    if os.path.isdir(dir):
-        contents = sorted(os.listdir(dir))
-        images = [None] * len(contents)
-        image_names = [None] * len(contents)
-        for i in range(len(contents)):
-            # skip hidden files and folders starting with a dot, load .png files only
-            if contents[i][0] == ".":
-                continue
-            elif contents[i].lower().endswith(".png"):
-                child_file = os.path.join(dir, contents[i])
-                images[image_count] = load_image(child_file)
-                image_names[image_count] = contents[i]
-                print(str(image_count) + " " + contents[i] + "  " + child_file)
-                image_count += 1
-
-    # ------ init ------
-    # generate_collage_items(filename prefix, count, angle,distance, angle range,distance range, scale start,scale end, rotation start,rotation end)
-    # filname prefix               : Alle Bilder, deren Name so beginnt, werden für diesen Layer verwendet
-    # count                        : Anzahl der Bilder
-    # angle                        : Winkel, um die sich die Bilder scharen
-    # distance                     : Distanz vom Mittelpunkt, um die sich die Bilder scharen
-    # angle range                  : Winkelbereich, in dem die Bilder gestreut werden (z.B. TWO_PI/3 füllt einen Drittel-Kreis)
-    # distance range               : Bereich für die Distanz, in der die Bilder gestreut werden (z.B. distance=300 und distanceRange=100 streut die Positionen in einen Ring von 100 Pixel Dicke)
-    # scale start, scale end       : Minimaler und maximaler Wert für den zufälligen Skalierungsfaktor
-    # rotation start, rotation end : Minimaler und maximaler Wert für den zufälligen Rotationswinkel
-
-    layer1_items = generate_collage_items("layer1", 100, 0, height / 2, TWO_PI, height, 0.1, 0.5, 0, 0)
-    layer2_items = generate_collage_items("layer2", 150, 0, height / 2, TWO_PI, height, 0.1, 0.3, -PI / 6, PI / 6)
-    layer3_items = generate_collage_items("layer3", 110, 0, height / 2, TWO_PI, height, 0.1, 0.2, 0, 0)
+    m = Model()
 
     # draw collage
-    draw_collage_items(layer1_items)
-    draw_collage_items(layer2_items)
-    draw_collage_items(layer3_items)
+    draw_collage_items(m.images, m.layer1_items)
+    draw_collage_items(m.images, m.layer2_items)
+    draw_collage_items(m.images, m.layer3_items)
+    return m
 
 
 def draw():
@@ -104,27 +103,26 @@ def draw():
 
 
 # ------ interactions and generation of the collage ------
-def key_pressed():
-    global layer1_items, layer2_items, layer3_items
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_####.png")
 
     if key == "1":
-        layer1_items = generate_collage_items("layer1", int(random(50, 200)), 0, height / 2, PI * 5, height, 0.1, 0.5, 0, 0)
+        m.layer1_items = generate_collage_items(m.image_names, "layer1", int(random(50, 200)), 0, height / 2, PI * 5, height, 0.1, 0.5, 0, 0)
     if key == "2":
-        layer2_items = generate_collage_items("layer2", int(random(25, 300)), 0, height * 0.15, PI * 5, 150, 0.1, random(0.3, 0.8), -PI / 6, PI / 6)
+        m.layer2_items = generate_collage_items(m.image_names, "layer2", int(random(25, 300)), 0, height * 0.15, PI * 5, 150, 0.1, random(0.3, 0.8), -PI / 6, PI / 6)
     if key == "3":
-        layer3_items = generate_collage_items("layer3", int(random(50, 300)), 0, height * 0.66, PI * 5, height * 0.66, 0.1, random(0.2, 0.5), -0.05, 0.05)
+        m.layer3_items = generate_collage_items(m.image_names, "layer3", int(random(50, 300)), 0, height * 0.66, PI * 5, height * 0.66, 0.1, random(0.2, 0.5), -0.05, 0.05)
 
     # draw collage
     background(1.0)
-    draw_collage_items(layer1_items)
-    draw_collage_items(layer2_items)
-    draw_collage_items(layer3_items)
+    draw_collage_items(m.images, m.layer1_items)
+    draw_collage_items(m.images, m.layer2_items)
+    draw_collage_items(m.images, m.layer3_items)
 
 
 # ------ collage items helper functions ------
-def generate_collage_items(the_prefix, the_count, the_angle, the_length, the_range_a, the_range_l, the_scale_start, the_scale_end, the_rotation_start, the_rotation_end):
+def generate_collage_items(image_names, the_prefix, the_count, the_angle, the_length, the_range_a, the_range_l, the_scale_start, the_scale_end, the_rotation_start, the_rotation_end):
     # collect all images with the specified prefix
     indexes = []
     for i in range(len(image_names)):
@@ -143,7 +141,7 @@ def generate_collage_items(the_prefix, the_count, the_angle, the_length, the_ran
     return items
 
 
-def draw_collage_items(the_items):
+def draw_collage_items(images, the_items):
     for i in range(len(the_items)):
         push_matrix()
         new_x = width / 2 + cos(the_items[i].a) * the_items[i].l

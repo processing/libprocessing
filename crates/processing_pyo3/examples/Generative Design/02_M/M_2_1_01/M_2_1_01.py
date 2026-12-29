@@ -29,28 +29,27 @@ from datetime import datetime
 
 from processing_py import *
 
-point_count = 0
-freq = 1
-phi = 0
 
-angle = 0
-y = 0
+class Model:
+    def __init__(self):
+        self.freq = 1
+        self.phi = 0
 
-do_draw_animation = True
+        self.do_draw_animation = True
 
 
 def setup():
     size(800, 400)
+    return Model()
 
 
-def draw():
-    global point_count, angle, y
+def draw(m):
     background(1.0)
     stroke(0.0)
     stroke_weight(2)
     no_fill()
 
-    if do_draw_animation:
+    if m.do_draw_animation:
         point_count = width - 250
         translate(250, height / 2)
     else:
@@ -61,23 +60,22 @@ def draw():
     begin_shape()
     for i in range(point_count + 1):
         angle = remap(i, 0, point_count, 0, TWO_PI)
-        y = sin(angle * freq + radians(phi))
+        y = sin(angle * m.freq + radians(m.phi))
         y = y * 100
         vertex(i, y)
     end_shape()
 
-    if do_draw_animation:
-        draw_animation()
+    if m.do_draw_animation:
+        draw_animation(m, point_count)
 
 
-def draw_animation():
-    global angle, y
+def draw_animation(m, point_count):
     # draw circle, dots and lines
     t = (frame_count / point_count) % 1
     angle = remap(t, 0, 1, 0, TWO_PI)
-    x = cos(angle * freq + radians(phi))
+    x = cos(angle * m.freq + radians(m.phi))
     x = x * 100 - 125
-    y = sin(angle * freq + radians(phi))
+    y = sin(angle * m.freq + radians(m.phi))
     y = y * 100
 
     # circle
@@ -97,8 +95,8 @@ def draw_animation():
     line(t * point_count, y, t * point_count, 0)
     line(x, y, x, 0)
 
-    phi_x = cos(radians(phi)) * 100 - 125
-    phi_y = sin(radians(phi)) * 100
+    phi_x = cos(radians(m.phi)) * 100 - 125
+    phi_y = sin(radians(m.phi)) * 100
 
     # phi line
     stroke_weight(1)
@@ -119,26 +117,25 @@ def draw_animation():
     ellipse(x, y, 10, 10)
 
 
-def key_pressed():
-    global do_draw_animation, freq, phi
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + ".png")
 
     if key == "a" or key == "A":
-        do_draw_animation = not do_draw_animation
+        m.do_draw_animation = not m.do_draw_animation
 
     if key == "1":
-        freq -= 1
+        m.freq -= 1
     if key == "2":
-        freq += 1
-    freq = max(freq, 1)
+        m.freq += 1
+    m.freq = max(m.freq, 1)
 
     if key_code == LEFT_ARROW:
-        phi -= 15
+        m.phi -= 15
     if key_code == RIGHT_ARROW:
-        phi += 15
+        m.phi += 15
 
-    print("freq: " + str(freq) + ", phi: " + str(phi))
+    print("freq: " + str(m.freq) + ", phi: " + str(m.phi))
 
 
 def timestamp():

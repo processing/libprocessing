@@ -31,32 +31,30 @@ from datetime import datetime
 from processing_py import *
 
 point_count = 600
-freq_x = 1
-freq_y = 2
-phi = 90
-
-angle = 0
-x = 0
-y = 0
-factor_x = 0
-factor_y = 0
-
-do_draw_animation = True
 
 margin = 25
 
 
+class Model:
+    def __init__(self):
+        self.freq_x = 1
+        self.freq_y = 2
+        self.phi = 90
+
+        self.do_draw_animation = True
+
+
 def setup():
     size(600, 600)
+    return Model()
 
 
-def draw():
-    global angle, x, y, factor_x, factor_y
+def draw(m):
     background(1.0)
     stroke(0.0)
     stroke_weight(1)
 
-    if do_draw_animation:
+    if m.do_draw_animation:
         translate(width * 3 / 4.0, height * 3 / 4.0)
         factor_x = width // 4 - margin
         factor_y = height // 4 - margin
@@ -69,8 +67,8 @@ def draw():
     for i in range(point_count + 1):
         angle = remap(i, 0, point_count, 0, TWO_PI)
 
-        x = sin(angle * freq_x + radians(phi))
-        y = sin(angle * freq_y)
+        x = sin(angle * m.freq_x + radians(m.phi))
+        y = sin(angle * m.freq_y)
 
         x = x * factor_x
         y = y * factor_y
@@ -78,12 +76,11 @@ def draw():
         vertex(x, y)
     end_shape()
 
-    if do_draw_animation:
-        draw_animation()
+    if m.do_draw_animation:
+        draw_animation(m)
 
 
-def draw_animation():
-    global angle, x, y
+def draw_animation(m):
     push_style()
     no_fill()
 
@@ -92,7 +89,7 @@ def draw_animation():
     begin_shape()
     for i in range(point_count + 1):
         angle = remap(i, 0, point_count, 0, TWO_PI)
-        x = sin(angle * freq_x + radians(phi))
+        x = sin(angle * m.freq_x + radians(m.phi))
         x = x * (width // 4 - margin)
         y = -height * 2 / 3.0 - margin + i / point_count * (height // 2 - 2 * margin)
         vertex(x, y)
@@ -103,15 +100,15 @@ def draw_animation():
     begin_shape()
     for i in range(point_count + 1):
         angle = remap(i, 0, point_count, 0, TWO_PI)
-        y = sin(angle * freq_y)
+        y = sin(angle * m.freq_y)
         y = y * (height // 4 - margin)
         x = -width * 2 / 3.0 - margin + i / point_count * (width // 2 - 2 * margin)
         vertex(x, y)
     end_shape()
 
     angle = remap(frame_count, 0, point_count, 0, TWO_PI)
-    x = sin(angle * freq_x + radians(phi))
-    y = sin(angle * freq_y)
+    x = sin(angle * m.freq_x + radians(m.phi))
+    y = sin(angle * m.freq_y)
 
     x = x * (width // 4 - margin)
     y = y * (height // 4 - margin)
@@ -135,32 +132,31 @@ def draw_animation():
     pop_style()
 
 
-def key_pressed():
-    global do_draw_animation, freq_x, freq_y, phi
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + ".png")
 
     if key == "a" or key == "A":
-        do_draw_animation = not do_draw_animation
+        m.do_draw_animation = not m.do_draw_animation
 
     if key == "1":
-        freq_x -= 1
+        m.freq_x -= 1
     if key == "2":
-        freq_x += 1
-    freq_x = max(freq_x, 1)
+        m.freq_x += 1
+    m.freq_x = max(m.freq_x, 1)
 
     if key == "3":
-        freq_y -= 1
+        m.freq_y -= 1
     if key == "4":
-        freq_y += 1
-    freq_y = max(freq_y, 1)
+        m.freq_y += 1
+    m.freq_y = max(m.freq_y, 1)
 
     if key_code == LEFT_ARROW:
-        phi -= 15
+        m.phi -= 15
     if key_code == RIGHT_ARROW:
-        phi += 15
+        m.phi += 15
 
-    print("freqX: " + str(freq_x) + ", freqY: " + str(freq_y) + ", phi: " + str(phi))
+    print("freqX: " + str(m.freq_x) + ", freqY: " + str(m.freq_y) + ", phi: " + str(m.phi))
 
 
 def timestamp():

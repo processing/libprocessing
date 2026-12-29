@@ -8,15 +8,13 @@ from processing_py import *
 import os
 
 records = []
-lines = []
 record_count = 0
-body = None
 num = 9  # Display this many entries on each screen.
 starting_entry = 0  # Display from this entry number
 
 
 def setup():
-    global lines, record_count, body
+    global record_count
     size(640, 360)
     fill(1.0)
     no_loop()

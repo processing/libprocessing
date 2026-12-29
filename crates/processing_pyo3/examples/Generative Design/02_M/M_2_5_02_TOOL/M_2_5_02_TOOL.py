@@ -32,7 +32,6 @@ from processing_py import *
 # ------ initial parameters and declarations ------
 
 point_count = 1500  # slider 1 to 8000
-lissajous_points = []
 
 freq_x = 13  # slider 1 to 50
 freq_y = 11  # slider 1 to 50
@@ -53,7 +52,6 @@ line_alpha = 20  # slider 0 to 100
 
 connect_all_points = True  # toggle
 connection_radius = 110  # slider 1 to 500
-i1 = 0
 
 min_hue_value = 0  # range slider 0 to 720 (low value)
 max_hue_value = 100  # range slider 0 to 720 (high value)
@@ -61,20 +59,28 @@ saturation_value = 80  # slider 0 to 100
 brightness_value = 0  # slider 0 to 100
 invert_hue = False  # toggle
 
-# ------ image output ------
 
-save_one_frame = False
+class Model:
+    def __init__(self):
+        self.lissajous_points = []
+
+        self.i1 = 0
+
+        # ------ image output ------
+
+        self.save_one_frame = False
 
 
 def setup():
     size(800, 800)
     background(1.0)
 
-    calculate_lissajous_points()
+    m = Model()
+    calculate_lissajous_points(m)
+    return m
 
 
-def draw():
-    global i1, save_one_frame
+def draw(m):
     # alpha values are in the range 0 to 100
     stroke_weight(line_weight)
     stroke(0.0, line_alpha / 100)
@@ -86,42 +92,41 @@ def draw():
         bg_color = color(0.0)
 
     # calculate points and start drawing again
-    if save_one_frame or i1 == 0:
-        calculate_lissajous_points()
+    if m.save_one_frame or m.i1 == 0:
+        calculate_lissajous_points(m)
         background(bg_color)
-        i1 = 0
+        m.i1 = 0
 
     if not connect_all_points:
         background(bg_color)
 
         # simple drawing method
         for i in range(point_count):
-            draw_line(lissajous_points[i], lissajous_points[i + 1])
-            i1 += 1
+            draw_line(m.lissajous_points[i], m.lissajous_points[i + 1], m.i1)
+            m.i1 += 1
     else:
         # drawing method where all points are connected with each other
         # alpha depends on distance of the points
 
         # draw lines not all at once, just the next 100 milliseconds to keep performance
         draw_end_time = millis() + 100
-        if save_one_frame:
+        if m.save_one_frame:
             draw_end_time = 2147483647
 
-        while i1 < point_count and millis() < draw_end_time:
-            for i2 in range(i1):
-                draw_line(lissajous_points[i1], lissajous_points[i2])
-            i1 += 1
+        while m.i1 < point_count and millis() < draw_end_time:
+            for i2 in range(m.i1):
+                draw_line(m.lissajous_points[m.i1], m.lissajous_points[i2], m.i1)
+            m.i1 += 1
 
     # image output
-    if save_one_frame:
+    if m.save_one_frame:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        m.save_one_frame = False
 
 
-def calculate_lissajous_points():
-    global lissajous_points
-    if point_count != len(lissajous_points) - 1:
-        lissajous_points = [None] * (point_count + 1)
+def calculate_lissajous_points(m):
+    if point_count != len(m.lissajous_points) - 1:
+        m.lissajous_points = [None] * (point_count + 1)
 
     random_seed(0)
 
@@ -141,10 +146,10 @@ def calculate_lissajous_points():
         x = (x * (width / 2 - 30 - random_offset) + width / 2) + rx
         y = (y * (height / 2 - 30 - random_offset) + height / 2) + ry
 
-        lissajous_points[i] = Vec2(x, y)
+        m.lissajous_points[i] = Vec2(x, y)
 
 
-def draw_line(p1, p2):
+def draw_line(p1, p2, i1):
     d = dist(p1.x, p1.y, p2.x, p2.y)
     a = pow(1 / (d / connection_radius + 1), 6)
 
@@ -157,10 +162,9 @@ def draw_line(p1, p2):
         line(p1.x, p1.y, p2.x, p2.y)
 
 
-def key_pressed():
-    global save_one_frame
+def key_pressed(m):
     if key == "s" or key == "S":
-        save_one_frame = True
+        m.save_one_frame = True
 
 
 def timestamp():

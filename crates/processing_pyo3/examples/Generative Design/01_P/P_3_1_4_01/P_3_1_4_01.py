@@ -39,15 +39,8 @@ from datetime import datetime
 
 from processing_py import *
 
-treemap = None
-
-do_sort = True
-row_direction = "both"
-
 max_font_size = 1000
 min_font_size = 1
-
-font = None
 
 margin = 3
 
@@ -310,7 +303,7 @@ class Treemap:
 
 
 # draws one item of the treemap (a word)
-def draw_word_item(item):
+def draw_word_item(item, font):
     word = item.data
 
     # frames
@@ -334,71 +327,76 @@ def draw_word_item(item):
     text(word, item.x + item.w / 2, item.y + item.h / 2)
 
 
+class Model:
+    def __init__(self):
+        self.do_sort = True
+        self.row_direction = "both"
+
+        self.font = load_font("data/miso-bold.ttf")
+
+        # create treemap
+        self.treemap = Treemap(0, 0, width, height, {"sort": self.do_sort, "direction": self.row_direction})
+
+        #  ------ read a textfile ------
+        # open() resolves against the cwd, so build the path from this file
+        path = os.path.join(os.path.dirname(__file__), "data", "Faust.txt")
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        # join all lines to a big string
+        joined_text = " ".join(lines)
+
+        # replacings
+        joined_text = joined_text.replace("_", "")
+
+        # split text into words by delimiters
+        delimiters = " ¬ª¬´‚Äì_-–().,;:?!\u2014\""
+        for i in range(len(delimiters)):
+            joined_text = joined_text.replace(delimiters[i], " ")
+        words = joined_text.split()
+
+        # add all words to the treemap
+        for i in range(len(words)):
+            # translate all to lowercase
+            word = words[i].lower()
+            self.treemap.add_data(word)
+
+        #  ------ treemap data is ready ------
+
+
 def setup():
-    global font, treemap
     size(800, 600)
-
-    font = load_font("data/miso-bold.ttf")
-
-    # create treemap
-    treemap = Treemap(0, 0, width, height, {"sort": do_sort, "direction": row_direction})
-
-    #  ------ read a textfile ------
-    # open() resolves against the cwd, so build the path from this file
-    path = os.path.join(os.path.dirname(__file__), "data", "Faust.txt")
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
-    # join all lines to a big string
-    joined_text = " ".join(lines)
-
-    # replacings
-    joined_text = joined_text.replace("_", "")
-
-    # split text into words by delimiters
-    delimiters = " ¬ª¬´‚Äì_-–().,;:?!\u2014\""
-    for i in range(len(delimiters)):
-        joined_text = joined_text.replace(delimiters[i], " ")
-    words = joined_text.split()
-
-    # add all words to the treemap
-    for i in range(len(words)):
-        # translate all to lowercase
-        word = words[i].lower()
-        treemap.add_data(word)
-
-    #  ------ treemap data is ready ------
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
-    treemap.calculate()
-    for i in range(len(treemap.items)):
-        draw_word_item(treemap.items[i])
+    m.treemap.calculate()
+    for i in range(len(m.treemap.items)):
+        draw_word_item(m.treemap.items[i], m.font)
 
     no_loop()
 
 
-def key_released():
-    global do_sort, row_direction
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     # set layout
     if key == "r" or key == "R":
-        do_sort = not do_sort
-        treemap.options["sort"] = do_sort
+        m.do_sort = not m.do_sort
+        m.treemap.options["sort"] = m.do_sort
         loop()
     if key == "h" or key == "H":
-        row_direction = "horizontal"
-        treemap.options["direction"] = row_direction
+        m.row_direction = "horizontal"
+        m.treemap.options["direction"] = m.row_direction
         loop()
     if key == "v" or key == "V":
-        row_direction = "vertical"
-        treemap.options["direction"] = row_direction
+        m.row_direction = "vertical"
+        m.treemap.options["direction"] = m.row_direction
         loop()
     if key == "b" or key == "B":
-        row_direction = "both"
-        treemap.options["direction"] = row_direction
+        m.row_direction = "both"
+        m.treemap.options["direction"] = m.row_direction
         loop()
 
     if key == "s" or key == "S":

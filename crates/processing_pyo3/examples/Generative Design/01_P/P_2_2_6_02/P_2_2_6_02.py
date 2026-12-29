@@ -62,11 +62,11 @@ class Shape:
         new_pos = Vec2(x, y)
         self.shape_path.append(new_pos)
 
-    def draw(self):
+    def draw(self, m):
         stroke_weight(0.8)
         stroke(0.0, 0.1)
 
-        if show_path:
+        if m.show_path:
             begin_shape()
             for pos in self.shape_path:
                 vertex(pos.x, pos.y)
@@ -91,7 +91,7 @@ class Shape:
                 offset_pos_b = offset_pos_b.with_mag((self.line_length / self.joints) * (self.joints - i))
                 offset_pos_b += offset_pos_a
 
-                if show_pendulum:
+                if m.show_pendulum:
                     fill(0.0, 0.1)
                     ellipse(offset_pos_a.x, offset_pos_a.y, 4, 4)
                     no_fill()
@@ -101,7 +101,7 @@ class Shape:
 
                 self.pendulum_path[i].append(offset_pos_a)
 
-            if show_pendulum_path:
+            if m.show_pendulum_path:
                 stroke_weight(1.6)
                 for index in range(len(self.pendulum_path)):
                     path = self.pendulum_path[index]
@@ -115,84 +115,84 @@ class Shape:
         self.iterator += self.resolution
         self.iterator = constrain(self.iterator, 0, len(self.shape_path))
 
-
-shapes = []
-
-new_shape = None
-
-joints = 8
-line_length = 32
-speed = 16
 resolution = 0.2
 
-show_path = True
-show_pendulum = True
-show_pendulum_path = True
+
+class Model:
+    def __init__(self):
+        self.shapes = []
+
+        self.new_shape = None
+
+        self.joints = 8
+        self.line_length = 32
+        self.speed = 16
+
+        self.show_path = True
+        self.show_pendulum = True
+        self.show_pendulum_path = True
 
 
 def setup():
     full_screen()
     no_fill()
     stroke_weight(1)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
 
-    for shape in shapes:
-        shape.draw()
+    for shape in m.shapes:
+        shape.draw(m)
         shape.update()
 
-    if new_shape is not None:
-        new_shape.add_pos(mouse_x, mouse_y)
-        new_shape.draw()
-        new_shape.update()
+    if m.new_shape is not None:
+        m.new_shape.add_pos(mouse_x, mouse_y)
+        m.new_shape.draw(m)
+        m.new_shape.update()
 
 
-def mouse_pressed():
-    global new_shape
-    new_shape = Shape(line_length, speed, resolution, joints)
-    new_shape.add_pos(mouse_x, mouse_y)
+def mouse_pressed(m):
+    m.new_shape = Shape(m.line_length, m.speed, resolution, m.joints)
+    m.new_shape.add_pos(mouse_x, mouse_y)
 
 
-def mouse_released():
-    global new_shape
-    shapes.append(new_shape)
-    new_shape = None
+def mouse_released(m):
+    m.shapes.append(m.new_shape)
+    m.new_shape = None
 
 
-def key_pressed():
-    global shapes, new_shape, joints, line_length, speed
-    global show_path, show_pendulum, show_pendulum_path
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key_code == DELETE or key_code == BACKSPACE:
-        shapes = []
-        new_shape = None
+        m.shapes = []
+        m.new_shape = None
 
     if key_code == UP_ARROW:
-        line_length += 2
+        m.line_length += 2
     if key_code == DOWN_ARROW:
-        line_length -= 2
+        m.line_length -= 2
     if key_code == LEFT_ARROW:
-        joints -= 1
-        joints = max(1, joints)
+        m.joints -= 1
+        m.joints = max(1, m.joints)
     if key_code == RIGHT_ARROW:
-        joints += 1
-        joints = max(1, joints)
+        m.joints += 1
+        m.joints = max(1, m.joints)
 
     if key == "1":
-        show_path = not show_path
+        m.show_path = not m.show_path
     if key == "2":
-        show_pendulum = not show_pendulum
+        m.show_pendulum = not m.show_pendulum
     if key == "3":
-        show_pendulum_path = not show_pendulum_path
+        m.show_pendulum_path = not m.show_pendulum_path
 
     if key == "+":
-        speed += 0.5
+        m.speed += 0.5
     if key == "-":
-        speed -= 0.5
+        m.speed -= 0.5
 
 
 def timestamp():

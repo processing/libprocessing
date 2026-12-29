@@ -413,53 +413,41 @@ persp_center_x = 630 * qf
 persp_center_y = 630 * qf
 
 
-letter_y = 0
-font = None
-pnts = None
-typo_points = []
-typo_next_index = []
-typo_prev_index = []
-typo_normals = []
-typo_tangents = []
-typo_nodes = []
-text_index_starts = []
-
-
-# images
-img = None
-images = None
-image_count = 0
-
-
-# ribbons
-ribbons = None
-
 # attractors
 my_attractors = [None] * 2
 
 
 # tagging
-tag_font = None
-book_xml = None
-tag_map = {}
-sorted_tags = None
-page_xmls = []
-page_in_section = []
-page_tags = []
-page_tag_positions = []
 tag_block_factor = 1
 tag_block_gap_ratio = 0.25
 
 
+class Model:
+    def __init__(self):
+        # ribbons
+        self.ribbons = []
+
+        # tagging
+        self.tag_font = load_font("data/FreeSansBold.ttf")
+        self.tag_map = {}
+        self.sorted_tags = []
+
+
 def setup():
-    global tag_font, font, pnts, letter_y, typo_prev_index, book_xml, sorted_tags
-    global image_count, images, img, ribbons, strip_dir
     size(1310 * qf, 822 * qf)
     frame_rate(4)
 
-    tag_font = load_font("data/FreeSansBold.ttf")
+    m = Model()
 
     # ------ init text points ------
+
+    letter_y = 0
+    typo_points = []
+    typo_next_index = []
+    typo_normals = []
+    typo_tangents = []
+    typo_nodes = []
+    text_index_starts = []
 
     for ti in range(len(typed_texts)):
         typed_text = typed_texts[ti]
@@ -549,6 +537,10 @@ def setup():
 
     book_xml = ElementTree.parse("data/book.xml").getroot()
 
+    page_xmls = []
+    page_in_section = []
+    page_tags = []
+    page_tag_positions = []
     page_sum = 0
     tag_sum = 0
     sections = book_xml.findall("sections/section")
@@ -567,10 +559,10 @@ def setup():
             tag_name = tags[j].get("name")
             tag_name_upper_case = tag_name.upper()
 
-            tag = tag_map.get(tag_name_upper_case)
+            tag = m.tag_map.get(tag_name_upper_case)
             if tag == None:
                 tag = Tag(tag_name)
-                tag_map[tag_name_upper_case] = tag
+                m.tag_map[tag_name_upper_case] = tag
             tag.count += page_count
             tag_sum += page_count
 
@@ -592,14 +584,14 @@ def setup():
                 c += 1
                 in_tag_block_position[j] = c
 
-    sorted_tags = list(tag_map.keys())
-    sorted_tags.sort()
+    m.sorted_tags = list(m.tag_map.keys())
+    m.sorted_tags.sort()
 
     # distribute tag block ratio and positions
     act_pos = 0
-    for i in range(len(sorted_tags)):
-        tag_name = sorted_tags[i]
-        tag = tag_map.get(tag_name)
+    for i in range(len(m.sorted_tags)):
+        tag_name = m.sorted_tags[i]
+        tag = m.tag_map.get(tag_name)
         tag.ratio = float(tag.count) / tag_sum
         tag.position = act_pos
         tag.order_num = i
@@ -623,9 +615,10 @@ def setup():
                 image_count += 1
 
     # ------ setup ribbons ------
-    ribbons = [None] * (image_count * strip_count)
+    m.ribbons = [None] * (image_count * strip_count)
     ii = 0
     act_text_index = 0
+    direction = strip_dir
     noise_seed(2)
 
     for i in range(image_count):
@@ -652,7 +645,7 @@ def setup():
             strip_tag = page_tags[i][tag_index]
             strip_tag_position = page_tag_positions[i][tag_index]
             strip_tag_position /= float(strip_tag.count)
-            tag_pos_y = (strip_tag.position + strip_tag_position * strip_tag.ratio * tag_block_factor) * (1 - tag_block_gap_ratio) + strip_tag.order_num * (1.0 / len(sorted_tags)) * tag_block_gap_ratio
+            tag_pos_y = (strip_tag.position + strip_tag_position * strip_tag.ratio * tag_block_factor) * (1 - tag_block_gap_ratio) + strip_tag.order_num * (1.0 / len(m.sorted_tags)) * tag_block_gap_ratio
             tag_x = -tag_block_width
             tag_y = tag_pos_y * height * block_factor + block_offset_y
 
@@ -682,17 +675,18 @@ def setup():
                 pnts[p] = Vec2(pos_x, pos_y)
 
             pnts.reverse()
-            ribbons[i * strip_count + s] = ImageRibbon(pnts, strip, page_xmls[i], page_in_section[i], s)
-            ribbons[i * strip_count + s].direction = strip_dir
+            m.ribbons[i * strip_count + s] = ImageRibbon(pnts, strip, page_xmls[i], page_in_section[i], s)
+            m.ribbons[i * strip_count + s].direction = direction
             if strip_dir_alternating:
-                strip_dir *= -1
+                direction *= -1
             ii += 1
 
-    sort_ribbons_on_start_dist_to(sort_ribbons_on_start_x_pos, sort_ribbons_on_start_y_pos)
+    sort_ribbons_on_start_dist_to(m.ribbons, sort_ribbons_on_start_x_pos, sort_ribbons_on_start_y_pos)
+
+    return m
 
 
-def draw():
-    global letter_y
+def draw(m):
     background(1.0)
 
     translate(block_offset_x, 0)
@@ -702,26 +696,26 @@ def draw():
     # write tags
     push_style()
     text_align(RIGHT, TOP)
-    for i in range(len(sorted_tags)):
-        tag_name = sorted_tags[i]
-        tag = tag_map.get(tag_name)
+    for i in range(len(m.sorted_tags)):
+        tag_name = m.sorted_tags[i]
+        tag = m.tag_map.get(tag_name)
 
         px = -tag_block_width - 8 * qf
-        py = tag.position * (1 - tag_block_gap_ratio) + tag.order_num * (1.0 / len(sorted_tags)) * tag_block_gap_ratio
+        py = tag.position * (1 - tag_block_gap_ratio) + tag.order_num * (1.0 / len(m.sorted_tags)) * tag_block_gap_ratio
         py = py * height * block_factor + block_offset_y
 
         no_stroke()
         fill(0.0)
         block_height = tag.ratio * height * block_factor * tag_block_factor * (1 - tag_block_gap_ratio)
-        text_font(tag_font)
+        text_font(m.tag_font)
         text_size(max(block_height * 1, 3.5 * qf))
         text(tag.name, px - 0 * qf, py - block_height * 0.2)
     pop_style()
 
     # draw ribbons
-    for i in range(len(ribbons)):
-        print(str(i) + " / " + str(len(ribbons)))
-        ribbons[i].draw()
+    for i in range(len(m.ribbons)):
+        print(str(i) + " / " + str(len(m.ribbons)))
+        m.ribbons[i].draw()
 
     # draw white typo
     no_stroke()
@@ -760,7 +754,7 @@ def draw():
     # save_frame(timestamp() + "_##.png")
 
 
-def sort_ribbons_on_start_x(dir):
+def sort_ribbons_on_start_x(ribbons, dir):
     if dir != 0:
         for j in range(len(ribbons) - 1):
             for i in range(j, len(ribbons)):
@@ -771,7 +765,7 @@ def sort_ribbons_on_start_x(dir):
                     ribbons[i] = rj
 
 
-def sort_ribbons_on_start_y(dir):
+def sort_ribbons_on_start_y(ribbons, dir):
     if dir != 0:
         for j in range(len(ribbons) - 1):
             for i in range(j, len(ribbons)):
@@ -782,7 +776,7 @@ def sort_ribbons_on_start_y(dir):
                     ribbons[i] = rj
 
 
-def sort_ribbons_on_start_y_pos_to(pos):
+def sort_ribbons_on_start_y_pos_to(ribbons, pos):
     for j in range(len(ribbons) - 1):
         for i in range(j, len(ribbons)):
             if abs(ribbons[j].nodes[0].y - pos) < abs(ribbons[i].nodes[0].y - pos):
@@ -792,7 +786,7 @@ def sort_ribbons_on_start_y_pos_to(pos):
                 ribbons[i] = rj
 
 
-def sort_ribbons_on_start_dist_to(pos_x, pos_y):
+def sort_ribbons_on_start_dist_to(ribbons, pos_x, pos_y):
     for j in range(len(ribbons) - 1):
         for i in range(j, len(ribbons)):
             if dist(ribbons[j].nodes[0].x, ribbons[j].nodes[0].y * 5, pos_x, pos_y * 5) < dist(ribbons[i].nodes[0].x, ribbons[i].nodes[0].y * 5, pos_x, pos_y * 5):
@@ -802,7 +796,7 @@ def sort_ribbons_on_start_dist_to(pos_x, pos_y):
                 ribbons[i] = rj
 
 
-def sort_ribbons_on_end_x(dir):
+def sort_ribbons_on_end_x(ribbons, dir):
     if dir != 0:
         for j in range(len(ribbons) - 1):
             for i in range(j, len(ribbons)):
@@ -813,7 +807,7 @@ def sort_ribbons_on_end_x(dir):
                     ribbons[i] = rj
 
 
-def sort_ribbons_on_end_y(dir):
+def sort_ribbons_on_end_y(ribbons, dir):
     if dir != 0:
         for j in range(len(ribbons) - 1):
             for i in range(j, len(ribbons)):
@@ -824,7 +818,7 @@ def sort_ribbons_on_end_y(dir):
                     ribbons[i] = rj
 
 
-def sort_ribbons_on_end_y_pos(pos):
+def sort_ribbons_on_end_y_pos(ribbons, pos):
     for j in range(len(ribbons) - 1):
         for i in range(j, len(ribbons)):
             if abs(ribbons[j].nodes[ribbons[j].count - 1].y - pos) < abs(ribbons[i].nodes[ribbons[i].count - 1].y - pos):

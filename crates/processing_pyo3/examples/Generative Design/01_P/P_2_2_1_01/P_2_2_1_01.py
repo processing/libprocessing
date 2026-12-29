@@ -42,7 +42,6 @@ NORTHWEST = 7
 step_size = 1
 diameter = 1
 
-direction = 0
 pos_x = 0
 pos_y = 0
 
@@ -57,7 +56,7 @@ def setup():
 
 
 def draw():
-    global direction, pos_x, pos_y
+    global pos_x, pos_y
     for i in range(int(mouse_x) + 1):
         direction = int(random(0, 8))
 

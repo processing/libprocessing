@@ -5,24 +5,27 @@
 # sharing across windows. Press a key to open the other windows.
 from processing_py import *
 
-child_a = None
-child_b = None
-child_c = None
+
+class Model:
+    def __init__(self):
+        self.child_a = ChildApplet(2, 500, 0, 400, 300)
+        self.child_a.bck_color = color(0.89, 0.68, 0.15)
+        self.child_b = None
+        self.child_c = None
 
 
 def setup():
-    global child_a
     size(400, 300)
     print("Creating window 1")
 
-    child_a = ChildApplet(2, 500, 0, 400, 300)
-    child_a.bck_color = color(0.89, 0.68, 0.15)
+    m = Model()
 
     # Change location of parent window after creating child window.
     window_move(100, 0)
+    return m
 
 
-def draw():
+def draw(m):
     background(0.13)
 
     fill(0.63)
@@ -35,19 +38,18 @@ def draw():
     txt = "Window 1   %6.2fps" % frame_rate()
     window_title(txt)
 
-    for child in (child_a, child_b, child_c):
+    for child in (m.child_a, m.child_b, m.child_c):
         if child is not None:
             child.draw()
 
 
-def key_pressed():
-    global child_b, child_c
-    if child_b is None:
-        child_b = ChildApplet(3, 500, 353, 400, 300)
-        child_b.bck_color = color(0.54, 0.89, 0.15)
-    elif child_c is None:
-        child_c = ChildApplet(4, 100, 353, 400, 300)
-        child_c.bck_color = color(0.2, 0.62, 0.82)
+def key_pressed(m):
+    if m.child_b is None:
+        m.child_b = ChildApplet(3, 500, 353, 400, 300)
+        m.child_b.bck_color = color(0.54, 0.89, 0.15)
+    elif m.child_c is None:
+        m.child_c = ChildApplet(4, 100, 353, 400, 300)
+        m.child_c.bck_color = color(0.2, 0.62, 0.82)
 
 
 # The shared pointer shape, drawn in any window

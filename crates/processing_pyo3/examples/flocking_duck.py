@@ -16,19 +16,6 @@ DT = 1.0 / 60.0
 # Pass 2: integrate the steering force and point each instanced boid along
 # its velocity. No wrapping — the tether is the only containment needed.
 
-p = None
-boid = None
-mat = None
-sun = None
-flock_pass = None
-integrate_pass = None
-center = None
-extent = 0.0
-max_speed = 0.0
-boid_count = 0
-title_last_time = 0.0
-title_last_frame = 0
-
 
 # Two triangles folded slightly along the nose-tail spine, like a paper
 # boid pointing down +Z. The fold keeps the boid visible edge-on and gives
@@ -51,93 +38,97 @@ def boid_geometry(half_width, length, droop):
     return g
 
 
-def setup():
-    global p, boid, mat, sun, flock_pass, integrate_pass, center, extent, max_speed, boid_count
+class Model:
+    def __init__(self):
+        self.sun = create_directional_light((0.95, 0.9, 0.85), 0.25)
 
+        gltf = load_gltf("gltf/Duck.glb")
+        duck = gltf.geometry("LOD3spShape")
+
+        self.p = create_particles(
+            duck,
+            attributes=[
+                Attribute("home", AttributeFormat.Float3),
+                Attribute("steer", AttributeFormat.Float3),
+            ],
+        )
+
+        # The duck's vertices become the boids' homes. Every tuning constant is
+        # derived from the mesh's bounding box, so the sketch doesn't care what
+        # units the model was authored in.
+        homes = self.p.buffer(POSITION).read()
+        self.boid_count = len(homes)
+        window_title(f"GPU Flocking Duck — {self.boid_count:,} boids")
+        lo = [min(v[i] for v in homes) for i in range(3)]
+        hi = [max(v[i] for v in homes) for i in range(3)]
+        self.center = [(lo[i] + hi[i]) * 0.5 for i in range(3)]
+        self.extent = sum((hi[i] - lo[i]) ** 2 for i in range(3)) ** 0.5
+        self.max_speed = 0.15 * self.extent
+
+        self.p.buffer("home").write(homes)
+
+        velocities = []
+        rotations = []
+        colors = []
+        for _ in homes:
+            velocities.append([uniform(-1.0, 1.0) * self.max_speed * 0.4 for _ in range(3)])
+            rotations.append([0.0, 0.0, 0.0, 1.0])
+            c = hsva(uniform(38.0, 58.0), 0.85, 1.0)
+            colors.append([c.r, c.g, c.b, 1.0])
+
+        self.p.buffer(VELOCITY).write(velocities)
+        self.p.buffer(ROTATION).write(rotations)
+        color_buf = self.p.buffer(COLOR)
+        color_buf.write(colors)
+
+        s = 0.008 * self.extent
+        self.boid = boid_geometry(1.2 * s, 3.5 * s, 0.4 * s)
+        self.mat = create_material(albedo=color_buf)
+
+        self.flock_pass = create_compute(load_shader("shaders/flocking_duck_flock.wesl"))
+        self.integrate_pass = create_compute(load_shader("shaders/flocking_duck_integrate.wesl"))
+
+        self.title_last_time = 0.0
+        self.title_last_frame = 0
+
+
+def setup():
     size(900, 700)
     mode_3d()
 
-    sun = create_directional_light((0.95, 0.9, 0.85), 0.25)
-
-    gltf = load_gltf("gltf/Duck.glb")
-    duck = gltf.geometry("LOD3spShape")
-
-    p = create_particles(
-        duck,
-        attributes=[
-            Attribute("home", AttributeFormat.Float3),
-            Attribute("steer", AttributeFormat.Float3),
-        ],
-    )
-
-    # The duck's vertices become the boids' homes. Every tuning constant is
-    # derived from the mesh's bounding box, so the sketch doesn't care what
-    # units the model was authored in.
-    homes = p.buffer(POSITION).read()
-    boid_count = len(homes)
-    window_title(f"GPU Flocking Duck — {boid_count:,} boids")
-    lo = [min(v[i] for v in homes) for i in range(3)]
-    hi = [max(v[i] for v in homes) for i in range(3)]
-    center = [(lo[i] + hi[i]) * 0.5 for i in range(3)]
-    extent = sum((hi[i] - lo[i]) ** 2 for i in range(3)) ** 0.5
-    max_speed = 0.15 * extent
-
-    p.buffer("home").write(homes)
-
-    velocities = []
-    rotations = []
-    colors = []
-    for _ in homes:
-        velocities.append([uniform(-1.0, 1.0) * max_speed * 0.4 for _ in range(3)])
-        rotations.append([0.0, 0.0, 0.0, 1.0])
-        c = hsva(uniform(38.0, 58.0), 0.85, 1.0)
-        colors.append([c.r, c.g, c.b, 1.0])
-
-    p.buffer(VELOCITY).write(velocities)
-    p.buffer(ROTATION).write(rotations)
-    color_buf = p.buffer(COLOR)
-    color_buf.write(colors)
-
-    s = 0.008 * extent
-    boid = boid_geometry(1.2 * s, 3.5 * s, 0.4 * s)
-    mat = create_material(albedo=color_buf)
-
-    flock_pass = create_compute(load_shader("shaders/flocking_duck_flock.wesl"))
-    integrate_pass = create_compute(load_shader("shaders/flocking_duck_integrate.wesl"))
+    return Model()
 
 
-def draw():
-    global title_last_time, title_last_frame
-
-    title_elapsed = elapsed_time - title_last_time
+def draw(m):
+    title_elapsed = elapsed_time - m.title_last_time
     if title_elapsed >= 0.5:
-        fps = (frame_count - title_last_frame) / title_elapsed
-        window_title(f"GPU Flocking Duck — {boid_count:,} boids — {fps:.0f} FPS")
-        title_last_time = elapsed_time
-        title_last_frame = frame_count
+        fps = (frame_count - m.title_last_frame) / title_elapsed
+        window_title(f"GPU Flocking Duck — {m.boid_count:,} boids — {fps:.0f} FPS")
+        m.title_last_time = elapsed_time
+        m.title_last_frame = frame_count
 
     t = elapsed_time * 0.2
-    r = extent * 1.1
-    camera_position(center[0] + cos(t) * r, center[1] - extent * 0.35, center[2] + sin(t) * r)
-    camera_look_at(center[0], center[1], center[2])
+    r = m.extent * 1.1
+    camera_position(m.center[0] + cos(t) * r, m.center[1] - m.extent * 0.35, m.center[2] + sin(t) * r)
+    camera_look_at(m.center[0], m.center[1], m.center[2])
     background(10, 12, 18)
     ambient_light(1.0, 0.04)
-    light(sun)
+    light(m.sun)
 
-    material(mat)
-    particles(p, boid)
+    material(m.mat)
+    particles(m.p, m.boid)
 
-    flock_pass.set(
-        neighbor_dist=0.06 * extent,
-        separation_dist=0.03 * extent,
-        max_speed=max_speed,
-        max_force=2.0 * max_speed,
-        home_radius=0.04 * extent,
+    m.flock_pass.set(
+        neighbor_dist=0.06 * m.extent,
+        separation_dist=0.03 * m.extent,
+        max_speed=m.max_speed,
+        max_force=2.0 * m.max_speed,
+        home_radius=0.04 * m.extent,
     )
-    p.apply(flock_pass)
+    m.p.apply(m.flock_pass)
 
-    integrate_pass.set(dt=DT, max_speed=max_speed)
-    p.apply(integrate_pass)
+    m.integrate_pass.set(dt=DT, max_speed=m.max_speed)
+    m.p.apply(m.integrate_pass)
 
 
 run()

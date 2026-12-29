@@ -54,8 +54,6 @@ def load_json(url, result):
 
 
 my_json = None
-links = None
-query = None
 
 angle = 0
 
@@ -66,7 +64,7 @@ def setup():
 
 
 def draw():
-    global angle, my_json, links
+    global angle, my_json
     # some animation
     background(1.0)
     translate(width / 2, height / 2)
@@ -87,7 +85,7 @@ def draw():
 
 
 def mouse_pressed():
-    global query, my_json
+    global my_json
     query = "https://en.wikipedia.org/w/api.php?titles=Superegg&format=json&formatversion=2&action=query&prop=links&pllimit=500"
     my_json = load_json_async(query)
 

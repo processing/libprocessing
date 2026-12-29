@@ -28,35 +28,39 @@ urls = [
     "http://www.processing.org/about/",
 ]
 
-# This will keep track of whether the thread is finished
-finished = False
-# And how far along
-percent = 0
 
-# A variable to keep all the data loaded
-all_data = ""
+class Model:
+    def __init__(self):
+        # This will keep track of whether the thread is finished
+        self.finished = False
+        # And how far along
+        self.percent = 0
+        # A variable to keep all the data loaded
+        self.all_data = ""
 
 
 def setup():
     size(640, 360)
+    m = Model()
     # Spawn the thread!
-    threading.Thread(target=load_data).start()
+    threading.Thread(target=load_data, args=(m,)).start()
+    return m
 
 
-def draw():
+def draw(m):
     background(0.0)
 
     # If we're not finished draw a "loading bar"
     # This is so that we can see the progress of the thread
     # This would not be necessary in a sketch where you wanted to load data in the background
     # and hide this from the user, allowing the draw() loop to simply continue
-    if not finished:
+    if not m.finished:
         stroke(1.0)
         no_fill()
         rect(width / 2 - 150, height / 2, 300, 10)
         fill(1.0)
         # The size of the rectangle is mapped to the percentage completed
-        w = remap(percent, 0, 1, 0, 300)
+        w = remap(m.percent, 0, 1, 0, 300)
         rect(width / 2 - 150, height / 2, w, 10)
         text_size(16)
         text_align(CENTER)
@@ -70,16 +74,15 @@ def draw():
         text("Finished loading. Click the mouse to load again.", width / 2, height / 2)
 
 
-def mouse_pressed():
-    threading.Thread(target=load_data).start()
+def mouse_pressed(m):
+    threading.Thread(target=load_data, args=(m,)).start()
 
 
-def load_data():
-    global finished, percent, all_data
+def load_data(m):
     # The thread is not completed
-    finished = False
+    m.finished = False
     # Reset the data to empty
-    all_data = ""
+    m.all_data = ""
 
     # Look at each URL
     # This example is doing some highly arbitrary things just to make it take longer
@@ -96,15 +99,15 @@ def load_data():
             words[j] = words[j].strip()
             words[j] = words[j].lower()
         words = sorted(words)
-        all_data += " ".join(words)
-        percent = i / len(urls)
+        m.all_data += " ".join(words)
+        m.percent = i / len(urls)
 
-    words = all_data.split(" ")
+    words = m.all_data.split(" ")
     words = sorted(words)
-    all_data = " ".join(words)
+    m.all_data = " ".join(words)
 
     # The thread is completed!
-    finished = True
+    m.finished = True
 
 
 run()

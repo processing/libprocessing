@@ -41,58 +41,57 @@ class CollageItem:
         self.index_to_image = -1
 
 
-images = []
-image_names = []
-image_count = 0
+class Model:
+    def __init__(self):
+        self.images = []
+        self.image_names = []
+        image_count = 0
 
-layer1_items = []
-layer2_items = []
-layer3_items = []
+        # ------ load images ------
+        # replace this location with a folder on your machine
+        dir = "data"
+
+        if os.path.isdir(dir):
+            contents = sorted(os.listdir(dir))
+            self.images = [None] * len(contents)
+            self.image_names = [None] * len(contents)
+            for i in range(len(contents)):
+                # skip hidden files and folders starting with a dot, load .png files only
+                if contents[i][0] == ".":
+                    continue
+                elif contents[i].lower().endswith(".png"):
+                    child_file = os.path.join(dir, contents[i])
+                    self.images[image_count] = load_image(child_file)
+                    self.image_names[image_count] = contents[i]
+                    print(str(image_count) + " " + contents[i] + "  " + child_file)
+                    image_count += 1
+
+        # ------ init ------
+        # generate_collage_items(image names, filename prefix, count, x,y, range x,range y, scale start,scale end, rotation start,rotation end)
+        # filname prefix               : Alle Bilder, deren Name so beginnt, werden für diesen Layer verwendet
+        # count                        : Anzahl der Bilder
+        # x,y                          : Position, um die sich die Bilder scharen
+        # range x, range y             : So weit werden die Positionen in x- und y-Richtung gestreut
+        # scale start, scale end       : Minimaler und maximaler Wert für den zufälligen Skalierungsfaktor
+        # rotation start, rotation end : Minimaler und maximaler Wert für den zufälligen Rotationswinkel
+
+        self.layer1_items = generate_collage_items(self.image_names, "layer1", 100, width / 2, height / 2, width, height, 0.1, 0.5, 0, 0)
+        self.layer2_items = generate_collage_items(self.image_names, "layer2", 150, width / 2, height / 2, width, height, 0.1, 0.3, -PI / 2, PI / 2)
+        self.layer3_items = generate_collage_items(self.image_names, "layer3", 110, width / 2, height / 2, width, height, 0.1, 0.85, 0, 0)
 
 
 def setup():
-    global images, image_names, image_count
-    global layer1_items, layer2_items, layer3_items
     size(1024, 768)
     image_mode(CENTER)
     background(1.0)
 
-    # ------ load images ------
-    # replace this location with a folder on your machine
-    dir = "data"
-
-    if os.path.isdir(dir):
-        contents = sorted(os.listdir(dir))
-        images = [None] * len(contents)
-        image_names = [None] * len(contents)
-        for i in range(len(contents)):
-            # skip hidden files and folders starting with a dot, load .png files only
-            if contents[i][0] == ".":
-                continue
-            elif contents[i].lower().endswith(".png"):
-                child_file = os.path.join(dir, contents[i])
-                images[image_count] = load_image(child_file)
-                image_names[image_count] = contents[i]
-                print(str(image_count) + " " + contents[i] + "  " + child_file)
-                image_count += 1
-
-    # ------ init ------
-    # generate_collage_items(filename prefix, count, x,y, range x,range y, scale start,scale end, rotation start,rotation end)
-    # filname prefix               : Alle Bilder, deren Name so beginnt, werden für diesen Layer verwendet
-    # count                        : Anzahl der Bilder
-    # x,y                          : Position, um die sich die Bilder scharen
-    # range x, range y             : So weit werden die Positionen in x- und y-Richtung gestreut
-    # scale start, scale end       : Minimaler und maximaler Wert für den zufälligen Skalierungsfaktor
-    # rotation start, rotation end : Minimaler und maximaler Wert für den zufälligen Rotationswinkel
-
-    layer1_items = generate_collage_items("layer1", 100, width / 2, height / 2, width, height, 0.1, 0.5, 0, 0)
-    layer2_items = generate_collage_items("layer2", 150, width / 2, height / 2, width, height, 0.1, 0.3, -PI / 2, PI / 2)
-    layer3_items = generate_collage_items("layer3", 110, width / 2, height / 2, width, height, 0.1, 0.85, 0, 0)
+    m = Model()
 
     # draw collage
-    draw_collage_items(layer1_items)
-    draw_collage_items(layer2_items)
-    draw_collage_items(layer3_items)
+    draw_collage_items(m.images, m.layer1_items)
+    draw_collage_items(m.images, m.layer2_items)
+    draw_collage_items(m.images, m.layer3_items)
+    return m
 
 
 def draw():
@@ -101,27 +100,26 @@ def draw():
 
 
 # ------ interactions and generation of the collage ------
-def key_released():
-    global layer1_items, layer2_items, layer3_items
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        layer1_items = generate_collage_items("layer1", int(random(50, 200)), width / 2, height / 2, width, height, 0.1, 0.5, 0, 0)
+        m.layer1_items = generate_collage_items(m.image_names, "layer1", int(random(50, 200)), width / 2, height / 2, width, height, 0.1, 0.5, 0, 0)
     if key == "2":
-        layer2_items = generate_collage_items("layer2", int(random(25, 300)), 200, height * 0.75, width, 150, 0.1, random(0.3, 0.8), -PI / 2, PI / 2)
+        m.layer2_items = generate_collage_items(m.image_names, "layer2", int(random(25, 300)), 200, height * 0.75, width, 150, 0.1, random(0.3, 0.8), -PI / 2, PI / 2)
     if key == "3":
-        layer3_items = generate_collage_items("layer3", int(random(50, 300)), width / 2, height * 0.66, width, height * 0.66, 0.1, random(0.4, 0.8), -0.05, 0.05)
+        m.layer3_items = generate_collage_items(m.image_names, "layer3", int(random(50, 300)), width / 2, height * 0.66, width, height * 0.66, 0.1, random(0.4, 0.8), -0.05, 0.05)
 
     # draw collage
     background(1.0)
-    draw_collage_items(layer1_items)
-    draw_collage_items(layer2_items)
-    draw_collage_items(layer3_items)
+    draw_collage_items(m.images, m.layer1_items)
+    draw_collage_items(m.images, m.layer2_items)
+    draw_collage_items(m.images, m.layer3_items)
 
 
 # ------ collage items helper functions ------
-def generate_collage_items(the_prefix, the_count, the_pos_x, the_pos_y, the_range_x, the_range_y, the_scale_start, the_scale_end, the_rotation_start, the_rotation_end):
+def generate_collage_items(image_names, the_prefix, the_count, the_pos_x, the_pos_y, the_range_x, the_range_y, the_scale_start, the_scale_end, the_rotation_start, the_rotation_end):
     # collect all images with the specified prefix
     indexes = []
     for i in range(len(image_names)):
@@ -140,7 +138,7 @@ def generate_collage_items(the_prefix, the_count, the_pos_x, the_pos_y, the_rang
     return items
 
 
-def draw_collage_items(the_items):
+def draw_collage_items(images, the_items):
     for i in range(len(the_items)):
         push_matrix()
         translate(the_items[i].x, the_items[i].y)

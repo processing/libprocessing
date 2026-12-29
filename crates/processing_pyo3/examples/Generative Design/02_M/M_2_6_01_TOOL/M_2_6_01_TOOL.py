@@ -41,50 +41,52 @@ from processing_py import *
 
 # ------ initial parameters and declarations ------
 
-background_image_path = None
-background_image = None
-image_alpha = 30  # slider 0 to 100
-
-eraser_radius = 20  # slider 1 to 50
-
 # minimum distance to previously set point
 min_distance = 10  # slider 0 to 30
 
-zoom = 1  # slider 0.2 to 5
 
-drawing = False
-shift_down = False
+class Model:
+    def __init__(self):
+        self.background_image = None
+        self.image_alpha = 30  # slider 0 to 100
 
-point_count = 0
-point_list = []
+        self.eraser_radius = 20  # slider 1 to 50
 
-invert_background = False  # toggle
-line_weight = 1  # slider 1 to 50
-line_alpha = 50  # slider 0 to 100
+        self.zoom = 1  # slider 0.2 to 5
 
-connect_all_points = True  # toggle
-connection_radius = 150  # slider 1 to 500
-i1 = 0
+        self.drawing = False
+        self.shift_down = False
 
-min_hue_value = 0  # range slider 0 to 720 (low value)
-max_hue_value = 100  # range slider 0 to 720 (high value)
-saturation_value = 0  # slider 0 to 100
-brightness_value = 0  # slider 0 to 100
-invert_hue = False  # toggle
+        self.point_count = 0
+        self.point_list = []
 
-# ------ mouse interaction ------
+        self.invert_background = False  # toggle
+        self.line_weight = 1  # slider 1 to 50
+        self.line_alpha = 50  # slider 0 to 100
 
-dragging = False
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-click_offset_x = 0
-click_offset_y = 0
+        self.connect_all_points = True  # toggle
+        self.connection_radius = 150  # slider 1 to 500
+        self.i1 = 0
 
-# ------ image output ------
+        self.min_hue_value = 0  # range slider 0 to 720 (low value)
+        self.max_hue_value = 100  # range slider 0 to 720 (high value)
+        self.saturation_value = 0  # slider 0 to 100
+        self.brightness_value = 0  # slider 0 to 100
+        self.invert_hue = False  # toggle
 
-save_one_frame = False
+        # ------ mouse interaction ------
+
+        self.dragging = False
+        self.offset_x = 0
+        self.offset_y = 0
+        self.click_x = 0
+        self.click_y = 0
+        self.click_offset_x = 0
+        self.click_offset_y = 0
+
+        # ------ image output ------
+
+        self.save_one_frame = False
 
 
 def setup():
@@ -92,99 +94,100 @@ def setup():
 
     background(1.0)
 
+    return Model()
 
-def draw():
-    global offset_x, offset_y, i1, point_count, save_one_frame
+
+def draw(m):
     # alpha values are in the range 0 to 100
     push_matrix()
     translate(width / 2, height / 2)
-    scale(zoom)
-    translate(-width / 2 + offset_x, -height / 2 + offset_y)
+    scale(m.zoom)
+    translate(-width / 2 + m.offset_x, -height / 2 + m.offset_y)
 
     bg_color = color(1.0)
     eraser_color = color(0.0)
-    if invert_background:
+    if m.invert_background:
         bg_color = color(0.0)
         eraser_color = color(1.0)
 
-    if save_one_frame or i1 == 0:
-        i1 = 0
+    if m.save_one_frame or m.i1 == 0:
+        m.i1 = 0
 
     # canvas dragging
-    if dragging:
-        offset_x = click_offset_x + (mouse_x - click_x) / zoom
-        offset_y = click_offset_y + (mouse_y - click_y) / zoom
-        i1 = 0
+    if m.dragging:
+        m.offset_x = m.click_offset_x + (mouse_x - m.click_x) / m.zoom
+        m.offset_y = m.click_offset_y + (mouse_y - m.click_y) / m.zoom
+        m.i1 = 0
 
     # set or delete points
-    if drawing:
+    if m.drawing:
         if key_is_pressed and key_code == SHIFT:
             # shift pressed -> delete points
-            for i in range(len(point_list) - 1, -1, -1):
-                p = point_list[i]
-                x = (mouse_x - width / 2) / zoom - offset_x + width / 2
-                y = (mouse_y - height / 2) / zoom - offset_y + height / 2
-                if dist(p.x, p.y, x, y) <= (eraser_radius / zoom):
-                    del point_list[i]
-            point_count = len(point_list)
-            i1 = 0
+            for i in range(len(m.point_list) - 1, -1, -1):
+                p = m.point_list[i]
+                x = (mouse_x - width / 2) / m.zoom - m.offset_x + width / 2
+                y = (mouse_y - height / 2) / m.zoom - m.offset_y + height / 2
+                if dist(p.x, p.y, x, y) <= (m.eraser_radius / m.zoom):
+                    del m.point_list[i]
+            m.point_count = len(m.point_list)
+            m.i1 = 0
         else:
             # set points
-            x = (mouse_x - width / 2) / zoom - offset_x + width / 2
-            y = (mouse_y - height / 2) / zoom - offset_y + height / 2
-            if point_count > 0:
-                p = point_list[point_count - 1]
+            x = (mouse_x - width / 2) / m.zoom - m.offset_x + width / 2
+            y = (mouse_y - height / 2) / m.zoom - m.offset_y + height / 2
+            if m.point_count > 0:
+                p = m.point_list[m.point_count - 1]
                 if dist(x, y, p.x, p.y) > min_distance:
-                    point_list.append(Vec3(x, y, 0))
+                    m.point_list.append(Vec3(x, y, 0))
             else:
-                point_list.append(Vec3(x, y, 0))
-            point_count = len(point_list)
+                m.point_list.append(Vec3(x, y, 0))
+            m.point_count = len(m.point_list)
 
     # ------ draw everything ------
 
-    stroke_weight(line_weight)
-    stroke(0.0, line_alpha / 100)
+    stroke_weight(m.line_weight)
+    stroke(0.0, m.line_alpha / 100)
     stroke_cap(ROUND)
     no_fill()
-    tint(1.0, image_alpha / 100)
+    tint(1.0, m.image_alpha / 100)
 
-    if not connect_all_points or shift_down or dragging:
+    if not m.connect_all_points or m.shift_down or m.dragging:
         background(bg_color)
-        if background_image is not None and not save_one_frame:
-            image(background_image, 0, 0)
+        if m.background_image is not None and not m.save_one_frame:
+            image(m.background_image, 0, 0)
 
         # simple drawing method
-        for i in range(1, point_count):
-            p1 = point_list[i - 1]
-            p2 = point_list[i]
-            draw_line(p1, p2)
-            i1 += 1
+        for i in range(1, m.point_count):
+            p1 = m.point_list[i - 1]
+            p2 = m.point_list[i]
+            draw_line(m, p1, p2)
+            m.i1 += 1
     else:
         # drawing method where all points are connected with each other
         # alpha depends on distance of the points
 
         # clear background if drawing of the lines will start from the beginning
-        if i1 == 0:
+        if m.i1 == 0:
             background(bg_color)
-            if background_image is not None and not save_one_frame:
-                image(background_image, 0, 0)
+            if m.background_image is not None and not m.save_one_frame:
+                image(m.background_image, 0, 0)
 
         # draw lines not all at once, just the next 100 milliseconds to keep performance
         draw_end_time = millis() + 100
-        if save_one_frame:
+        if m.save_one_frame:
             draw_end_time = 2147483647
 
-        while i1 < point_count and millis() < draw_end_time:
-            for i2 in range(i1):
-                p1 = point_list[i1]
-                p2 = point_list[i2]
-                draw_line(p1, p2)
-            i1 += 1
+        while m.i1 < m.point_count and millis() < draw_end_time:
+            for i2 in range(m.i1):
+                p1 = m.point_list[m.i1]
+                p2 = m.point_list[i2]
+                draw_line(m, p1, p2)
+            m.i1 += 1
 
-    if shift_down or dragging:
+    if m.shift_down or m.dragging:
         stroke(0.0)
-        for i in range(point_count):
-            p = point_list[i]
+        for i in range(m.point_count):
+            p = m.point_list[i]
             point(p.x, p.y)
 
     pop_matrix()
@@ -194,108 +197,102 @@ def draw():
         stroke_weight(1)
         stroke(eraser_color)
         no_fill()
-        ellipse(mouse_x, mouse_y, eraser_radius * 2, eraser_radius * 2)
+        ellipse(mouse_x, mouse_y, m.eraser_radius * 2, m.eraser_radius * 2)
 
     # ------ image output ------
 
-    if save_one_frame:
+    if m.save_one_frame:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        m.save_one_frame = False
 
 
-def draw_line(p1, p2):
+def draw_line(m, p1, p2):
     d = dist(p1.x, p1.y, p2.x, p2.y)
-    a = pow(1 / (d / connection_radius + 1), 6)
+    a = pow(1 / (d / m.connection_radius + 1), 6)
 
-    if d <= connection_radius:
-        if not invert_hue:
-            h = remap(a, 0, 1, min_hue_value, max_hue_value) % 360
+    if d <= m.connection_radius:
+        if not m.invert_hue:
+            h = remap(a, 0, 1, m.min_hue_value, m.max_hue_value) % 360
         else:
-            h = remap(1 - a, 0, 1, min_hue_value, max_hue_value) % 360
-        stroke(hsva(h, saturation_value / 100, brightness_value / 100, (a * line_alpha + (i1 % 2 * 2)) / 100))
+            h = remap(1 - a, 0, 1, m.min_hue_value, m.max_hue_value) % 360
+        stroke(hsva(h, m.saturation_value / 100, m.brightness_value / 100, (a * m.line_alpha + (m.i1 % 2 * 2)) / 100))
         line(p1.x, p1.y, p2.x, p2.y)
 
 
-def reset():
-    global point_count, i1, offset_x, offset_y
-    global image_alpha, eraser_radius, zoom, invert_background, line_weight, line_alpha
-    global min_hue_value, max_hue_value, saturation_value, brightness_value, invert_hue
-    global connection_radius, connect_all_points
-    point_list.clear()
-    point_count = 0
-    i1 = 0
-    offset_x = 0
-    offset_y = 0
+def reset(m):
+    m.point_list.clear()
+    m.point_count = 0
+    m.i1 = 0
+    m.offset_x = 0
+    m.offset_y = 0
 
     # reset parameters
-    image_alpha = 30.0
-    eraser_radius = 20.0
-    zoom = 1.0
-    invert_background = False
-    line_weight = 1.0
-    line_alpha = 50.0
-    min_hue_value = 0
-    max_hue_value = 100
-    saturation_value = 0.0
-    brightness_value = 0.0
-    invert_hue = False
-    connection_radius = 150.0
-    connect_all_points = True
+    m.image_alpha = 30.0
+    m.eraser_radius = 20.0
+    m.zoom = 1.0
+    m.invert_background = False
+    m.line_weight = 1.0
+    m.line_alpha = 50.0
+    m.min_hue_value = 0
+    m.max_hue_value = 100
+    m.saturation_value = 0.0
+    m.brightness_value = 0.0
+    m.invert_hue = False
+    m.connection_radius = 150.0
+    m.connect_all_points = True
 
 
-def select_file():
+def select_file(m):
     # opens file chooser
     select_input("Select an image file", file_selected)
 
 
-def file_selected(selection):
-    global background_image_path, background_image
+def file_selected(m, selection):
     if selection is not None:
         background_image_path = str(selection)
         print(background_image_path)
-        background_image = load_image(background_image_path)
+        m.background_image = load_image(background_image_path)
 
 
-def select_file_load_points():
+def select_file_load_points(m):
     # opens file chooser
     select_input("Select Text File with Point Information", load_point_path_selected)
 
 
-def load_point_path_selected(selection):
-    global point_count, i1
+def load_point_path_selected(m, selection):
     if selection is not None:
         load_points_path = str(selection)
         point_file = open(load_points_path)
         point_strings = point_file.read().splitlines()
         point_file.close()
 
-        point_count = 0
-        point_list.clear()
+        m.point_count = 0
+        m.point_list.clear()
         for i in range(len(point_strings)):
             pt = point_strings[i].split(" ")
             if len(pt) == 2:
-                point_list.append(Vec3(float(pt[0]), float(pt[1]), 1))
-                point_count += 1
+                m.point_list.append(Vec3(float(pt[0]), float(pt[1]), 1))
+                m.point_count += 1
             elif len(pt) == 3:
-                point_list.append(Vec3(float(pt[0]), float(pt[1]), float(pt[2])))
-                point_count += 1
-        i1 = 0
+                m.point_list.append(Vec3(float(pt[0]), float(pt[1]), float(pt[2])))
+                m.point_count += 1
+        m.i1 = 0
 
 
-def select_file_save_points():
+def select_file_save_points(m):
     # opens file chooser
     select_output("Save Points as Text File", save_point_path_selected)
 
 
-def save_point_path_selected(selection):
+def save_point_path_selected(m, selection):
     if selection is not None:
         save_points_path = str(selection)
         if not save_points_path.endswith(".txt"):
             save_points_path += ".txt"
 
         point_strings = []
-        for i in range(point_count):
-            p = point_list[i]
+        for i in range(m.point_count):
+            p = m.point_list[i]
             if p.z > 0:
                 point_strings.append(str(p.x) + " " + str(p.y) + " " + str(p.z))
             else:
@@ -305,52 +302,48 @@ def save_point_path_selected(selection):
         point_file.close()
 
 
-def key_pressed():
-    global save_one_frame, point_count, i1, shift_down
+def key_pressed(m):
     if key == "s" or key == "S":
-        save_one_frame = True
+        m.save_one_frame = True
 
     if key_code == BACKSPACE:
-        point_count -= 1
-        point_count = max(point_count, 0)
-        if len(point_list) > 0:
-            del point_list[point_count]
-        i1 = 0
+        m.point_count -= 1
+        m.point_count = max(m.point_count, 0)
+        if len(m.point_list) > 0:
+            del m.point_list[m.point_count]
+        m.i1 = 0
 
     if key_code == SHIFT:
-        shift_down = True
+        m.shift_down = True
 
     if key == "e" or key == "E":
-        select_file_save_points()
+        select_file_save_points(m)
     if key == "i" or key == "I":
-        select_file_load_points()
+        select_file_load_points(m)
 
 
-def key_released():
-    global shift_down, i1
-    if shift_down:
-        shift_down = False
-        i1 = 0
+def key_released(m):
+    if m.shift_down:
+        m.shift_down = False
+        m.i1 = 0
 
 
-def mouse_pressed():
-    global drawing, dragging, click_x, click_y, click_offset_x, click_offset_y
+def mouse_pressed(m):
     if mouse_button == LEFT:
-        drawing = True
+        m.drawing = True
     if mouse_button == RIGHT:
-        dragging = True
-        click_x = mouse_x
-        click_y = mouse_y
-        click_offset_x = offset_x
-        click_offset_y = offset_y
+        m.dragging = True
+        m.click_x = mouse_x
+        m.click_y = mouse_y
+        m.click_offset_x = m.offset_x
+        m.click_offset_y = m.offset_y
 
 
-def mouse_released():
-    global drawing, dragging, i1
-    drawing = False
-    if dragging:
-        dragging = False
-        i1 = 0
+def mouse_released(m):
+    m.drawing = False
+    if m.dragging:
+        m.dragging = False
+        m.i1 = 0
 
 
 def timestamp():
