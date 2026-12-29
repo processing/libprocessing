@@ -64,10 +64,10 @@ def draw():
         begin_shape(QUAD_STRIP)
         for x in range(x_count + 1):
             z = sin(sqrt(x * x + y * y))
-            vertex(x, y, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, z)
 
             z = sin(sqrt(x * x + (y + 1) * (y + 1)))
-            vertex(x, y + 1, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y + 1, z)
         end_shape()
 
 

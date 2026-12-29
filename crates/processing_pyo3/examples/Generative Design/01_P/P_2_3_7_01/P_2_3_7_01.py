@@ -69,7 +69,7 @@ def setup():
 
     # Create an offscreen graphics object to draw into
     img = create_graphics(width, height)
-    img.pixel_density(1)  # GAP: Graphics.pixel_density(density) setter (pixel_density is a read-only property on Graphics)
+    img.pixel_density(1)
 
     background(1.0)
 

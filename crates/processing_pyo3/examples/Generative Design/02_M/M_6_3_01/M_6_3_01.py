@@ -462,7 +462,7 @@ class WikipediaGraph:
         # prevent text from disappearing
         self.freeze_time = False
 
-        self.font = create_font("Miso")  # GAP: create_font() raises "Font not found" for a font that is not installed (Processing falls back to the default font)
+        self.font = create_font("Miso")
 
     # ------ methods ------
 

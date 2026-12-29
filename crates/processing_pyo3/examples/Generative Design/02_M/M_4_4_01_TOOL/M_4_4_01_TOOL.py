@@ -441,7 +441,7 @@ def draw():
             for iy in range(max_count - y_count, max_count + y_count + 1):
                 for ix in range(max_count - x_count, max_count + x_count + 1):
                     n = nodes[iz][iy][ix]
-                    point(n.x, n.y, n.z)  # GAP: 3D point(x, y, z)
+                    point(n.x, n.y, n.z)
         pop_matrix()
     else:
         pop_matrix()
@@ -477,7 +477,7 @@ def draw_line(points, len_, curves):
 
     # draw first point
     begin_shape()
-    vertex(points[i1].x, points[i1].y, points[i1].z)  # GAP: vertex(x, y, z) in immediate mode
+    vertex(points[i1].x, points[i1].y, points[i1].z)
     q0 = 0.5
 
     for i in range(i1 + 1, i2 + 1):
@@ -503,12 +503,12 @@ def draw_line(points, len_, curves):
             # draw bezier_vertex
             bezier_vertex(points[i - 1].x + d1.x * q0, points[i - 1].y + d1.y * q0, points[i - 1].z + d1.z * q0,
                           points[i].x - d2.x * q1, points[i].y - d2.y * q1, points[i].z - d2.z * q1,
-                          points[i].x, points[i].y, points[i].z)  # GAP: 3D bezier_vertex(cx1, cy1, cz1, cx2, cy2, cz2, x, y, z)
+                          points[i].x, points[i].y, points[i].z)
             # remember d2 and q2 for the next iteration
             d1 = d2.copy()
             q0 = q2
         else:
-            vertex(points[i].x, points[i].y, points[i].z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(points[i].x, points[i].y, points[i].z)
 
     end_shape()
 

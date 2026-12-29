@@ -104,7 +104,7 @@ def draw_face_with_hole(face):
     translate(0, 0, cube_size / 2)
     begin_shape(POLYGON)
     for i in range(4):
-        vertex(face[i][0], face[i][1])  # GAP: vertex(x, y, z) in immediate mode; the z wiggle is not drawn
+        vertex(face[i][0], face[i][1])
     begin_contour()
     for i in range(circle_res):
         vertex(face[4 + i][0], face[4 + i][1])

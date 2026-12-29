@@ -202,7 +202,7 @@ class Ribbon3d:
                 # v3.mult(the_width)
                 strip.vertex(self.p[i].x + v2.x, self.p[i].y + v2.y, self.p[i].z + v2.z)
                 strip.vertex(self.p[i].x - v2.x, self.p[i].y - v2.y, self.p[i].z - v2.z)
-        draw_geometry(strip)  # GAP: drawing a Geometry that got no vertices (a ribbon ending on a gap) logs a bevy slab_allocator "Use-after-free" error
+        draw_geometry(strip)  # GAP: drawing a Geometry that got no vertices (a ribbon ending on a gap) logs a bevy warning that the mesh has no vertices
 
     def draw_line_ribbon(self, the_stroke_col, the_width):
         # draw the ribbons with lines
@@ -217,7 +217,7 @@ class Ribbon3d:
             if self.is_gap[i] == True:
                 draw_geometry(strip)
                 strip = create_geometry(topology=LINE_STRIP)
-        draw_geometry(strip)  # GAP: drawing a Geometry that got no vertices (a ribbon ending on a gap) logs a bevy slab_allocator "Use-after-free" error
+        draw_geometry(strip)  # GAP: drawing a Geometry that got no vertices (a ribbon ending on a gap) logs a bevy warning that the mesh has no vertices
 
 
 def setup():

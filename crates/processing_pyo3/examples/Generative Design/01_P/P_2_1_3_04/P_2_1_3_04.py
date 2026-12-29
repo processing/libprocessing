@@ -74,7 +74,9 @@ def draw():
             elif draw_mode == 2:
                 for i in range(count):
                     no_stroke()
-                    gradient = lerp_color(color(0.0), hsva(52, 1.0, 0.71), i / count)  # GAP: lerp_color() interpolates in RGB only; the original lerps in HSB (colorMode(HSB))
+                    color_mode(HSB)
+                    gradient = lerp_color(color(0.0), hsva(52, 1.0, 0.71), i / count)
+                    color_mode(RGB)
                     fill(gradient.with_alpha(i / count * 200 / 255))
                     rotate(PI / 4)
                     rect(0, 0, tile_width, tile_height)

@@ -65,8 +65,8 @@ def draw():
 
             z = sin(x)
 
-            vertex(x, y, z)  # GAP: vertex(x, y, z) in immediate mode
-            vertex(x, y + 1, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, z)
+            vertex(x, y + 1, z)
         end_shape()
 
 

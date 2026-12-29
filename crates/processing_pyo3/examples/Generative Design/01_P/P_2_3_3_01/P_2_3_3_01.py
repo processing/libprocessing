@@ -48,7 +48,7 @@ counter = 0
 def setup():
     global x, y, font
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
     cursor(CROSS)
 

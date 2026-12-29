@@ -144,7 +144,7 @@ def setup():
     with open(path, encoding="utf-8") as f:
         joined_text = f.read().splitlines()
 
-    text_font(create_font("monospace"))  # GAP: create_font() does not resolve generic family names such as "monospace" (Font not found)
+    text_font(create_font("monospace"))
     text_size(18)
     fill(0.0)
 

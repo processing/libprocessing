@@ -53,7 +53,7 @@ mode = 0
 def setup():
     global center_x, center_y
     # use fullscreen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 inside setup(), so the window cannot be created
+    size(display_width, display_height)
 
     # init form
     center_x = width / 2

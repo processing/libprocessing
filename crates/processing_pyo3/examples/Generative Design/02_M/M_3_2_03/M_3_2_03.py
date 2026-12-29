@@ -73,12 +73,12 @@ def draw():
             x = u
             y = v
             z = cos(sqrt(u * u + v * v))
-            vertex(x, y, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, z)
 
             v = remap(iv + 1, 0, v_count, v_min, v_max)
             y = v
             z = cos(sqrt(u * u + v * v))
-            vertex(x, y, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, z)
         end_shape()
 
 

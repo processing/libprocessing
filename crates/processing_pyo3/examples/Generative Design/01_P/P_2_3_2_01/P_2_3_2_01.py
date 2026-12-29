@@ -49,7 +49,7 @@ line_length = 25
 def setup():
     global x, y
     # use full screen size
-    size(display_width, display_height)  # GAP: display_width / display_height are 0 until the first draw(), so the window cannot be created
+    size(display_width, display_height)
     background(1.0)
     x = mouse_x
     y = mouse_y

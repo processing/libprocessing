@@ -51,7 +51,7 @@ def draw():
         vx = width / 2 + cos(radians(angle)) * radius
         vy = height / 2 + sin(radians(angle)) * radius
         vertex(vx, vy)
-        fill(hsva(angle, mouse_x / width, mouse_y / height))  # GAP: per-vertex fill() inside begin_shape() is ignored, the whole shape takes one color
+        fill(hsva(angle, mouse_x / width, mouse_y / height))
     end_shape()
 
 

@@ -3,7 +3,7 @@
 # Using a retained geometry to display a custom polygon.
 from processing_py import *
 
-# The retained shape
+# The retained geometry
 star = None
 
 
@@ -11,36 +11,34 @@ def setup():
     global star
     size(640, 360)
 
-    # First create the shape
-    star = create_geometry(topology=TRIANGLES)
-    # You can set fill and stroke
-    star.color(0.4, 0.4, 0.4, 1.0)
-    no_stroke()  # GAP: stroke() on a Geometry draws every triangle edge; the polygon outline needs a Shape
-    # Here, we are hardcoding a series of vertices;
-    # the first one is the center, so the star can be built as a triangle fan
-    star.vertex(0, 0, 0)
-    star.vertex(0, -50, 0)
-    star.vertex(14, -20, 0)
-    star.vertex(47, -15, 0)
-    star.vertex(23, 7, 0)
-    star.vertex(29, 40, 0)
-    star.vertex(0, 25, 0)
-    star.vertex(-29, 40, 0)
-    star.vertex(-23, 7, 0)
-    star.vertex(-47, -15, 0)
-    star.vertex(-14, -20, 0)
-    # One triangle from the center to each edge of the outline
-    for i in range(1, 11):
-        star.index(0)
-        star.index(i)
-        star.index(i % 10 + 1)
+    # Everything drawn inside the "with" block is stored in the geometry
+    star = create_geometry()
+    with star:
+        # You can set fill and stroke
+        fill(0.4)
+        stroke(1.0)
+        stroke_weight(2)
+        # Here, we are hardcoding a series of vertices
+        begin_shape()
+        vertex(0, -50)
+        vertex(14, -20)
+        vertex(47, -15)
+        vertex(23, 7)
+        vertex(29, 40)
+        vertex(0, 25)
+        vertex(-29, 40)
+        vertex(-23, 7)
+        vertex(-47, -15)
+        vertex(-14, -20)
+        end_shape(CLOSE)
 
 
 def draw():
     background(0.2)
-    # We can use translate to move the shape
+    # We can use translate to move the geometry
     translate(mouse_x, mouse_y)
-    # Display the shape
+    # A white fill shows the geometry in its own colors
+    fill(1.0)
     draw_geometry(star)
 
 

@@ -1,6 +1,7 @@
 # ParticleSystemPShape
 #
-# A particle system optimized for drawing using PShape
+# A particle system optimized for drawing: every particle is drawn
+# with one call, from positions, sizes and colors kept on the GPU
 from processing_py import *
 
 # Particle System object
@@ -38,15 +39,26 @@ class ParticleSystem:
     def __init__(self, n):
         # It's just a list of particle objects
         self.particles = []
-        # The shape to group all the particle shapes
-        self.particle_shape = create_shape(GROUP)  # GAP: create_shape(GROUP) retained shape group
-
-        # Make all the Particles
         for i in range(n):
-            p = Particle()
-            self.particles.append(p)
-            # Each particle's shape gets added to the System shape
-            self.particle_shape.add_child(p.get_shape())  # GAP: Shape.add_child
+            self.particles.append(Particle())
+
+        # The buffers that all the particles are drawn from
+        self.buffers = create_particles(n)
+        self.positions = self.buffers.buffer(POSITION)
+        self.colors = self.buffers.buffer(COLOR)
+        sizes = self.buffers.buffer(SCALE)
+        sizes.write([[p.part_size, p.part_size, 1.0] for p in self.particles])
+
+        # Every particle is a textured quad, one unit wide
+        self.quad = create_geometry(topology=QUADS)
+        self.quad.uv(0, 0)
+        self.quad.vertex(-0.5, -0.5, 0)
+        self.quad.uv(1, 0)
+        self.quad.vertex(0.5, -0.5, 0)
+        self.quad.uv(1, 1)
+        self.quad.vertex(0.5, 0.5, 0)
+        self.quad.uv(0, 1)
+        self.quad.vertex(-0.5, 0.5, 0)
 
     def update(self):
         for p in self.particles:
@@ -59,7 +71,16 @@ class ParticleSystem:
                 p.rebirth(x, y)
 
     def display(self):
-        shape(self.particle_shape)  # GAP: shape(s) draws a retained shape (here a group of 10,000 textured quads)
+        self.positions.write([[p.center.x, p.center.y, 0.0] for p in self.particles])
+        self.colors.write([[1.0, 1.0, 1.0, max(p.lifespan, 0) / 255] for p in self.particles])
+
+        push_style()
+        no_stroke()
+        # Each particle's color fades its sprite
+        fill(self.colors)
+        texture(sprite)
+        particles(self.buffers, self.quad)
+        pop_style()
 
 
 # An individual Particle
@@ -67,32 +88,11 @@ class Particle:
     def __init__(self):
         # The particle size
         self.part_size = random(10, 60)
-        # The particle is a textured quad
-        self.part = create_shape()  # GAP: create_shape() retained shape with its own style
-        self.part.begin_shape(QUADS)  # GAP: Shape.begin_shape(kind)
-        self.part.no_stroke()  # GAP: Shape.no_stroke
-        self.part.texture(sprite)  # GAP: Shape.texture(img)
-        self.part.normal(0, 0, 1)  # GAP: Shape.normal
-        self.part.vertex(-self.part_size / 2, -self.part_size / 2, 0, 0)  # GAP: Shape.vertex(x, y, u, v)
-        self.part.vertex(self.part_size / 2, -self.part_size / 2, 1, 0)
-        self.part.vertex(self.part_size / 2, self.part_size / 2, 1, 1)
-        self.part.vertex(-self.part_size / 2, self.part_size / 2, 0, 1)
-        self.part.end_shape()  # GAP: Shape.end_shape
-
-        # Lifespan is tied to alpha
-        self.lifespan = 255
         # A single force
         self.gravity = Vec2(0, 0.1)
-        # Velocity
-        self.velocity = Vec2(0, 0)
-        # Initialize center vector
-        self.center = Vec2(0, 0)
 
         # Set the particle starting location
         self.rebirth(width / 2, height / 2)
-
-    def get_shape(self):
-        return self.part
 
     def rebirth(self, x, y):
         a = random(TWO_PI)
@@ -100,13 +100,8 @@ class Particle:
         # A velocity with random angle and magnitude
         self.velocity = Vec2.from_angle(a)
         self.velocity *= speed
-        # Set lifespan
+        # Lifespan is tied to alpha
         self.lifespan = 255
-        # Set location using translate
-        self.part.reset_matrix()  # GAP: Shape.reset_matrix (shape-local transform)
-        self.part.translate(x, y)  # GAP: Shape.translate (shape-local transform)
-
-        # Update center vector
         self.center = Vec2(x, y)
 
     # Is it off the screen, or its lifespan is over?
@@ -121,10 +116,7 @@ class Particle:
         self.lifespan = self.lifespan - 1
         # Apply gravity
         self.velocity += self.gravity
-        self.part.set_tint(color(1.0, self.lifespan / 255))  # GAP: Shape.set_tint(color)
         # Move the particle according to its velocity
-        self.part.translate(self.velocity.x, self.velocity.y)
-        # and also update the center
         self.center += self.velocity
 
 

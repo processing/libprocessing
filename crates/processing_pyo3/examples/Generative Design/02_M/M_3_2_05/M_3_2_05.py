@@ -83,8 +83,8 @@ def draw():
     for iv in range(v_count):
         begin_shape(QUAD_STRIP)
         for iu in range(u_count + 1):
-            vertex(points[iv][iu].x, points[iv][iu].y, points[iv][iu].z)  # GAP: vertex(x, y, z) in immediate mode
-            vertex(points[iv + 1][iu].x, points[iv + 1][iu].y, points[iv + 1][iu].z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(points[iv][iu].x, points[iv][iu].y, points[iv][iu].z)
+            vertex(points[iv + 1][iu].x, points[iv + 1][iu].y, points[iv + 1][iu].z)
         end_shape()
 
 

@@ -81,13 +81,13 @@ def draw():
             x = 0.75 * v
             y = sin(u) * v
             z = cos(u) * cos(v)
-            vertex(x, y, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, z)
 
             v = remap(iv + 1, 0, v_count, v_min, v_max)
             x = 0.75 * v
             y = sin(u) * v
             z = cos(u) * cos(v)
-            vertex(x, y, z)  # GAP: vertex(x, y, z) in immediate mode
+            vertex(x, y, z)
         end_shape()
 
 
