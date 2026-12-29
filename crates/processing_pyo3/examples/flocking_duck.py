@@ -65,10 +65,6 @@ def setup():
     p = create_particles(
         duck,
         attributes=[
-            Attribute.position(),
-            Attribute.rotation(),
-            Attribute.color(),
-            Attribute.velocity(),
             Attribute("home", AttributeFormat.Float3),
             Attribute("steer", AttributeFormat.Float3),
         ],
@@ -77,7 +73,7 @@ def setup():
     # The duck's vertices become the boids' homes. Every tuning constant is
     # derived from the mesh's bounding box, so the sketch doesn't care what
     # units the model was authored in.
-    homes = p.buffer("position").read()
+    homes = p.buffer(POSITION).read()
     boid_count = len(homes)
     window_title(f"GPU Flocking Duck — {boid_count:,} boids")
     lo = [min(v[i] for v in homes) for i in range(3)]
@@ -97,9 +93,9 @@ def setup():
         c = hsva(uniform(38.0, 58.0), 0.85, 1.0)
         colors.append([c.r, c.g, c.b, 1.0])
 
-    p.buffer("velocity").write(velocities)
-    p.buffer("rotation").write(rotations)
-    color_buf = p.buffer("color")
+    p.buffer(VELOCITY).write(velocities)
+    p.buffer(ROTATION).write(rotations)
+    color_buf = p.buffer(COLOR)
     color_buf.write(colors)
 
     s = 0.008 * extent

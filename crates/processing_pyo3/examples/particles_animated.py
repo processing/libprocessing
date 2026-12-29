@@ -24,8 +24,8 @@ def setup():
             for z in range(10):
                 positions.extend([x - 4.5, y - 4.5, z - 4.5])
 
-    p = create_particles(capacity, attributes=[Attribute.position()])
-    pos_buf = p.buffer("position")
+    p = create_particles(capacity)
+    pos_buf = p.buffer(POSITION)
     pos_buf.write(positions)
 
     mat = create_material(roughness=0.4)

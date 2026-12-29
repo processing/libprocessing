@@ -71,10 +71,10 @@ def setup():
         c = hsva(uniform(190.0, 280.0), 0.7, 1.0)
         colors.append([c.r, c.g, c.b, 1.0])
 
-    p.buffer("position").write(positions)
-    p.buffer("rotation").write(rotations)
-    p.buffer("velocity").write(velocities)
-    color_buf = p.buffer("color")
+    p.buffer(POSITION).write(positions)
+    p.buffer(ROTATION).write(rotations)
+    p.buffer(VELOCITY).write(velocities)
+    color_buf = p.buffer(COLOR)
     color_buf.write(colors)
 
     boid = boid_geometry(0.4, 1.3, 0.15)
@@ -92,7 +92,7 @@ def setup():
 # which would otherwise brake.
 def steer(desired, speed, mask):
     p.apply(MAP, desired, op=NORMALIZE, length=speed)
-    p.apply(COMBINE, desired, "velocity", op=SUB)
+    p.apply(COMBINE, desired, VELOCITY, op=SUB)
     p.apply(MAP, desired, op=LIMIT, max_length=MAX_FORCE * DT)
     p.apply(COMBINE, desired, mask, op=MUL)
 
@@ -100,10 +100,10 @@ def steer(desired, speed, mask):
 def flock():
     p.apply(FIND_NEIGHBORS, grid=grid, radius=NEIGHBOR_DIST)
     # what each rule steers toward, summed over the neighbors
-    p.apply(NEIGHBOR, "position", out="separation", op=SUM,
+    p.apply(NEIGHBOR, POSITION, out="separation", op=SUM,
             relative=True, radius=SEPARATION_DIST, falloff=INVERSE_SQUARE)
-    p.apply(NEIGHBOR, "velocity", out="alignment", op=SUM)
-    p.apply(NEIGHBOR, "position", out="cohesion", op=SUM, relative=True)
+    p.apply(NEIGHBOR, VELOCITY, out="alignment", op=SUM)
+    p.apply(NEIGHBOR, POSITION, out="cohesion", op=SUM, relative=True)
     # which boids have any neighbors for each rule
     p.apply(NEIGHBOR, out="close", op=COUNT, radius=SEPARATION_DIST)
     p.apply(NEIGHBOR, out="near", op=COUNT)
@@ -116,8 +116,8 @@ def flock():
             p.apply(MAP, rule, out="force", op=AFFINE, scale=weight)
         else:
             p.apply(COMBINE, "force", rule, op="add", b_scale=weight)
-    p.apply(COMBINE, "velocity", "force", op="add")
-    p.apply(MAP, "velocity", op=LIMIT, min_length=MAX_SPEED * 0.25, max_length=MAX_SPEED)
+    p.apply(COMBINE, VELOCITY, "force", op="add")
+    p.apply(MAP, VELOCITY, op=LIMIT, min_length=MAX_SPEED * 0.25, max_length=MAX_SPEED)
 
 
 def draw():

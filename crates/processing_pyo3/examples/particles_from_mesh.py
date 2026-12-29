@@ -15,13 +15,10 @@ def setup():
     sun = create_directional_light((0.95, 0.9, 0.85), 0.06)
 
     source = Geometry.sphere(5.0, 32, 24)
-    p = create_particles(
-        source,
-        attributes=[Attribute.position(), Attribute.uv(), Attribute.color()],
-    )
+    p = create_particles(source)
 
-    uv_buf = p.buffer("uv")
-    color_buf = p.buffer("color")
+    uv_buf = p.buffer(UV)
+    color_buf = p.buffer(COLOR)
 
     colors = []
     for uv in uv_buf.read():

@@ -15,14 +15,8 @@ def setup():
 
     rest = Attribute("rest", AttributeFormat.Float3)
     sphere = Geometry.sphere(1.5, 96, 64)
-    p = create_particles(
-        sphere,
-        attributes=[
-            Attribute.position(),
-            rest,
-        ],
-    )
-    p.apply(MAP, Attribute.position(), out=rest, op=AFFINE, scale=1.0, offset=0.0)
+    p = create_particles(sphere)
+    p.apply(MAP, POSITION, out=rest, op=AFFINE, scale=1.0, offset=0.0)
 
 
 def draw():

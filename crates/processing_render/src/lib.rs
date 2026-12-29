@@ -44,8 +44,8 @@ pub use particles::{
     BOUNDS_CLAMP, BOUNDS_REFLECT, BOUNDS_SOFT, BOUNDS_WRAP, COMBINE_ADD, COMBINE_DIV, COMBINE_MAX,
     COMBINE_MIN, COMBINE_MUL, COMBINE_POW, COMBINE_SUB, FALLOFF_CONST, FALLOFF_CUBIC,
     FALLOFF_INVERSE, FALLOFF_INVERSE_SQUARE, FALLOFF_LINEAR, FALLOFF_QUADRATIC, FALLOFF_SMOOTHSTEP,
-    particles_apply, particles_attribute_add, particles_attributes, particles_buffer,
-    particles_capacity, particles_connectivity_indirect, particles_create,
+    ScatterKind, geometry_bounds, particles_apply, particles_attribute_add, particles_attributes,
+    particles_buffer, particles_capacity, particles_connectivity_indirect, particles_create,
     particles_create_from_geometry, particles_destroy, particles_emit, particles_emit_gpu,
     particles_ensure_attribute, particles_gather, particles_kernel_age,
     particles_kernel_attr_combine, particles_kernel_attr_linear, particles_kernel_attr_lookup1d,
@@ -54,8 +54,8 @@ pub use particles::{
     particles_kernel_drag, particles_kernel_field, particles_kernel_force,
     particles_kernel_impulse, particles_kernel_integrate, particles_kernel_noise,
     particles_kernel_orient, particles_kernel_transform, particles_kernel_vortex,
-    particles_reset_indices, particles_scatter_create, particles_scatter_volume_create,
-    particles_set_connectivity, prefix_sum_u32,
+    particles_reset_indices, particles_scatter_create, particles_scatter_kernel,
+    particles_scatter_volume_create, particles_set_connectivity, prefix_sum_u32,
 };
 
 use bevy::{
@@ -3551,6 +3551,24 @@ pub fn compute_set(
     value: shader_value::ShaderValue,
 ) -> error::Result<()> {
     shader_set(entity, name, value)
+}
+
+/// Makes a compute's current parameter values the ones `compute_reset` restores.
+pub fn compute_keep_defaults(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(compute::keep_defaults, entity)
+            .unwrap()
+    })
+}
+
+/// Restores the parameter values kept by `compute_keep_defaults`.
+pub fn compute_reset(entity: Entity) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(compute::reset, entity)
+            .unwrap()
+    })
 }
 
 pub fn compute_dispatch(entity: Entity, x: u32, y: u32, z: u32) -> error::Result<()> {

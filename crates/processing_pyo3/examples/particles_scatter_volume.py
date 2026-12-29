@@ -6,11 +6,11 @@ BURST = 250
 p = None
 particle = None
 mat = None
-scatter = None
+duck = None
 
 
 def setup():
-    global p, particle, mat, scatter
+    global p, particle, mat, duck
 
     size(900, 700)
     mode_3d()
@@ -21,19 +21,10 @@ def setup():
 
     gltf = load_gltf("gltf/Duck.glb")
     duck = gltf.geometry("LOD3spShape")
-    scatter = Particles.scatter_volume(duck)
 
     particle = Geometry.sphere(0.15, 4, 3)
 
-    p = create_particles(
-        CAPACITY,
-        attributes=[
-            Attribute.position(),
-            Attribute.scale(),
-            Attribute.life(),
-            Attribute.age(),
-        ],
-    )
+    p = create_particles(CAPACITY)
     mat = create_material(unlit=True, albedo=[1.0, 1.0, 1.0, 1.0])
 
 
@@ -43,9 +34,8 @@ def draw():
     particles(p, particle)
 
     seed = (int(elapsed_time * 1000.0) ^ 0xC0FFEE) & 0xFFFFFFFF
-    scatter.set(seed=seed)
-    p.emit_gpu(BURST, scatter)
-    p.apply(MAP, "scale", op=AFFINE, scale=0.985, offset=0.0)
+    p.emit(BURST, SCATTER_VOLUME, geometry=duck, seed=seed)
+    p.apply(MAP, SCALE, op=AFFINE, scale=0.985, offset=0.0)
 
 
 run()

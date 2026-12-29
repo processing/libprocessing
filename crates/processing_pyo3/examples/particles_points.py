@@ -14,13 +14,10 @@ def setup():
     window_title(f"Particle points — {COUNT:,}")
     mode_3d()
 
-    p = create_particles(
-        COUNT,
-        attributes=[Attribute.position()],
-    )
+    p = create_particles(COUNT)
 
     positions = [[uniform(-BOUND, BOUND) for _ in range(3)] for _ in range(COUNT)]
-    p.buffer("position").write(positions)
+    p.buffer(POSITION).write(positions)
 
 
 def draw():

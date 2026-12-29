@@ -209,6 +209,7 @@ fn physics_compute(name: &str) -> PyResult<Option<Entity>> {
         return Ok(None);
     };
     let entity = created.map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+    compute_keep_defaults(entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
     PHYSICS_COMPUTES
         .lock()
         .unwrap()
@@ -284,6 +285,31 @@ fn operand_names(verb: &str) -> &'static [&'static str] {
     } else {
         &[]
     }
+}
+
+fn scatter_kind(name: &str) -> Option<ScatterKind> {
+    if name.eq_ignore_ascii_case(c::SCATTER_SURFACE) {
+        Some(ScatterKind::Surface)
+    } else if name.eq_ignore_ascii_case(c::SCATTER_VOLUME) {
+        Some(ScatterKind::Volume)
+    } else {
+        None
+    }
+}
+
+/// Removes `geometry=` from `kwargs`.
+fn take_geometry<'py>(
+    verb: &str,
+    kwargs: &Bound<'py, PyDict>,
+) -> PyResult<Option<Bound<'py, Geometry>>> {
+    let Some(value) = kwargs.get_item("geometry")? else {
+        return Ok(None);
+    };
+    kwargs.del_item("geometry")?;
+    value
+        .cast_into::<Geometry>()
+        .map(Some)
+        .map_err(|_| PyTypeError::new_err(format!("{verb}: `geometry` must be a Geometry")))
 }
 
 fn with_operands<'py>(
@@ -647,13 +673,61 @@ impl Particles {
         })
     }
 
+    fn emit_kernel(
+        &self,
+        n: u32,
+        kernel: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        fn rt(e: impl std::fmt::Display) -> PyErr {
+            PyRuntimeError::new_err(format!("{e}"))
+        }
+
+        if let Ok(compute) = kernel.extract::<PyRef<Compute>>() {
+            compute.set(kwargs)?;
+            return particles_emit_gpu(self.entity, n, compute.entity).map_err(rt);
+        }
+        let name: String = kernel.extract().map_err(|_| {
+            PyTypeError::new_err(
+                "emit(): the second argument must be SCATTER_SURFACE, SCATTER_VOLUME or a Compute; \
+                 pass attribute values by name, as in position=...",
+            )
+        })?;
+        let kind = scatter_kind(&name).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "emit({name}): only SCATTER_SURFACE, SCATTER_VOLUME or a Compute can make particles; \
+                 use apply() to change existing ones"
+            ))
+        })?;
+        let params = match kwargs {
+            Some(kwargs) => kwargs.copy()?,
+            None => PyDict::new(kernel.py()),
+        };
+        let geometry = take_geometry(&format!("emit({name})"), &params)?
+            .ok_or_else(|| PyTypeError::new_err(format!("emit({name}): missing `geometry=`")))?;
+        let compute = particles_scatter_kernel(geometry.borrow().entity, kind).map_err(rt)?;
+        compute_reset(compute).map_err(rt)?;
+        crate::compute::set_compute_kwargs(compute, &params)?;
+        particles_emit_gpu(self.entity, n, compute).map_err(rt)
+    }
+
     fn apply_named(&self, name: &str, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
         fn rt(e: impl std::fmt::Display) -> PyErr {
             PyRuntimeError::new_err(format!("{e}"))
         }
 
         if let Some(entity) = physics_compute(name)? {
+            compute_reset(entity).map_err(rt)?;
             if let Some(kwargs) = kwargs {
+                if name.eq_ignore_ascii_case(c::BOUNDS_BOX)
+                    && let Some(geometry) = take_geometry("apply(bounds_box)", kwargs)?
+                {
+                    let (min, max) = geometry_bounds(geometry.borrow().entity).map_err(rt)?;
+                    compute_set(entity, "aabb_min", shader_value::ShaderValue::Float3(min))
+                        .map_err(rt)?;
+                    compute_set(entity, "aabb_max", shader_value::ShaderValue::Float3(max))
+                        .map_err(rt)?;
+                }
                 crate::compute::set_compute_kwargs(entity, kwargs)?;
             }
             return particles_apply(self.entity, entity).map_err(rt);
@@ -877,6 +951,11 @@ impl Particles {
                 ),
             }
             .map_err(rt)
+        } else if scatter_kind(name).is_some() {
+            Err(PyValueError::new_err(format!(
+                "apply({name}): this makes new particles; use emit(n, {}, geometry=...)",
+                name.to_ascii_uppercase()
+            )))
         } else {
             Err(PyValueError::new_err(format!(
                 "apply(): unknown operation {name:?}"
@@ -986,8 +1065,17 @@ impl Particles {
         self.apply_named(&name, kwargs.as_ref())
     }
 
-    #[pyo3(signature = (n, **kwargs))]
-    pub fn emit(&self, n: u32, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    /// Makes `n` new particles from attribute values, a scatter constant or a compute.
+    #[pyo3(signature = (n, kernel=None, /, **kwargs))]
+    pub fn emit(
+        &self,
+        n: u32,
+        kernel: Option<&Bound<'_, PyAny>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        if let Some(kernel) = kernel {
+            return self.emit_kernel(n, kernel, kwargs);
+        }
         let Some(kwargs) = kwargs else {
             return particles_emit(self.entity, n, vec![])
                 .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
@@ -1015,97 +1103,9 @@ impl Particles {
         particles_emit(self.entity, n, data).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
     }
 
-    pub fn emit_gpu(&self, n: u32, compute: &Compute) -> PyResult<()> {
-        particles_emit_gpu(self.entity, n, compute.entity)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
-    }
-
     pub fn compact(&self, flags: &Bound<'_, PyAny>, out: &Buffer) -> PyResult<u32> {
         let (flag_buf, _) = self.resolve_operand(flags)?;
         compact_indices(flag_buf, out.entity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
-    }
-
-    #[staticmethod]
-    pub fn noise() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_noise().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn transform() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_transform().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn attract() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_attract().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn drag() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_drag().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn vortex() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_vortex().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn force() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_force().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn integrate() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_integrate().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn age() -> PyResult<Compute> {
-        let entity = particles_kernel_age().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn bounds_sphere() -> PyResult<Compute> {
-        let entity = particles_kernel_bounds_sphere()
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn bounds_box() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_bounds_box().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn bounds_geometry(geometry: &Geometry) -> PyResult<Compute> {
-        let entity = particles_kernel_bounds_geometry(geometry.entity)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn impulse() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_impulse().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
     }
 
     pub fn create_grid(&self, min: [f32; 3], cell_size: f32, dims: [u32; 3]) -> PyResult<Grid> {
@@ -1119,34 +1119,6 @@ impl Particles {
         let entity =
             grid_create(params, capacity).map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
         Ok(Grid { entity })
-    }
-
-    #[staticmethod]
-    pub fn orient() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_orient().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn field() -> PyResult<Compute> {
-        let entity =
-            particles_kernel_field().map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity))
-    }
-
-    #[staticmethod]
-    pub fn scatter_surface(geometry: Bound<'_, Geometry>) -> PyResult<Compute> {
-        let entity = particles_scatter_create(geometry.borrow().entity)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity).reading(geometry.unbind()))
-    }
-
-    #[staticmethod]
-    pub fn scatter_volume(geometry: Bound<'_, Geometry>) -> PyResult<Compute> {
-        let entity = particles_scatter_volume_create(geometry.borrow().entity)
-            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
-        Ok(Compute::from_entity(entity).reading(geometry.unbind()))
     }
 }
 
