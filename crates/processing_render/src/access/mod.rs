@@ -1,10 +1,13 @@
 mod bindings;
+mod changes;
 mod identity;
 mod plan;
 mod queued;
 mod recorded;
 
 pub use bindings::{Bound, MaterialShader, ShaderBindings};
+pub(crate) use changes::wrote;
+pub use changes::{Writes, changes};
 pub use identity::{AssetOwners, Dependency, ResourceId, carried, uses};
 pub(crate) use identity::{disown_buffer, disown_image, own_buffer, own_image};
 pub use plan::{

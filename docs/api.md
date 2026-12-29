@@ -198,6 +198,29 @@ A buffer of raw bytes is bound as it is, and the shader's declaration decides ho
 bound from a geometry is raw and tightly packed, so a shader declares a geometry's positions as `array<f32>` and reads
 three floats per vertex.
 
+### Lazy functions
+
+In Python, `@lazy` marks a function that runs only when something it uses has changed. Otherwise the call returns the last
+result. Use it for base textures, geometry and other slow steps that change now and then.
+
+```python
+@lazy
+def softened(source, radius):
+    g = create_graphics(width, height)
+    g.begin_draw()
+    g.image(source, 0, 0)
+    g.filter(BLUR, radius)
+    g.end_draw()
+    return g
+```
+
+- The function uses its arguments and the globals it reads, including through the sketch's own functions.
+- An image, `Graphics`, buffer, geometry, material or particle system has changed once it has been written to.
+- Changing the result afterwards doesn't run the function again.
+- `random()` doesn't make the function run again. Reading the clock, a webcam or a video makes it run every time.
+- If it uses something that can't be compared, it runs every time and warns once.
+- It can't draw on the window. Draw into a `Graphics` and return it.
+
 ### DMX
 
 Import `ArtNet` or `Sacn` from `processing_py.dmx`. Each output holds one universe.

@@ -245,6 +245,7 @@ impl CustomMaterial {
 }
 
 #[derive(Component)]
+#[require(crate::access::Writes)]
 pub struct Shader {
     pub module: naga::Module,
     pub shader_handle: Handle<ShaderAsset>,
@@ -687,7 +688,7 @@ fn has_stage(module: &naga::Module, stage: naga::ShaderStage) -> bool {
 fn reload_shaders(
     mut events: MessageReader<AssetEvent<ShaderAsset>>,
     mut files: ResMut<ShaderFiles>,
-    mut programs: Query<&mut Shader>,
+    mut programs: Query<(&mut Shader, &mut crate::access::Writes)>,
     mut shaders: ResMut<Assets<ShaderAsset>>,
     mut materials: ResMut<Assets<CustomMaterial>>,
     mut handles: Query<&mut MaterialHandle>,
@@ -725,12 +726,13 @@ fn reload_shaders(
             let compiled = new.shader_handle.id();
             let old = std::mem::replace(&mut entry.compiled, compiled);
 
-            for mut program in &mut programs {
+            for (mut program, mut writes) in &mut programs {
                 if program.shader_handle.id() == old {
                     program.module = module.clone();
                     program.shader_handle = new.shader_handle.clone();
                     program.material_handle = new.material_handle.clone();
                     program.vertex_inputs = new.vertex_inputs;
+                    writes.0 += 1;
                 }
             }
 

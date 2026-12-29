@@ -22,6 +22,7 @@ if _color is not None:
 import importlib as _importlib
 math = _importlib.import_module(f"{__name__}.math")  # noqa: E402
 from .math import *  # noqa: E402,F401,F403
+from ._lazy import lazy  # noqa: E402,F401
 from ._shaders import shader_workspace  # noqa: E402,F401
 
 # global var handling. for wildcard import of our module, we copy into globals, otherwise
@@ -121,6 +122,7 @@ __all__ = sorted(
     {n for n in dir(_native) if not n.startswith("_")}
     | {n for n in dir(math) if not n.startswith("_")}
     | _builtins.set(_DYNAMIC)
+    | {"lazy"}
 )
 
 del _sys, _importlib

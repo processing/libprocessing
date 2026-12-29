@@ -5,6 +5,7 @@ use super::{
     Dependency, QueuedAccess, ResourceId, close_dependencies, close_writers,
     identity::{identity, members, uses},
     recorded::{dependencies_changed, recorded},
+    wrote,
 };
 use crate::geometry::Geometry;
 
@@ -129,7 +130,19 @@ fn decide(conflicts: Conflicts, orderable: bool) -> Plan {
 }
 
 pub fn plan(app: &mut App, set: &AccessSet, orderable: bool) -> Result<Plan> {
-    Ok(decide(check(app, set)?, orderable))
+    let conflicts = check(app, set)?;
+    count_writes(app.world_mut(), set);
+    Ok(decide(conflicts, orderable))
+}
+
+fn count_writes(world: &mut World, set: &AccessSet) {
+    for dep in set.iter() {
+        if let Some(entity) = dep.entity
+            && dep.writes
+        {
+            wrote(world, entity);
+        }
+    }
 }
 
 pub fn write(app: &mut App, entity: Entity, orderable: bool) -> Result<Plan> {
@@ -193,6 +206,7 @@ pub fn dispatch(app: &mut App, shader: Entity) -> Result<(Plan, AccessSet)> {
     let set = AccessSet::using(app.world(), shader);
     close_dependencies(app, &set)?;
     crate::graphics::publish_read(app, None, &set)?;
+    count_writes(app.world_mut(), &set);
     let world = app.world();
     if binds_queued_graphics(world, &set) {
         return Ok((Plan::Pump, set));
@@ -218,12 +232,14 @@ pub fn structural(app: &mut App, entity: Entity) -> Result<()> {
     if write(app, entity, false)? != Plan::Now {
         crate::graphics::pump(app);
     }
+    wrote(app.world_mut(), entity);
     dependencies_changed(app.world_mut());
     Ok(())
 }
 
 /// Closes recorded draws that read the transform of `entity`.
 pub fn moved(app: &mut App, entity: Entity) -> Result<()> {
+    wrote(app.world_mut(), entity);
     if app
         .world()
         .get::<crate::graphics::Graphics>(entity)

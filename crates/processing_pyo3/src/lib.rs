@@ -1675,6 +1675,19 @@ pub mod processing_py {
         Ok(())
     }
 
+    /// The write counts of the object with this id and everything it reads from.
+    #[pyfunction]
+    fn _changes(id: u64) -> PyResult<Vec<(u64, u64)>> {
+        let entity = bevy::prelude::Entity::try_from_bits(id).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!("{id} is not an object id"))
+        })?;
+        Ok(processing_render::changes(entity)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?
+            .into_iter()
+            .map(|(entity, count)| (entity.to_bits(), count))
+            .collect())
+    }
+
     /// The built-in WESL packages as `{package: {relative path: source}}`.
     #[pyfunction]
     fn _shader_packages(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {

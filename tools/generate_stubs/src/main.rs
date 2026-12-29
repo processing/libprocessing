@@ -196,6 +196,12 @@ fn main() {
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
+        let mut content = content.clone();
+        if filename == Path::new("__init__.pyi") {
+            assert!(content.contains("__all__ = ["));
+            content = content.replacen("__all__ = [", "__all__ = [\"lazy\", ", 1);
+            content.push_str("\nfrom ._lazy import lazy as lazy\n");
+        }
         fs::write(&out_path, content).unwrap();
         eprintln!("Wrote: {}", out_path.display());
     }
