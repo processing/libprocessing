@@ -668,6 +668,43 @@ fn pump_pipeline(
     }
 }
 
+/// The parameter values `reset` restores.
+#[derive(Component)]
+pub(crate) struct Defaults(DynamicShader);
+
+pub(crate) fn keep_defaults(
+    In(entity): In<Entity>,
+    mut commands: Commands,
+    computes: Query<&Compute>,
+) -> ProcessingResult<()> {
+    let compute = computes
+        .get(entity)
+        .map_err(|_| ProcessingError::ComputeNotFound)?;
+    commands
+        .entity(entity)
+        .insert(Defaults(compute.shader.clone()));
+    Ok(())
+}
+
+/// Restores the values kept as defaults; bound buffers and images stay as they are.
+pub(crate) fn reset(
+    In(entity): In<Entity>,
+    mut computes: Query<(&mut Compute, &Defaults)>,
+) -> ProcessingResult<()> {
+    let (mut compute, Defaults(defaults)) = computes
+        .get_mut(entity)
+        .map_err(|_| ProcessingError::ComputeNotFound)?;
+    for i in 0..defaults.field_len() {
+        if let Some(name) = defaults.name_at(i)
+            && let Some(value) = defaults.field_at(i)
+            && let Some(field) = compute.shader.field_mut(name)
+        {
+            field.apply(value);
+        }
+    }
+    Ok(())
+}
+
 pub fn create_compute(app: &mut App, shader_entity: Entity) -> ProcessingResult<Entity> {
     let (module, shader_handle) = {
         let program = app

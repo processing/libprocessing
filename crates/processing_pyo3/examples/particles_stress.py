@@ -9,11 +9,10 @@ cube = None
 red_light = None
 green_light = None
 blue_light = None
-spin = None
 
 
 def setup():
-    global p, cube, spin, red_light, green_light, blue_light
+    global p, cube, red_light, green_light, blue_light
 
     size(900, 700)
     mode_3d()
@@ -27,24 +26,20 @@ def setup():
     green_light = create_directional_light((0.0, 1.0, 0.0), 0.3, position=Vec3(0.0, -1.0, 0.0), look_at=Vec3.ZERO)
     blue_light = create_directional_light((0.0, 0.0, 1.0), 0.3, position=Vec3.Z, look_at=Vec3.ZERO)
 
-    p = create_particles(
-        Geometry.grid(GRID, GRID, GRID, SPACING),
-        attributes=[Attribute.position(), Attribute.uv(), Attribute.color()],
-    )
+    p = create_particles(Geometry.grid(GRID, GRID, GRID, SPACING))
 
-    p.apply(Particles.noise(), scale=1.0 / SPACING, strength=SPACING * 0.6)
+    p.apply(NOISE, scale=1.0 / SPACING, strength=SPACING * 0.6)
 
-    color_buf = p.buffer("color")
+    color_buf = p.buffer(COLOR)
     color_buf.write([
         [c.r, c.g, c.b, 1.0]
-        for uv in p.buffer("uv").read()
+        for uv in p.buffer(UV).read()
         for c in [hsva(uv[0] * 360.0, 0.85, 1.0)]
     ])
 
     fill(color_buf)
     roughness(0.4)
     cube = Geometry.box(0.35, 0.35, 0.35)
-    spin = Particles.transform()
 
 
 def draw():
@@ -54,6 +49,6 @@ def draw():
     light(green_light)
     light(blue_light)
     particles(p, cube)
-    p.apply(spin, rotation_axis=Vec3.Y, rotation_angle=SPIN_PER_FRAME)
+    p.apply(TRANSFORM, rotation_axis=Vec3.Y, rotation_angle=SPIN_PER_FRAME)
 
 run()

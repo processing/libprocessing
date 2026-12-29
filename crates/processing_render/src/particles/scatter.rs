@@ -5,11 +5,103 @@ use processing_core::app_mut;
 use processing_core::error::{self, ProcessingError, Result};
 
 use crate::geometry::Geometry;
-use crate::particles::kernels::set_requires;
+use crate::particles::kernels::{extract_geometry_aabb, set_requires};
 use crate::shader_value::ShaderValue;
 use crate::{
-    buffer_create_with_data, compute_create, compute_set, geometry_attribute_position, shader_load,
+    buffer_create_with_data, compute_create, compute_destroy, compute_keep_defaults, compute_set,
+    geometry_attribute_position, shader_load,
 };
+
+/// Where a scatter kernel places particles on its source geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScatterKind {
+    Surface,
+    Volume,
+}
+
+/// Write counts a value was computed from, and the value.
+type Prepared<T> = Option<(Vec<(Entity, u64)>, T)>;
+
+/// What particle kernels have computed from a geometry's vertices.
+#[derive(Component, Default)]
+struct ParticleSource {
+    surface: Prepared<Entity>,
+    volume: Prepared<Entity>,
+    bounds: Prepared<([f32; 3], [f32; 3])>,
+}
+
+fn with_source<T>(geometry: Entity, f: impl FnOnce(&mut ParticleSource) -> T) -> error::Result<T> {
+    app_mut(|app| {
+        let mut entity = app
+            .world_mut()
+            .get_entity_mut(geometry)
+            .map_err(|_| ProcessingError::GeometryNotFound)?;
+        if !entity.contains::<Geometry>() {
+            return Err(ProcessingError::GeometryNotFound);
+        }
+        Ok(f(&mut entity
+            .entry::<ParticleSource>()
+            .or_default()
+            .into_mut()))
+    })
+}
+
+/// The scatter kernel of a geometry, prepared again after the geometry changes and destroyed with it.
+pub fn particles_scatter_kernel(geometry: Entity, kind: ScatterKind) -> error::Result<Entity> {
+    fn slot(source: &mut ParticleSource, kind: ScatterKind) -> &mut Prepared<Entity> {
+        match kind {
+            ScatterKind::Surface => &mut source.surface,
+            ScatterKind::Volume => &mut source.volume,
+        }
+    }
+
+    let changes = crate::changes(geometry)?;
+    let prepared = with_source(geometry, |source| slot(source, kind).clone())?;
+    if let Some((at, kernel)) = &prepared
+        && *at == changes
+    {
+        return Ok(*kernel);
+    }
+
+    let kernel = match kind {
+        ScatterKind::Surface => particles_scatter_create(geometry)?,
+        ScatterKind::Volume => particles_scatter_volume_create(geometry)?,
+    };
+    compute_keep_defaults(kernel)?;
+    own(geometry, &[kernel])?;
+    with_source(geometry, |source| {
+        *slot(source, kind) = Some((changes, kernel))
+    })?;
+    if let Some((_, old)) = prepared {
+        compute_destroy(old)?;
+    }
+    Ok(kernel)
+}
+
+/// The smallest and largest corners of a geometry's bounding box.
+pub fn geometry_bounds(geometry: Entity) -> error::Result<([f32; 3], [f32; 3])> {
+    let changes = crate::changes(geometry)?;
+    let prepared = with_source(geometry, |source| source.bounds.clone())?;
+    if let Some((at, bounds)) = prepared
+        && at == changes
+    {
+        return Ok(bounds);
+    }
+    let bounds = app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(extract_geometry_aabb, geometry)
+            .unwrap()
+    })?;
+    with_source(geometry, |source| source.bounds = Some((changes, bounds)))?;
+    Ok(bounds)
+}
+
+fn own(owner: Entity, owned: &[Entity]) -> error::Result<()> {
+    app_mut(|app| {
+        app.world_mut().entity_mut(owner).add_children(owned);
+        Ok(())
+    })
+}
 
 pub fn particles_scatter_create(source_geometry: Entity) -> error::Result<Entity> {
     let (cdf_bytes, indices_bytes, uv_bytes, face_count) = app_mut(|app| {
@@ -38,6 +130,7 @@ pub fn particles_scatter_create(source_geometry: Entity) -> error::Result<Entity
     compute_set(scatter, "source_uv", ShaderValue::Buffer(uv_buf))?;
     compute_set(scatter, "face_count", ShaderValue::UInt(face_count))?;
     compute_set(scatter, "seed", ShaderValue::UInt(0xc0ffeeu32))?;
+    own(scatter, &[cdf_buf, idx_buf, uv_buf])?;
 
     Ok(scatter)
 }
@@ -74,13 +167,28 @@ pub fn particles_scatter_volume_create(source_geometry: Entity) -> error::Result
     compute_set(scatter, "face_count", ShaderValue::UInt(face_count))?;
     compute_set(scatter, "max_attempts", ShaderValue::UInt(32))?;
     compute_set(scatter, "seed", ShaderValue::UInt(0xc0ffeeu32))?;
+    own(scatter, &[idx_buf])?;
 
     Ok(scatter)
 }
 
-fn extract_scatter_geometry(mesh: &mut Mesh) -> Result<(Vec<[f32; 3]>, Vec<u32>)> {
-    mesh.deinterleave();
+/// Gives each vertex attribute its own GPU buffer, which the kernels bind.
+fn separate_attributes(meshes: &mut Assets<Mesh>, handle: &Handle<Mesh>) -> Result<()> {
+    let mesh = meshes
+        .get(handle)
+        .ok_or(ProcessingError::GeometryNotFound)?;
+    // `get_mut` uploads the mesh again, which would undo what a kernel wrote to it
+    if mesh.binding_count() < mesh.attributes().count() {
+        meshes
+            .get_mut(handle)
+            .ok_or(ProcessingError::GeometryNotFound)?
+            .into_inner()
+            .deinterleave();
+    }
+    Ok(())
+}
 
+fn extract_scatter_geometry(mesh: &Mesh) -> Result<(Vec<[f32; 3]>, Vec<u32>)> {
     let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
         Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
         _ => {
@@ -127,10 +235,10 @@ pub fn prepare_scatter_source(
     let geom = geometries
         .get(geom_entity)
         .map_err(|_| ProcessingError::GeometryNotFound)?;
+    separate_attributes(&mut meshes, &geom.handle)?;
     let mesh = meshes
-        .get_mut(&geom.handle)
-        .ok_or(ProcessingError::GeometryNotFound)?
-        .into_inner();
+        .get(&geom.handle)
+        .ok_or(ProcessingError::GeometryNotFound)?;
 
     let (positions, dense_indices) = extract_scatter_geometry(mesh)?;
     let face_count = (dense_indices.len() / 3) as u32;
@@ -177,10 +285,10 @@ pub fn prepare_scatter_volume_source(
     let geom = geometries
         .get(geom_entity)
         .map_err(|_| ProcessingError::GeometryNotFound)?;
+    separate_attributes(&mut meshes, &geom.handle)?;
     let mesh = meshes
-        .get_mut(&geom.handle)
-        .ok_or(ProcessingError::GeometryNotFound)?
-        .into_inner();
+        .get(&geom.handle)
+        .ok_or(ProcessingError::GeometryNotFound)?;
 
     let (positions, dense_indices) = extract_scatter_geometry(mesh)?;
     let face_count = (dense_indices.len() / 3) as u32;

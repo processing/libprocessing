@@ -30,7 +30,7 @@ def setup():
     window_title(f"Particle surface — {N:,}-vertex Mobius strip")
     mode_3d()
 
-    p = create_particles(N, attributes=[Attribute.position()])
+    p = create_particles(N)
 
 
 def draw():
@@ -42,7 +42,7 @@ def draw():
         left, right = band(seg, phase)
         positions.append(left)
         positions.append(right)
-    p.buffer("position").write(positions)
+    p.buffer(POSITION).write(positions)
 
     t = elapsed_time * 0.15
     r = R * 3.0

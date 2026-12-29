@@ -564,17 +564,12 @@ pub fn index_count(
 pub fn destroy(
     In(entity): In<Entity>,
     mut commands: Commands,
-    geometries: Query<&Geometry>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    geometries: Query<(), With<Geometry>>,
 ) -> Result<()> {
-    let geometry = geometries
+    geometries
         .get(entity)
         .map_err(|_| ProcessingError::GeometryNotFound)?;
 
-    meshes.remove(&geometry.handle);
-    if let Some(strokes) = &geometry.strokes {
-        meshes.remove(&strokes.mesh);
-    }
     commands.entity(entity).despawn();
     Ok(())
 }
@@ -751,6 +746,34 @@ pub(crate) fn vertex_normals(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_destroyed_geometry_keeps_its_mesh_until_the_last_user_is_gone() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>();
+        let used = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::default());
+        let id = used.id();
+        let world = app.world_mut();
+        let layout = world.spawn_empty().id();
+        let geometry = world.spawn(Geometry::new(used.clone(), layout)).id();
+        let alive = |app: &App| app.world().resource::<Assets<Mesh>>().contains(id);
+
+        app.world_mut()
+            .run_system_cached_with(destroy, geometry)
+            .unwrap()
+            .unwrap();
+        app.update();
+        assert!(alive(&app));
+
+        drop(used);
+        app.update();
+        app.update();
+        assert!(!alive(&app));
+    }
 
     #[test]
     fn quads_index_two_triangles_per_four_vertices() {

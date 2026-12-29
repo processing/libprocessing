@@ -24,10 +24,7 @@ def setup():
     window_title(f"Plexus — {N:,} particles, dynamic GPU links")
     mode_3d()
 
-    p = create_particles(
-        N,
-        attributes=[Attribute.position(), Attribute.velocity(), Attribute.color()],
-    )
+    p = create_particles(N)
 
     seed(7)
     positions, velocities, colors = [], [], []
@@ -36,9 +33,9 @@ def setup():
         velocities.append([uniform(-1.0, 1.0) * SPEED for _ in range(3)])
         c = hsva(uniform(170.0, 320.0), 0.65, 1.0)
         colors.append([c.r, c.g, c.b, 1.0])
-    p.buffer("position").write(positions)
-    p.buffer("velocity").write(velocities)
-    p.buffer("color").write(colors)
+    p.buffer(POSITION).write(positions)
+    p.buffer(VELOCITY).write(velocities)
+    p.buffer(COLOR).write(colors)
 
     # sized for the worst case: every particle at its cap (2 indices per edge)
     idx = p.index_buffer(N * MAX_LINKS * 2)
@@ -62,7 +59,7 @@ def draw():
     p.apply(INTEGRATE, dt=DT)
     p.apply(BOUNDS_BOX, aabb_min=[-BOX] * 3, aabb_max=[BOX] * 3, mode=BOUNCE, max_speed=SPEED)
 
-    grid.build(p.buffer("position"))
+    grid.build(p.buffer(POSITION))
     p.reset_indices()
     link.set(indices=idx, draw_args=args, link_distance=LINK_DIST, max_links=MAX_LINKS)
     link.set(grid=grid)

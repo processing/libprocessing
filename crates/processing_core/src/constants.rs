@@ -172,6 +172,17 @@ pub const ORIENT: &str = "orient";
 pub const FIELD: &str = "field";
 pub const BOUNDS_SPHERE: &str = "bounds_sphere";
 pub const BOUNDS_BOX: &str = "bounds_box";
+pub const SCATTER_SURFACE: &str = "scatter_surface";
+pub const SCATTER_VOLUME: &str = "scatter_volume";
+
+// Particle attributes; `NORMAL` and `AGE` above name theirs.
+pub const POSITION: &str = "position";
+pub const VELOCITY: &str = "velocity";
+pub const COLOR: &str = "color";
+pub const UV: &str = "uv";
+pub const ROTATION: &str = "rotation";
+pub const SCALE: &str = "scale";
+pub const LIFE: &str = "life";
 
 pub const PI: f32 = std::f32::consts::PI;
 pub const TWO_PI: f32 = std::f32::consts::TAU;

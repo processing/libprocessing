@@ -12,7 +12,7 @@ dot = None
 @lazy
 def swarm(count):
     p = create_particles(count)
-    p.buffer("position").write(
+    p.buffer(POSITION).write(
         [[uniform(-5, 5), uniform(-5, 5), uniform(-5, 5)] for i in range(count)]
     )
     return p

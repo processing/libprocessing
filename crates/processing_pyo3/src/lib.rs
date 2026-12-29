@@ -929,6 +929,24 @@ pub mod processing_py {
     #[pymodule_export]
     const BOUNDS_BOX: &str = c::BOUNDS_BOX;
     #[pymodule_export]
+    const SCATTER_SURFACE: &str = c::SCATTER_SURFACE;
+    #[pymodule_export]
+    const SCATTER_VOLUME: &str = c::SCATTER_VOLUME;
+    #[pymodule_export]
+    const POSITION: &str = c::POSITION;
+    #[pymodule_export]
+    const VELOCITY: &str = c::VELOCITY;
+    #[pymodule_export]
+    const COLOR: &str = c::COLOR;
+    #[pymodule_export]
+    const UV: &str = c::UV;
+    #[pymodule_export]
+    const ROTATION: &str = c::ROTATION;
+    #[pymodule_export]
+    const SCALE: &str = c::SCALE;
+    #[pymodule_export]
+    const LIFE: &str = c::LIFE;
+    #[pymodule_export]
     const CLOSE: bool = c::CLOSE;
     #[pymodule_export]
     const PI: f32 = c::PI;

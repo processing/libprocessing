@@ -191,12 +191,28 @@ type: `array<f32>`, `array<vec2<f32>>`, `array<vec3<f32>>` or `array<vec4<f32>>`
 array. Reads and writes through the API use tightly packed elements, 12 bytes for a `vec3<f32>`, and the library adds
 and removes the spacing. Binding a typed buffer to an array declared with a different element type is an error.
 
-Particle attributes are typed buffers. `position`, `velocity`, `scale` and `normal` are `vec3<f32>`, `rotation` and
+Particle attributes are typed buffers, created the first time a sketch uses them. The built-in names have constants, as
+in `p.buffer(POSITION)`. `position`, `velocity`, `scale` and `normal` are `vec3<f32>`, `rotation` and
 `color` are `vec4<f32>`, and `uv` is `vec2<f32>`.
 
 A buffer of raw bytes is bound as it is, and the shader's declaration decides how its bytes are read. Vertex data
 bound from a geometry is raw and tightly packed, so a shader declares a geometry's positions as `array<f32>` and reads
 three floats per vertex.
+
+### Particle kernels
+
+`emit` makes new particles and `apply` changes the ones that exist. Both take a constant for a built-in kernel or a
+compute for your own, and the kernel's parameters by name. A built-in kernel starts from its default parameters on each
+call.
+
+```python
+p.emit(250, SCATTER_VOLUME, geometry=duck, seed=frame_count)
+p.apply(NOISE, scale=0.25, strength=0.02)
+p.apply(BOUNDS_BOX, geometry=duck)
+```
+
+`SCATTER_SURFACE` and `SCATTER_VOLUME` place particles on or inside a geometry. The library prepares the geometry the
+first time and again after it changes.
 
 ### Lazy functions
 

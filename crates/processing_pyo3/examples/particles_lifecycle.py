@@ -21,17 +21,8 @@ def setup():
     sphere = Geometry.sphere(0.1, 8, 6)
 
     capacity = 800
-    p = create_particles(
-        capacity,
-        attributes=[
-            Attribute.position(),
-            Attribute.color(),
-            Attribute.scale(),
-            Attribute.life(),
-            Attribute.age(),
-        ],
-    )
-    color_buf = p.buffer("color")
+    p = create_particles(capacity)
+    color_buf = p.buffer(COLOR)
     mat = create_material(unlit=True, albedo=color_buf)
     aging = create_compute(load_shader("shaders/particles_lifecycle_aging.wesl"))
 
