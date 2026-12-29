@@ -104,6 +104,27 @@ pub extern "C" fn processing_surface_create(
         .unwrap_or(0)
 }
 
+/// Create a WebGPU surface from an iOS UIView handle.
+///
+/// SAFETY:
+/// - Init has been called.
+/// - window_handle is a valid UIView pointer that outlives the surface.
+/// - This is called from the main thread, the same thread as init.
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+pub extern "C" fn processing_surface_create(
+    window_handle: u64,
+    _display_handle: u64,
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+) -> u64 {
+    error::clear_error();
+    error::check(|| surface_create_ios(window_handle, width, height, scale_factor, false))
+        .map(|e| e.to_bits())
+        .unwrap_or(0)
+}
+
 /// Create a WebGPU surface from a Windows HWND handle.
 ///
 /// SAFETY:

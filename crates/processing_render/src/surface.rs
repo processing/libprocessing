@@ -376,6 +376,33 @@ pub fn create_surface_web(
     )
 }
 
+/// Create a WebGPU surface from an iOS UIView handle.
+///
+/// # Arguments
+/// * `window_handle` - A pointer to a UIView. wgpu renders into its layer when that layer is a
+///   `CAMetalLayer`, and adds a Metal sublayer otherwise.
+#[cfg(target_os = "ios")]
+pub fn create_surface_ios(
+    In((window_handle, width, height, scale_factor, transparent)): In<(u64, u32, u32, f32, bool)>,
+    mut commands: Commands,
+) -> Result<Entity> {
+    use raw_window_handle::{UiKitDisplayHandle, UiKitWindowHandle};
+
+    let Some(ui_view) = NonNull::new(window_handle as *mut std::ffi::c_void) else {
+        return Err(error::ProcessingError::InvalidWindowHandle);
+    };
+
+    spawn_surface(
+        &mut commands,
+        RawWindowHandle::UiKit(UiKitWindowHandle::new(ui_view)),
+        RawDisplayHandle::UiKit(UiKitDisplayHandle::new()),
+        width,
+        height,
+        scale_factor,
+        transparent,
+    )
+}
+
 pub fn prepare_offscreen(
     width: u32,
     height: u32,
