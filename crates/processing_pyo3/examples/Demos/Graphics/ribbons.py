@@ -19,49 +19,58 @@ helix_diam = 10  # Helix diameter.
 ribbon_width = [10, 7, 2]  # Ribbon widths for helix, strand and coil
 ribbon_color = color(0.0, 0.4, 0.6, 1.0)  # Ribbon color
 
-# All the molecular models read from the PDB file (it could contain more than one)
-models = []
-# Translation that centers the models at (0, 0, 0)
-model_shift = None
 
-arcball = None
+class Model:
+    def __init__(self):
+        # All the molecular models read from the PDB file (it could contain more than one)
+        self.models = []
+        # Translation that centers the models at (0, 0, 0)
+        self.model_shift = None
+
+        self.arcball = Arcball(width / 2, height / 2, 600)
+
+        self.spline_side1 = None
+        self.spline_center = None
+        self.spline_side2 = None
+        self.flip_test_v = None
+        self.uspacing = 1
 
 
 def setup():
-    global arcball
     size(1024, 768)
     mode_3d()
 
-    arcball = Arcball(width / 2, height / 2, 600)
-    read_pdb(pdb_file)
+    m = Model()
+    read_pdb(m, pdb_file)
 
     roughness(0.6)
+    return m
 
 
-def draw():
+def draw(m):
     # ambient(80); lights()
     lights()
     background(0.0)
 
     translate(0, 0, 200)
-    arcball.run()
+    m.arcball.run()
 
-    translate(model_shift.x, model_shift.y, model_shift.z)
+    translate(m.model_shift.x, m.model_shift.y, m.model_shift.z)
     if render_mode == 0:
         # Lines take the stroke color, multiplied by the vertex colors
         stroke(1.0)
     else:
         no_stroke()
-    for i in range(len(models)):
-        draw_geometry(models[i])
+    for i in range(len(m.models)):
+        draw_geometry(m.models[i])
 
 
-def mouse_pressed():
-    arcball.mouse_pressed()
+def mouse_pressed(m):
+    m.arcball.mouse_pressed()
 
 
-def mouse_dragged():
-    arcball.mouse_dragged()
+def mouse_dragged(m):
+    m.arcball.mouse_dragged()
 
 
 # Ariel and V3ga's arcball class with a couple tiny mods by Robert Hodgin
@@ -136,6 +145,9 @@ class Quat:
         self.x = x
         self.y = y
         self.z = z
+
+    def copy(self):
+        return Quat(self.w, self.x, self.y, self.z)
 
     def reset(self):
         self.w = 1.0
@@ -413,12 +425,6 @@ class BSpline(Spline):
 
 # ---------------------------------------------------------------- Geometry
 
-spline_side1 = None
-spline_center = None
-spline_side2 = None
-flip_test_v = None
-uspacing = 1
-
 HELIX = 0
 STRAND = 1
 COIL = 2
@@ -426,8 +432,7 @@ LHANDED = -1
 RHANDED = 1
 
 
-def create_ribbon_model(residues, trj):
-    global uspacing, flip_test_v, spline_side1, spline_center, spline_side2
+def create_ribbon_model(m, residues, trj):
 
     # For line ribbons
     vertices0 = []
@@ -439,18 +444,18 @@ def create_ribbon_model(residues, trj):
     normals = []
 
     if ribbon_detail == 1:
-        uspacing = 10
+        m.uspacing = 10
     elif ribbon_detail == 2:
-        uspacing = 5
+        m.uspacing = 5
     elif ribbon_detail == 3:
-        uspacing = 2
+        m.uspacing = 2
     else:
-        uspacing = 1
+        m.uspacing = 1
 
-    flip_test_v = Vec3()
-    spline_side1 = BSpline(False)
-    spline_center = BSpline(False)
-    spline_side2 = BSpline(False)
+    m.flip_test_v = Vec3()
+    m.spline_side1 = BSpline(False)
+    m.spline_center = BSpline(False)
+    m.spline_side2 = BSpline(False)
 
     ss = [0] * len(residues)
     handness = [0] * len(residues)
@@ -458,14 +463,14 @@ def create_ribbon_model(residues, trj):
     calculate_sec_str(residues, ss, handness)
 
     for i in range(len(residues)):
-        construct_control_points(residues, i, ss[i], handness[i])
+        construct_control_points(m, residues, i, ss[i], handness[i])
 
         if render_mode == 0:
-            generate_spline(0, vertices0)
-            generate_spline(1, vertices1)
-            generate_spline(2, vertices2)
+            generate_spline(m, 0, vertices0)
+            generate_spline(m, 1, vertices1)
+            generate_spline(m, 2, vertices2)
         else:
-            generate_flat_ribbon(vertices, normals)
+            generate_flat_ribbon(m, vertices, normals)
 
     if render_mode == 0:
         # Three polylines, one geometry each
@@ -610,32 +615,32 @@ def calculate_torsional_angle(at0, at1, at2, at3):
     return a
 
 
-def generate_spline(n, vertices):
+def generate_spline(m, n, vertices):
     v1 = Vec3()
 
     if n == 0:
-        spline_side1.feval(0, v1)
+        m.spline_side1.feval(0, v1)
     elif n == 1:
-        spline_center.feval(0, v1)
+        m.spline_center.feval(0, v1)
     else:
-        spline_side2.feval(0, v1)
+        m.spline_side2.feval(0, v1)
     vertices.append(Vec3(v1.x, v1.y, v1.z))
 
     for ui in range(1, 11):
-        if ui % uspacing == 0:
+        if ui % m.uspacing == 0:
             u = 0.1 * ui
 
             if n == 0:
-                spline_side1.feval(u, v1)
+                m.spline_side1.feval(u, v1)
             elif n == 1:
-                spline_center.feval(u, v1)
+                m.spline_center.feval(u, v1)
             else:
-                spline_side2.feval(u, v1)
+                m.spline_side2.feval(u, v1)
 
             vertices.append(Vec3(v1.x, v1.y, v1.z))
 
 
-def generate_flat_ribbon(vertices, normals):
+def generate_flat_ribbon(m, vertices, normals):
     cent_point0 = Vec3()
     cent_point1 = Vec3()
     sid1_point0 = Vec3()
@@ -646,12 +651,12 @@ def generate_flat_ribbon(vertices, normals):
     normal0 = Vec3()
 
     # The initial geometry is generated.
-    spline_side1.feval(0, sid1_point1)
-    spline_center.feval(0, cent_point1)
-    spline_side2.feval(0, sid2_point1)
+    m.spline_side1.feval(0, sid1_point1)
+    m.spline_center.feval(0, cent_point1)
+    m.spline_side2.feval(0, sid2_point1)
 
     # The tangents at the three previous points are the same.
-    spline_side2.deval(0, tangent)
+    m.spline_side2.deval(0, tangent)
 
     # Vector transversal to the ribbon.
     transversal = sid1_point1 - sid2_point1
@@ -661,7 +666,7 @@ def generate_flat_ribbon(vertices, normals):
     normal1 = normal1.normalized()
 
     for ui in range(1, 11):
-        if ui % uspacing == 0:
+        if ui % m.uspacing == 0:
             u = 0.1 * ui
 
             # The geometry of the previous iteration is saved.
@@ -671,12 +676,12 @@ def generate_flat_ribbon(vertices, normals):
             normal0 = normal1.copy()
 
             # The new geometry is generated.
-            spline_side1.feval(u, sid1_point1)
-            spline_center.feval(u, cent_point1)
-            spline_side2.feval(u, sid2_point1)
+            m.spline_side1.feval(u, sid1_point1)
+            m.spline_center.feval(u, cent_point1)
+            m.spline_side2.feval(u, sid2_point1)
 
             # The tangents at the three previous points are the same.
-            spline_side2.deval(u, tangent)
+            m.spline_side2.deval(u, tangent)
             # Vector transversal to the ribbon.
             transversal = sid1_point1 - sid2_point1
             # The normal is calculated.
@@ -731,15 +736,14 @@ def generate_flat_ribbon(vertices, normals):
 # Published in: J.Mol.Graphics 4, pp. 121-122 (1986)
 
 # Shifts the control points one place to the left.
-def shift_control_points():
-    spline_side1.shift_bspline_c_points()
-    spline_center.shift_bspline_c_points()
-    spline_side2.shift_bspline_c_points()
+def shift_control_points(m):
+    m.spline_side1.shift_bspline_c_points()
+    m.spline_center.shift_bspline_c_points()
+    m.spline_side2.shift_bspline_c_points()
 
 
 # Adds a new control point to the arrays CPCenter, CPRight and CPLeft
-def add_control_points(ca0, ox0, ca1, ss, handness):
-    global flip_test_v
+def add_control_points(m, ca0, ox0, ca1, ss, handness):
     a = ca1 - ca0
     b = ox0 - ca0
 
@@ -755,95 +759,94 @@ def add_control_points(ca0, ox0, ca1, ss, handness):
     d = d.normalized()
 
     # Flipping test (to avoid self crossing in the strands).
-    if ss != HELIX and 90.0 < degrees(Vec3.angle_between(flip_test_v, d)):
+    if ss != HELIX and 90.0 < degrees(Vec3.angle_between(m.flip_test_v, d)):
         # Flip detected. The plane vector is inverted.
         d *= -1.0
 
     # The central control point is constructed.
     cpt0 = linear_comb(0.5, ca0, 0.5, ca1)
-    spline_center.set_c_point(3, cpt0)
+    m.spline_center.set_c_point(3, cpt0)
 
     if ss == HELIX:
         # When residue i is contained in a helix, the control point is moved away
         # from the helix axis, along the C direction.
         p0 = Vec3()
-        spline_center.get_c_point(3, p0)
+        m.spline_center.get_c_point(3, p0)
         cpt0 = linear_comb(1.0, p0, handness * helix_diam, c)
-        spline_center.set_c_point(3, cpt0)
+        m.spline_center.set_c_point(3, cpt0)
 
     # The control points for the side ribbons are constructed.
     cpt1 = linear_comb(1.0, cpt0, +ribbon_width[ss], d)
-    spline_side1.set_c_point(3, cpt1)
+    m.spline_side1.set_c_point(3, cpt1)
 
     cpt2 = linear_comb(1.0, cpt0, -ribbon_width[ss], d)
-    spline_side2.set_c_point(3, cpt2)
+    m.spline_side2.set_c_point(3, cpt2)
 
     # Saving the plane vector (for the flipping test in the next call).
-    flip_test_v = d.copy()
+    m.flip_test_v = d.copy()
 
 
-def construct_control_points(residues, res, ss, handness):
-    global flip_test_v
+def construct_control_points(m, residues, res, ss, handness):
     p1 = Vec3()
     p2 = Vec3()
     p3 = Vec3()
 
     if res == 0:
         # The control points 2 and 3 are created.
-        flip_test_v = Vec3(0, 0, 0)
+        m.flip_test_v = Vec3(0, 0, 0)
 
         res0 = residues[res]
         res1 = residues[res + 1]
         ca0 = res0["CA"]
         ox0 = res0["O"]
         ca1 = res1["CA"]
-        add_control_points(ca0, ox0, ca1, ss, handness)
-        spline_side1.copy_c_points(3, 2)
-        spline_center.copy_c_points(3, 2)
-        spline_side2.copy_c_points(3, 2)
+        add_control_points(m, ca0, ox0, ca1, ss, handness)
+        m.spline_side1.copy_c_points(3, 2)
+        m.spline_center.copy_c_points(3, 2)
+        m.spline_side2.copy_c_points(3, 2)
 
         res0 = residues[res + 1]
         res1 = residues[res + 2]
         ca0 = res0["CA"]
         ox0 = res0["O"]
         ca1 = res1["CA"]
-        add_control_points(ca0, ox0, ca1, ss, handness)
+        add_control_points(m, ca0, ox0, ca1, ss, handness)
 
         # We still need the two first control points.
         # Moving backwards along the cp_center[2] - cp_center[3] direction.
-        spline_center.get_c_point(2, p2)
-        spline_center.get_c_point(3, p3)
+        m.spline_center.get_c_point(2, p2)
+        m.spline_center.get_c_point(3, p3)
 
         p1 = linear_comb(2.0, p2, -1, p3)
-        spline_center.set_c_point(1, p1)
-        spline_side1.set_c_point(1, linear_comb(1.0, p1, +ribbon_width[ss], flip_test_v))
-        spline_side2.set_c_point(1, linear_comb(1.0, p1, -ribbon_width[ss], flip_test_v))
+        m.spline_center.set_c_point(1, p1)
+        m.spline_side1.set_c_point(1, linear_comb(1.0, p1, +ribbon_width[ss], m.flip_test_v))
+        m.spline_side2.set_c_point(1, linear_comb(1.0, p1, -ribbon_width[ss], m.flip_test_v))
 
         p0 = linear_comb(2.0, p1, -1, p2)
-        spline_center.set_c_point(0, p0)
-        spline_side1.set_c_point(0, linear_comb(1.0, p0, +ribbon_width[ss], flip_test_v))
-        spline_side2.set_c_point(0, linear_comb(1.0, p0, -ribbon_width[ss], flip_test_v))
+        m.spline_center.set_c_point(0, p0)
+        m.spline_side1.set_c_point(0, linear_comb(1.0, p0, +ribbon_width[ss], m.flip_test_v))
+        m.spline_side2.set_c_point(0, linear_comb(1.0, p0, -ribbon_width[ss], m.flip_test_v))
     else:
-        shift_control_points()
+        shift_control_points(m)
         if len(residues) - 1 == res or len(residues) - 2 == res:
             # Moving forward along the cp_center[1] - cp_center[2] direction.
-            spline_center.get_c_point(1, p1)
-            spline_center.get_c_point(2, p2)
+            m.spline_center.get_c_point(1, p1)
+            m.spline_center.get_c_point(2, p2)
 
             p3 = linear_comb(2.0, p2, -1, p1)
-            spline_center.set_c_point(3, p3)
-            spline_side1.set_c_point(3, linear_comb(1.0, p3, +ribbon_width[ss], flip_test_v))
-            spline_side2.set_c_point(3, linear_comb(1.0, p3, -ribbon_width[ss], flip_test_v))
+            m.spline_center.set_c_point(3, p3)
+            m.spline_side1.set_c_point(3, linear_comb(1.0, p3, +ribbon_width[ss], m.flip_test_v))
+            m.spline_side2.set_c_point(3, linear_comb(1.0, p3, -ribbon_width[ss], m.flip_test_v))
         else:
             res0 = residues[res + 1]
             res1 = residues[res + 2]
             ca0 = res0["CA"]
             ox0 = res0["O"]
             ca1 = res1["CA"]
-            add_control_points(ca0, ox0, ca1, ss, handness)
-    spline_side1.update_matrix3()
-    spline_center.update_matrix3()
-    spline_side2.update_matrix3()
+            add_control_points(m, ca0, ox0, ca1, ss, handness)
+    m.spline_side1.update_matrix3()
+    m.spline_center.update_matrix3()
+    m.spline_side2.update_matrix3()
 
 
 def linear_comb(scalar0, vector0, scalar1, vector1):
@@ -853,14 +856,13 @@ def linear_comb(scalar0, vector0, scalar1, vector1):
 # ---------------------------------------------------------------- PDB
 
 
-def read_pdb(filename):
-    global models, model_shift
+def read_pdb(m, filename):
 
     # Data files are read relative to the sketch's folder
     with open(os.path.join(os.path.dirname(__file__), filename)) as f:
         str_lines = f.read().splitlines()
 
-    models = []
+    m.models = []
 
     xmin = ymin = zmin = 10000
     xmax = ymax = zmax = -10000
@@ -916,7 +918,7 @@ def read_pdb(filename):
             if residue is not None:
                 residues.append(residue)
 
-            create_ribbon_model(residues, models)
+            create_ribbon_model(m, residues, m.models)
             rgyr = calculate_gyr_radius(atoms)
 
             res0 = -1
@@ -927,7 +929,7 @@ def read_pdb(filename):
     if residue is not None:
         residues.append(residue)
 
-        create_ribbon_model(residues, models)
+        create_ribbon_model(m, residues, m.models)
         rgyr = calculate_gyr_radius(atoms)
 
         atoms = None
@@ -937,9 +939,9 @@ def read_pdb(filename):
     dx = -0.5 * (xmin + xmax)
     dy = -0.5 * (ymin + ymax)
     dz = -0.5 * (zmin + zmax)
-    model_shift = Vec3(dx, dy, dz)
+    m.model_shift = Vec3(dx, dy, dz)
 
-    print("Loaded PDB file with " + str(len(models)) + " models.")
+    print("Loaded PDB file with " + str(len(m.models)) + " models.")
 
 
 run()

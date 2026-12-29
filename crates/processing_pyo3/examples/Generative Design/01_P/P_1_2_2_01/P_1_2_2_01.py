@@ -43,72 +43,72 @@ SATURATION = "saturation"
 BRIGHTNESS = "brightness"
 GRAYSCALE = "grayscale"
 
-img = None
-colors = []
 
-sort_mode = None
+class Model:
+    def __init__(self):
+        self.img = load_image("data/pic1.jpg")
+        self.colors = []
+
+        self.sort_mode = None
 
 
 def setup():
-    global img
     size(600, 600)
     no_stroke()
     no_cursor()
-    img = load_image("data/pic1.jpg")
+    return Model()
 
 
-def draw():
-    global colors
+def draw(m):
     tile_count = int(width / max(mouse_x, 5))
     rect_size = width / tile_count
 
     # get colors from image
     i = 0
-    colors = [None] * (tile_count * tile_count)
+    m.colors = [None] * (tile_count * tile_count)
     for grid_y in range(tile_count):
         for grid_x in range(tile_count):
             px = int(grid_x * rect_size)
             py = int(grid_y * rect_size)
-            colors[i] = img.get(px, py)
+            m.colors[i] = m.img.get(px, py)
             i += 1
 
     # sort colors
-    if sort_mode != None:
-        colors = sort_colors(colors, sort_mode)
+    if m.sort_mode != None:
+        m.colors = sort_colors(m.colors, m.sort_mode)
 
     # draw grid
     i = 0
     for grid_y in range(tile_count):
         for grid_x in range(tile_count):
-            fill(colors[i])
+            fill(m.colors[i])
             rect(grid_x * rect_size, grid_y * rect_size, rect_size, rect_size)
             i += 1
 
 
-def key_released():
-    global img, sort_mode
+def key_released(m):
     if key == "c" or key == "C":
-        save_ase(colors, timestamp() + ".ase")
+        save_ase(m.colors, timestamp() + ".ase")
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        img = load_image("data/pic1.jpg")
+        m.img = load_image("data/pic1.jpg")
     if key == "2":
-        img = load_image("data/pic2.jpg")
+        m.img = load_image("data/pic2.jpg")
     if key == "3":
-        img = load_image("data/pic3.jpg")
+        m.img = load_image("data/pic3.jpg")
 
     if key == "4":
-        sort_mode = None
+        m.sort_mode = None
     if key == "5":
-        sort_mode = HUE
+        m.sort_mode = HUE
     if key == "6":
-        sort_mode = SATURATION
+        m.sort_mode = SATURATION
     if key == "7":
-        sort_mode = BRIGHTNESS
+        m.sort_mode = BRIGHTNESS
     if key == "8":
-        sort_mode = GRAYSCALE
+        m.sort_mode = GRAYSCALE
 
 
 # luminance of a color

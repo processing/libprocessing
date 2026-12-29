@@ -45,34 +45,34 @@ from processing_py import *
 
 
 class Shape:
-    def __init__(self, pendulum_path_color):
+    def __init__(self, m, pendulum_path_color):
         self.shape_path = []
         self.pendulum_path = []
         self.pendulum_path_color = pendulum_path_color
         self.iterator = 0
-        self.line_length = line_length
+        self.line_length = m.line_length
         self.resolution = resolution
-        self.pendulum = Pendulum(self.line_length, joints)
+        self.pendulum = Pendulum(self.line_length, joints, m.gravity)
 
     def add_pos(self, x, y):
         new_pos = Vec2(x, y)
         self.shape_path.append(new_pos)
 
-    def draw(self):
+    def draw(self, m):
         stroke_weight(0.8)
         stroke(0.0, 0.1)
 
-        if show_path:
+        if m.show_path:
             begin_shape()
             for pos in self.shape_path:
                 vertex(pos.x, pos.y)
             end_shape()
 
-        if show_pendulum_path and len(self.pendulum_path) > 0:
+        if m.show_pendulum_path and len(self.pendulum_path) > 0:
             stroke_weight(1)
             stroke(self.pendulum_path_color)
 
-            if fill_mode:
+            if m.fill_mode:
                 c = self.pendulum_path_color
                 fill(hsva(hue(c), saturation(c), brightness(c), 0.1))
                 for group in self.pendulum_path:
@@ -100,7 +100,7 @@ class Shape:
                 push()
                 translate(offset_pos.x, offset_pos.y)
                 self.pendulum.update(heading)
-                if show_pendulum:
+                if m.show_pendulum:
                     self.pendulum.draw()
                 pop()
 
@@ -112,7 +112,7 @@ class Shape:
 
 
 class Pendulum:
-    def __init__(self, size, hierarchy):
+    def __init__(self, size, hierarchy, gravity):
         self.hierarchy = hierarchy - 1
         self.arm_count = floor(random(1, max_arms + 1))
         self.pendulum_arms = []
@@ -128,7 +128,7 @@ class Pendulum:
         i = 0
         while i < self.arm_count and self.hierarchy > 0:
             arm_size = self.size / (1.5 + random_gaussian() * arm_size_deviation)
-            self.pendulum_arms.append(Pendulum(arm_size, self.hierarchy))
+            self.pendulum_arms.append(Pendulum(arm_size, self.hierarchy, self.gravity))
             i += 1
 
     def update(self, heading):
@@ -176,83 +176,83 @@ class Pendulum:
             pendulum_arm.draw()
             pop()
 
-
-shapes = []
-
-new_shape = None
-
 joints = 5
-line_length = 32
 resolution = 0.04
-gravity = 0.099
 damping = 0.995
 max_arms = 3
 arm_size_deviation = 0.2
 
-show_path = True
-show_pendulum = True
-show_pendulum_path = True
-fill_mode = True
+
+class Model:
+    def __init__(self):
+        self.shapes = []
+
+        self.new_shape = None
+
+        self.line_length = 32
+        self.gravity = 0.099
+
+        self.show_path = True
+        self.show_pendulum = True
+        self.show_pendulum_path = True
+        self.fill_mode = True
 
 
 def setup():
     full_screen()
     no_fill()
     stroke_weight(1)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
 
-    for shape in shapes:
-        shape.draw()
+    for shape in m.shapes:
+        shape.draw(m)
         shape.update()
 
-    if new_shape is not None:
-        new_shape.add_pos(mouse_x, mouse_y)
-        new_shape.draw()
-        new_shape.update()
+    if m.new_shape is not None:
+        m.new_shape.add_pos(mouse_x, mouse_y)
+        m.new_shape.draw(m)
+        m.new_shape.update()
 
 
-def mouse_pressed():
-    global new_shape
-    new_shape = Shape(hsva(random(360), 0.8, 0.6, 0.5))
-    new_shape.add_pos(mouse_x, mouse_y)
+def mouse_pressed(m):
+    m.new_shape = Shape(m, hsva(random(360), 0.8, 0.6, 0.5))
+    m.new_shape.add_pos(mouse_x, mouse_y)
 
 
-def mouse_released():
-    global new_shape
-    shapes.append(new_shape)
-    new_shape = None
+def mouse_released(m):
+    m.shapes.append(m.new_shape)
+    m.new_shape = None
 
 
-def key_pressed():
-    global shapes, new_shape, line_length, gravity
-    global show_path, show_pendulum, show_pendulum_path, fill_mode
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key_code == DELETE or key_code == BACKSPACE:
-        shapes = []
-        new_shape = None
+        m.shapes = []
+        m.new_shape = None
 
     if key_code == UP_ARROW:
-        line_length += 2
+        m.line_length += 2
     if key_code == DOWN_ARROW:
-        line_length -= 2
+        m.line_length -= 2
     if key_code == LEFT_ARROW:
-        gravity -= 0.001
+        m.gravity -= 0.001
     if key_code == RIGHT_ARROW:
-        gravity += 0.001
+        m.gravity += 0.001
 
     if key == "1":
-        show_path = not show_path
+        m.show_path = not m.show_path
     if key == "2":
-        show_pendulum = not show_pendulum
+        m.show_pendulum = not m.show_pendulum
     if key == "3":
-        show_pendulum_path = not show_pendulum_path
+        m.show_pendulum_path = not m.show_pendulum_path
     if key == "4":
-        fill_mode = not fill_mode
+        m.fill_mode = not m.fill_mode
 
 
 def timestamp():

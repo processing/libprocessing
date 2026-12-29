@@ -26,54 +26,52 @@ from datetime import datetime
 
 from processing_py import *
 
-movie = None
-
 # horizontal and vertical grid count
 # take care of the aspect ratio ... here 4:3
 tile_count_x = 12
 tile_count_y = 16
-tile_width = 0
-tile_height = 0
 image_count = tile_count_x * tile_count_y
-current_image = 0
-grid_x = 0
-grid_y = 0
+
+
+class Model:
+    def __init__(self):
+        # specify a path to load a video
+        # or simply put it into the data folder
+        path = "your/path/to/video"
+        self.movie = load_movie(path)  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
+        self.movie.play()  # GAP: Movie.play()
+
+        self.tile_width = width / tile_count_x
+        self.tile_height = height / tile_count_y
+        self.current_image = 0
+        self.grid_x = 0
+        self.grid_y = 0
 
 
 def setup():
-    global movie, tile_width, tile_height
     size(1024, 1024)
     background(0.0)
-
-    # specify a path to load a video
-    # or simply put it into the data folder
-    path = "your/path/to/video"
-    movie = load_movie(path)  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
-    movie.play()  # GAP: Movie.play()
-
-    tile_width = width / tile_count_x
-    tile_height = height / tile_count_y
+    return Model()
 
 
-def draw():
-    global grid_x, grid_y, current_image
-    pos_x = tile_width * grid_x
-    pos_y = tile_height * grid_y
+def draw(m):
+    pos_x = m.tile_width * m.grid_x
+    pos_y = m.tile_height * m.grid_y
 
     # calculate the current time in movieclip
-    movie_pos = remap(current_image, 0, image_count, 0, movie.duration())  # GAP: Movie.duration()
-    movie.jump(movie_pos)  # GAP: Movie.jump(seconds)
-    movie.read()  # GAP: Movie.read()
-    image(movie, pos_x, pos_y, tile_width, tile_height)  # GAP: image() with a Movie source
+    movie_pos = remap(m.current_image, 0, image_count, 0, m.movie.duration())  # GAP: Movie.duration()
+    m.movie.jump(movie_pos)  # GAP: Movie.jump(seconds)
+    m.movie.read()  # GAP: Movie.read()
+    image(m.movie, pos_x, pos_y, m.tile_width, m.tile_height)  # GAP: image() with a Movie source
 
     # new grid position
-    grid_x += 1
-    if grid_x >= tile_count_x:
-        grid_x = 0
-        grid_y += 1
+    m.grid_x += 1
+    if m.grid_x >= tile_count_x:
+        m.grid_x = 0
+        m.grid_y += 1
 
-    current_image += 1
-    if current_image >= image_count:
+    m.current_image += 1
+    if m.current_image >= image_count:
         no_loop()
 
 

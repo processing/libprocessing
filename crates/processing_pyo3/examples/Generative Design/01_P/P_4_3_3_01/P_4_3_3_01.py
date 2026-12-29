@@ -34,36 +34,32 @@ from datetime import datetime
 
 from processing_py import *
 
-video = None
 
-x = 0
-y = 0
-curve_point_x = 0
-curve_point_y = 0
-point_count = 1
-diffusion = 50
+class Model:
+    def __init__(self):
+        self.x = width // 2
+        self.y = height // 2
+        self.point_count = 1
+
+        self.video = create_webcam(width, height, 30)  # GAP: create_webcam() is missing from the shipped build (the engine's "webcam" feature is off)
 
 
 def setup():
-    global x, y, video
     size(640, 480)
     background(1.0)
-    x = width // 2
-    y = height // 2
-    video = create_webcam(width, height, 30)  # GAP: create_webcam() is missing from the shipped build (the engine's "webcam" feature is off)
+    return Model()
 
 
-def draw():
-    global x, y, curve_point_x, curve_point_y, diffusion
+def draw(m):
     no_fill()
 
     for j in range(mouse_x // 50 + 1):
         # get actual web cam image
-        video.load_pixels()  # GAP: Webcam.load_pixels() is missing
+        m.video.load_pixels()  # GAP: Webcam.load_pixels() is missing
 
         # first line
-        pixel_index = (video.width - 1 - x) + y * video.width  # GAP: Webcam.width is missing
-        c = video.pixels[pixel_index]  # GAP: Webcam.pixels is missing
+        pixel_index = (m.video.width - 1 - m.x) + m.y * m.video.width  # GAP: Webcam.width is missing
+        c = m.video.pixels[pixel_index]  # GAP: Webcam.pixels is missing
         # hue_value = hue(c)
         stroke_weight(hue(c) / 50)
         stroke(c)
@@ -71,19 +67,19 @@ def draw():
         diffusion = remap(mouse_y, 0, height, 5, 100)
 
         begin_shape()
-        curve_vertex(x, y)
-        curve_vertex(x, y)
-        for i in range(point_count):
+        curve_vertex(m.x, m.y)
+        curve_vertex(m.x, m.y)
+        for i in range(m.point_count):
             rx = int(random(-diffusion, diffusion))
-            curve_point_x = constrain(x + rx, 0, width - 1)
+            curve_point_x = constrain(m.x + rx, 0, width - 1)
             ry = int(random(-diffusion, diffusion))
-            curve_point_y = constrain(y + ry, 0, height - 1)
+            curve_point_y = constrain(m.y + ry, 0, height - 1)
             curve_vertex(curve_point_x, curve_point_y)
         curve_vertex(curve_point_x, curve_point_y)
         end_shape()
 
-        x = curve_point_x
-        y = curve_point_y
+        m.x = curve_point_x
+        m.y = curve_point_y
 
 
 def key_pressed():
@@ -91,8 +87,7 @@ def key_pressed():
         background(1.0)
 
 
-def key_released():
-    global point_count
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
@@ -102,9 +97,9 @@ def key_released():
         loop()
 
     if key_code == UP_ARROW:
-        point_count = min(point_count + 1, 30)
+        m.point_count = min(m.point_count + 1, 30)
     if key_code == DOWN_ARROW:
-        point_count = max(point_count - 1, 1)
+        m.point_count = max(m.point_count - 1, 1)
 
 
 # timestamp

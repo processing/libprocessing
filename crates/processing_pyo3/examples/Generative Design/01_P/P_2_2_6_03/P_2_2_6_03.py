@@ -47,24 +47,24 @@ from processing_py import *
 
 
 class Shape:
-    def __init__(self, pendulum_path_color):
+    def __init__(self, m, pendulum_path_color):
         self.shape_path = []
         self.pendulum_path = []
         self.pendulum_path_color = pendulum_path_color
         self.iterator = 0
-        self.linelength = linelength
+        self.linelength = m.linelength
         self.resolution = resolution
-        self.pendulum = Pendulum(self.linelength, joints)
+        self.pendulum = Pendulum(self.linelength, m.joints, m.gravity)
 
     def add_pos(self, x, y):
         new_pos = Vec2(x, y)
         self.shape_path.append(new_pos)
 
-    def draw(self):
+    def draw(self, m):
         stroke_weight(0.8)
         stroke(0.0, 0.1)
 
-        if show_path:
+        if m.show_path:
             begin_shape()
             for pos in self.shape_path:
                 vertex(pos.x, pos.y)
@@ -82,13 +82,13 @@ class Shape:
                 push()
                 translate(offset_pos.x, offset_pos.y)
                 self.pendulum.update(heading)
-                if show_pendulum:
+                if m.show_pendulum:
                     self.pendulum.draw()
                 pop()
 
                 self.pendulum_path.append(self.pendulum.get_trail(offset_pos))
 
-        if show_pendulum_path:
+        if m.show_pendulum_path:
             stroke_weight(1.6)
             stroke(self.pendulum_path_color)
             begin_shape()
@@ -102,7 +102,7 @@ class Shape:
 
 
 class Pendulum:
-    def __init__(self, size, hierarchy):
+    def __init__(self, size, hierarchy, gravity):
         self.hierarchy = hierarchy - 1
         self.pendulum_arm = None
         self.size = size
@@ -115,7 +115,7 @@ class Pendulum:
         self.angular_velocity = 0
 
         if self.hierarchy > 0:
-            self.pendulum_arm = Pendulum(self.size / 1.5, self.hierarchy)
+            self.pendulum_arm = Pendulum(self.size / 1.5, self.hierarchy, self.gravity)
 
     def update(self, heading):
         self.end = Vec2(self.origin.x + self.size * sin(self.angle), self.origin.y + self.size * cos(self.angle))
@@ -159,21 +159,24 @@ class Pendulum:
             self.pendulum_arm.draw()
             pop()
 
-
-shapes = []
-
-new_shape = None
-
-joints = 12
-linelength = 64
 resolution = 0.06
-gravity = 0.094
 damping = 0.998
 
-show_path = True
-show_pendulum = True
-show_pendulum_path = True
-clear_screen = False
+
+class Model:
+    def __init__(self):
+        self.shapes = []
+
+        self.new_shape = None
+
+        self.joints = 12
+        self.linelength = 64
+        self.gravity = 0.094
+
+        self.show_path = True
+        self.show_pendulum = True
+        self.show_pendulum_path = True
+        self.clear_screen = False
 
 
 def setup():
@@ -181,69 +184,66 @@ def setup():
     background(1.0)
     no_fill()
     stroke_weight(1)
+    return Model()
 
 
-def draw():
-    if clear_screen:
+def draw(m):
+    if m.clear_screen:
         background(1.0)
 
-    for shape in shapes:
-        shape.draw()
+    for shape in m.shapes:
+        shape.draw(m)
         shape.update()
 
-    if new_shape is not None:
-        new_shape.add_pos(mouse_x, mouse_y)
-        new_shape.draw()
-        new_shape.update()
+    if m.new_shape is not None:
+        m.new_shape.add_pos(mouse_x, mouse_y)
+        m.new_shape.draw(m)
+        m.new_shape.update()
 
 
-def mouse_pressed():
-    global new_shape
-    new_shape = Shape(hsva(random(360), 0.8, 0.6, 0.5))
-    new_shape.add_pos(mouse_x, mouse_y)
+def mouse_pressed(m):
+    m.new_shape = Shape(m, hsva(random(360), 0.8, 0.6, 0.5))
+    m.new_shape.add_pos(mouse_x, mouse_y)
 
 
-def mouse_released():
-    global new_shape
-    shapes.append(new_shape)
-    new_shape = None
+def mouse_released(m):
+    m.shapes.append(m.new_shape)
+    m.new_shape = None
 
 
-def key_pressed():
-    global shapes, new_shape, joints, linelength, gravity
-    global show_path, show_pendulum, show_pendulum_path, clear_screen
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key_code == DELETE or key_code == BACKSPACE:
-        shapes = []
-        new_shape = None
+        m.shapes = []
+        m.new_shape = None
         background(1.0)
 
     if key_code == UP_ARROW:
-        linelength += 2
+        m.linelength += 2
     if key_code == DOWN_ARROW:
-        linelength -= 2
+        m.linelength -= 2
     if key_code == LEFT_ARROW:
-        joints -= 1
-        joints = max(1, joints)
+        m.joints -= 1
+        m.joints = max(1, m.joints)
     if key_code == RIGHT_ARROW:
-        joints += 1
-        joints = max(1, joints)
+        m.joints += 1
+        m.joints = max(1, m.joints)
 
     if key == "1":
-        show_path = not show_path
+        m.show_path = not m.show_path
     if key == "2":
-        show_pendulum = not show_pendulum
+        m.show_pendulum = not m.show_pendulum
     if key == "3":
-        show_pendulum_path = not show_pendulum_path
+        m.show_pendulum_path = not m.show_pendulum_path
     if key == "4":
-        clear_screen = not clear_screen
+        m.clear_screen = not m.clear_screen
 
     if key == "-":
-        gravity -= 0.001
+        m.gravity -= 0.001
     if key == "+":
-        gravity += 0.001
+        m.gravity += 0.001
 
 
 def timestamp():

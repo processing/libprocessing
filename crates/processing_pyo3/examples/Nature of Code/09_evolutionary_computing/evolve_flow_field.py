@@ -21,111 +21,96 @@ from processing_py import *
 
 gridscale = 10  # Scale of grid is 1/24 of screen size
 
-# DNA needs one vector for every spot on the grid
-# (it's like a pixel array, but with vectors instead of colors)
-dnasize = 0
-
-lifetime = 0  # How long should each generation live
-
-population = None  # Population
-lifecycle = 0  # Timer for cycle of generation
-recordtime = 0  # Fastest time to target
-target = None  # Target position
-start = None  # Start position
 diam = 24  # Size of target
 
-obstacles = []  # an array list to keep track of all the obstacles!
 
-debug = False
+class Model:
+    def __init__(self):
+        # DNA needs one vector for every spot on the grid
+        # (it's like a pixel array, but with vectors instead of colors)
+        self.dnasize = floor(width / gridscale) * floor(height / gridscale)
+        self.lifetime = width / 3  # How long should each generation live
 
-new_obstacle = None
+        # Initialize variables
+        self.lifecycle = 0  # Timer for cycle of generation
+        self.recordtime = self.lifetime  # Fastest time to target
+        self.target = Obstacle(width - diam - diam / 2, height / 2 - diam / 2, diam, diam)  # Target position
+        self.start = Obstacle(diam / 2, height / 2 - diam / 2, diam, diam)  # Start position
 
-info = ""
+        # Create a population with a mutation rate, and population max
+        popmax = 500
+        mutation_rate = 0.02
+        self.population = Population(mutation_rate, popmax, self.start, self.dnasize)
+
+        # Create the obstacle course
+        self.obstacles = []  # an array list to keep track of all the obstacles!
+        # self.obstacles.append(Obstacle(width / 4, 80, 10, height - 160))
+        # self.obstacles.append(Obstacle(width / 2, 0, 10, height / 2 - 20))
+        # self.obstacles.append(Obstacle(width / 2, height - height / 2 + 20, 10, height / 2 - 20))
+        # self.obstacles.append(Obstacle(2 * width / 3, height / 2 - height / 8, 10, height / 4))
+
+        self.debug = False
+
+        self.new_obstacle = None
 
 
 def setup():
-    global info, dnasize, lifetime, lifecycle, recordtime, target, start, population, obstacles
     size(640, 360)
-    info = ""
-
-    dnasize = floor(width / gridscale) * floor(height / gridscale)
-    lifetime = width / 3
-
-    # Initialize variables
-    lifecycle = 0
-    recordtime = lifetime
-    target = Obstacle(width - diam - diam / 2, height / 2 - diam / 2, diam, diam)
-    start = Obstacle(diam / 2, height / 2 - diam / 2, diam, diam)
-
-    # Create a population with a mutation rate, and population max
-    popmax = 500
-    mutation_rate = 0.02
-    population = Population(mutation_rate, popmax)
-
-    # Create the obstacle course
-    obstacles = []
-    # obstacles.append(Obstacle(width / 4, 80, 10, height - 160))
-    # obstacles.append(Obstacle(width / 2, 0, 10, height / 2 - 20))
-    # obstacles.append(Obstacle(width / 2, height - height / 2 + 20, 10, height / 2 - 20))
-    # obstacles.append(Obstacle(2 * width / 3, height / 2 - height / 8, 10, height / 4))
+    return Model()
 
 
-def draw():
-    global lifecycle, recordtime, info
+def draw(model):
     background(0.82)
 
     # Draw the target positions
-    target.display()
+    model.target.display()
 
     # Draw the obstacles
-    for i in range(len(obstacles)):
-        obstacles[i].display()
+    for i in range(len(model.obstacles)):
+        model.obstacles[i].display()
 
     # If the generation hasn't ended yet
-    if lifecycle < lifetime:
-        population.live(obstacles)
-        if population.target_reached() and lifecycle < recordtime:
-            recordtime = lifecycle
-        lifecycle += 1
+    if model.lifecycle < model.lifetime:
+        model.population.live(model.obstacles, model.target, model.debug)
+        if model.population.target_reached(model.target) and model.lifecycle < model.recordtime:
+            model.recordtime = model.lifecycle
+        model.lifecycle += 1
         # Otherwise a new generation
     else:
-        lifecycle = 0
-        population.calc_fitness()
-        population.natural_selection()
-        population.generate()
+        model.lifecycle = 0
+        model.population.calc_fitness()
+        model.population.natural_selection()
+        model.population.generate(model.start)
 
     # Display some info
-    if new_obstacle is not None:
-        new_obstacle.display()
+    if model.new_obstacle is not None:
+        model.new_obstacle.display()
 
-    info = "Generation #: " + str(floor(population.get_generations()))
-    info += "\nCycles left: " + str(floor(lifetime - lifecycle))
-    info += "\nRecord cycles: " + str(floor(recordtime))
+    info = "Generation #: " + str(floor(model.population.get_generations()))
+    info += "\nCycles left: " + str(floor(model.lifetime - model.lifecycle))
+    info += "\nRecord cycles: " + str(floor(model.recordtime))
     fill(0.0)
     text(info, 10, 20)
 
 
-def key_pressed():
-    global debug
+def key_pressed(model):
     print(key)
     if key == "d" or key == "D":
-        debug = not debug
+        model.debug = not model.debug
 
 
-def mouse_pressed():
-    global new_obstacle
-    new_obstacle = Obstacle(mouse_x, mouse_y, 0, 0)
+def mouse_pressed(model):
+    model.new_obstacle = Obstacle(mouse_x, mouse_y, 0, 0)
 
 
-def mouse_dragged():
-    new_obstacle.w = mouse_x - new_obstacle.position.x
-    new_obstacle.h = mouse_y - new_obstacle.position.y
+def mouse_dragged(model):
+    model.new_obstacle.w = mouse_x - model.new_obstacle.position.x
+    model.new_obstacle.h = mouse_y - model.new_obstacle.position.y
 
 
-def mouse_released():
-    global new_obstacle
-    obstacles.append(new_obstacle)
-    new_obstacle = None
+def mouse_released(model):
+    model.obstacles.append(model.new_obstacle)
+    model.new_obstacle = None
 
 
 # Pathfinding w/ Genetic Algorithms
@@ -226,7 +211,7 @@ class Obstacle:
 
 # Initialize the population
 class Population:
-    def __init__(self, m, num):
+    def __init__(self, m, num, start, dnasize):
         self.mutation_rate = m  # Mutation rate
         self.population = []  # Array to hold the current population
         self.darwin = []  # Array which we will use for our "mating pool"
@@ -238,32 +223,32 @@ class Population:
         self.order = 1  # Keep track of the order of creature's finishing the maze
         # The first one to finish will be #1
 
-    def live(self, obstacles):
+    def live(self, obstacles, target, debug):
         record = 100000
         closest = 0
         # For every creature
         for i in range(len(self.population)):
             # If it finishes, mark it down as done!
-            if self.population[i].finished():
+            if self.population[i].finished(target):
                 self.population[i].set_finish(self.order)
                 self.order += 1
             # Run it
-            self.population[i].run(obstacles)
+            self.population[i].run(obstacles, target)
 
             if self.population[i].record_dist < record:  # and not population[i].dead:
                 record = self.population[i].record_dist
                 closest = i
 
-        self.population[closest].highlight()
+        self.population[closest].highlight(target)
 
         # Drawing one example of the DNA
         if debug:
             self.population[closest].dna.debug_draw()
 
     # Did anything finish?
-    def target_reached(self):
+    def target_reached(self, target):
         for i in range(len(self.population)):
-            if self.population[i].finished():
+            if self.population[i].finished(target):
                 return True
         return False
 
@@ -298,7 +283,7 @@ class Population:
         # print("Total: " + str(count) + " " + str(len(self.population)))
 
     # Making the next generation
-    def generate(self):
+    def generate(self, start):
         # Refill the population with children from the mating pool
         for i in range(len(self.population)):
             m = floor(random(len(self.darwin)))
@@ -373,9 +358,9 @@ class Rocket:
 
     # Run in relation to all the obstacles
     # If I'm stuck, don't bother updating or checking for intersection
-    def run(self, obs):
+    def run(self, obs, target):
         if not self.stopped:
-            self.update()
+            self.update(target)
             # If I hit an edge or an obstacle
             if self.borders() or self.check_obstacles(obs):
                 self.stopped = True
@@ -391,7 +376,7 @@ class Rocket:
             return False
 
     # Did I make it to the target?
-    def finished(self):
+    def finished(self, target):
         d = self.pos.dist(target.get_center())
         if d < self.record_dist:
             self.record_dist = d
@@ -408,8 +393,8 @@ class Rocket:
                 return True
         return False
 
-    def update(self):
-        if not self.finished():
+    def update(self, target):
+        if not self.finished(target):
             # Where are we?  Our pos will tell us what steering vector to look up in our DNA;
             x = floor(self.pos.x / gridscale)
             y = floor(self.pos.y / gridscale)
@@ -450,7 +435,7 @@ class Rocket:
         # end_shape(CLOSE)
         # pop()
 
-    def highlight(self):
+    def highlight(self, target):
         stroke(0.0)
         target_pos = target.get_center()
         line(self.pos.x, self.pos.y, target_pos.x, target_pos.y)

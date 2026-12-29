@@ -218,18 +218,10 @@ node_diameter_1 = 0.6
 draw_nodes_2 = True
 node_diameter_2 = 1
 
-node_radius = 70
-node_strength = -5
-
 draw_page_layout = False
 page_color = color(0.0, 80 / 255)
 draw_blank_images = True
 draw_text = True
-
-attraction_on = True
-
-# images
-image_count = 0
 
 # pages
 images_per_line = 16
@@ -242,40 +234,48 @@ grid_image_h = 13.1 * qf
 grid_fold_w = 14 * qf
 
 
-# an array for the nodes
-nodes = []
-# an array for the springs
-springs = []
+class Model:
+    def __init__(self):
+        self.node_radius = 70
+        self.node_strength = -5
 
-# dragged node
-selected_node = None
+        self.attraction_on = True
 
-# tagging
-book_xml = None
-tag_map = {}
-sorted_tags = []
-page_tags = []
-page_tag_positions = []
-page_sum = 0
-book_parts = []
+        # images
+        self.image_count = 0
 
-font = None
+        # an array for the nodes
+        self.nodes = []
+        # an array for the springs
+        self.springs = []
+
+        # dragged node
+        self.selected_node = None
+
+        # tagging
+        self.tag_map = {}
+        self.sorted_tags = []
+        self.page_sum = 0
+        self.book_parts = []
+
+        self.font = load_font("data/FreeSansBold.ttf")
 
 
 def setup():
-    global font, book_xml, page_sum, sorted_tags, image_count, springs
     size((2 * 205) * qf, 285 * qf)
     background(1.0)
     no_stroke()
 
-    font = load_font("data/FreeSansBold.ttf")
-    text_font(font)
+    m = Model()
+    text_font(m.font)
     text_size(7 * qf)
 
     # ------ load and interpret xml ------
 
     book_xml = ElementTree.parse("data/book.xml").getroot()
 
+    page_tags = []
+    page_tag_positions = []
     tag_sum = 0
     sections = book_xml.findall("sections/section")
     for i in range(len(sections)):
@@ -284,9 +284,9 @@ def setup():
         bookpart = int(sections[i].get("part", 0))
 
         if bookpart > 0:
-            book_parts.append(page_sum)
+            m.book_parts.append(m.page_sum)
 
-        page_sum += page_count
+        m.page_sum += page_count
 
         tags = sections[i].findall("tag")
 
@@ -297,10 +297,10 @@ def setup():
             tag_name = tags[j].get("name")
             tag_name_upper_case = tag_name
 
-            tag = tag_map.get(tag_name_upper_case)
+            tag = m.tag_map.get(tag_name_upper_case)
             if tag == None:
                 tag = Tag(tag_name)
-                tag_map[tag_name_upper_case] = tag
+                m.tag_map[tag_name_upper_case] = tag
             tag.count += page_count
             tag_sum += page_count
 
@@ -319,15 +319,15 @@ def setup():
                 c += 1
                 in_tag_block_position[j] = c
 
-    sorted_tags = list(tag_map.keys())
-    sorted_tags.sort()
+    m.sorted_tags = list(m.tag_map.keys())
+    m.sorted_tags.sort()
 
-    image_count = page_sum
+    m.image_count = m.page_sum
 
     # ------ init nodes and springs ------
 
     # init nodes
-    for i in range(page_sum):
+    for i in range(m.page_sum):
         ix = i % images_per_line
         iy = floor(i / images_per_line)
         px = grid_margin_left + ix * grid_step_x + grid_image_w / 2
@@ -335,52 +335,56 @@ def setup():
             px += grid_fold_w - (grid_step_x - grid_image_w)
         py = grid_margin_top + iy * grid_step_y + grid_image_h / 2
         n = Node(px, py)
-        nodes.append(n)
-        nodes[i].set_boundary(px, py, px, py)
-        nodes[i].set_radius(50)
-        nodes[i].set_strength(-5)
-        nodes[i].set_id(str(i))
-    for i in range(len(sorted_tags)):
+        m.nodes.append(n)
+        m.nodes[i].set_boundary(px, py, px, py)
+        m.nodes[i].set_radius(50)
+        m.nodes[i].set_strength(-5)
+        m.nodes[i].set_id(str(i))
+    for i in range(len(m.sorted_tags)):
         # print(sorted_tags[i])
         n = Node(width / 2 + random(-200, 200), height / 2 + random(-200, 200))
-        nodes.append(n)
-        nodes[page_sum + i].set_boundary(0, 0, width, height)
-        nodes[page_sum + i].set_radius(node_radius * qf)
-        nodes[page_sum + i].set_strength(node_strength)
-        nodes[page_sum + i].set_id(sorted_tags[i])
+        m.nodes.append(n)
+        m.nodes[m.page_sum + i].set_boundary(0, 0, width, height)
+        m.nodes[m.page_sum + i].set_radius(m.node_radius * qf)
+        m.nodes[m.page_sum + i].set_strength(m.node_strength)
+        m.nodes[m.page_sum + i].set_id(m.sorted_tags[i])
 
     # set springs
-    springs = []
+    m.springs = []
 
     for j in range(len(page_tags)):
         for i in range(len(page_tags[j])):
             t = page_tags[j][i]
-            tag_index = get_tag_index_by_name(t.name)
+            tag_index = get_tag_index_by_name(m.sorted_tags, t.name)
             # print(t.name + ", " + str(tag_index))
             if tag_index >= 0:
-                new_spring = Spring(nodes[j], nodes[len(page_tags) + tag_index])
+                new_spring = Spring(m.nodes[j], m.nodes[len(page_tags) + tag_index])
                 new_spring.set_length(20)
                 new_spring.set_stiffness(1)
-                springs.append(new_spring)
+                m.springs.append(new_spring)
+
+    return m
 
 
-def draw():
+def draw(m):
+    nodes = m.nodes
+    springs = m.springs
     background(1.0)
 
-    if attraction_on:
+    if m.attraction_on:
         # let all nodes repel each other
-        for i in range(page_sum, len(nodes)):
+        for i in range(m.page_sum, len(nodes)):
             nodes[i].attract_nodes(nodes)
         # apply spring forces
         for i in range(len(springs)):
             springs[i].update()
         # apply velocity vector and update position
-        for i in range(page_sum, len(nodes)):
+        for i in range(m.page_sum, len(nodes)):
             nodes[i].update()
 
-    if selected_node != None:
-        selected_node.x = mouse_x
-        selected_node.y = mouse_y
+    if m.selected_node != None:
+        m.selected_node.x = mouse_x
+        m.selected_node.y = mouse_y
 
     if draw_page_layout:
         no_fill()
@@ -395,7 +399,7 @@ def draw():
         stroke(page_color)
         stroke_weight(0.15 * qf)
 
-        for i in range(image_count):
+        for i in range(m.image_count):
             ix = i % images_per_line
             iy = floor(i / images_per_line)
             px = grid_margin_left + ix * grid_step_x
@@ -411,8 +415,8 @@ def draw():
         no_fill()
         act_book_part = 0
         for i in range(len(springs)):
-            if act_book_part + 1 < len(book_parts):
-                if parse_int(springs[i].from_node.id) >= book_parts[act_book_part + 1]:
+            if act_book_part + 1 < len(m.book_parts):
+                if parse_int(springs[i].from_node.id) >= m.book_parts[act_book_part + 1]:
                     act_book_part += 1
             stroke(spring_colors[act_book_part])
             x1 = springs[i].from_node.x + springs[i].from_node.z
@@ -429,21 +433,21 @@ def draw():
     no_stroke()
     act_book_part = 0
     for i in range(len(nodes)):
-        if act_book_part + 1 < len(book_parts):
-            if parse_int(nodes[i].id) >= book_parts[act_book_part + 1]:
+        if act_book_part + 1 < len(m.book_parts):
+            if parse_int(nodes[i].id) >= m.book_parts[act_book_part + 1]:
                 act_book_part += 1
 
         node_diameter = node_diameter_1 * qf
-        if i >= page_sum:
-            tag = tag_map.get(nodes[i].id)
+        if i >= m.page_sum:
+            tag = m.tag_map.get(nodes[i].id)
             s = remap(tag.count, 1, 50, 2.5, 15) / 4
             node_diameter = node_diameter_2 * qf * s
 
-        if draw_nodes_1 and i < page_sum:
+        if draw_nodes_1 and i < m.page_sum:
             fill(spring_colors[act_book_part])
             ellipse(nodes[i].x + nodes[i].z, nodes[i].y, node_diameter_1 * qf, node_diameter_1 * qf)
 
-        if draw_nodes_2 and i >= page_sum:
+        if draw_nodes_2 and i >= m.page_sum:
             fill(1.0)
             ellipse(nodes[i].x + nodes[i].z, nodes[i].y, node_diameter, node_diameter)
             fill(0.0)
@@ -451,11 +455,11 @@ def draw():
 
     if draw_text:
         fill(0.0)
-        for i in range(page_sum, len(nodes)):
-            tag = tag_map.get(nodes[i].id)
+        for i in range(m.page_sum, len(nodes)):
+            tag = m.tag_map.get(nodes[i].id)
             s = remap(tag.count, 1, 50, 2.5, 15)
 
-            text_font(font)
+            text_font(m.font)
             text_size(s * qf)
             if nodes[i].x + nodes[i].z > width / 2:
                 text_align(LEFT, CENTER)
@@ -465,7 +469,7 @@ def draw():
                 text(nodes[i].id, nodes[i].x + nodes[i].z - (s * 0.1 + 1) * qf, nodes[i].y)
 
 
-def get_tag_index_by_name(name):
+def get_tag_index_by_name(sorted_tags, name):
     for i in range(len(sorted_tags)):
         s1 = name.upper()
         s2 = sorted_tags[i].upper()
@@ -481,45 +485,42 @@ def parse_int(s):
     return 0
 
 
-def mouse_pressed():
-    global selected_node
+def mouse_pressed(m):
     # Ignore anything greater than this distance
     max_dist = 20
-    for i in range(page_sum, len(nodes)):
-        check_node = nodes[i]
+    for i in range(m.page_sum, len(m.nodes)):
+        check_node = m.nodes[i]
         d = dist(mouse_x, mouse_y, check_node.x, check_node.y)
         if d < max_dist:
-            selected_node = check_node
+            m.selected_node = check_node
             max_dist = d
 
 
-def mouse_released():
-    global selected_node
-    if selected_node != None:
-        selected_node = None
+def mouse_released(m):
+    if m.selected_node != None:
+        m.selected_node = None
 
 
-def key_pressed():
-    global attraction_on, node_radius, node_strength
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "a" or key == "A":
-        attraction_on = not attraction_on
+        m.attraction_on = not m.attraction_on
 
     if key_code == LEFT_ARROW:
-        node_radius /= 1.5
+        m.node_radius /= 1.5
     if key_code == RIGHT_ARROW:
-        node_radius *= 1.5
+        m.node_radius *= 1.5
     if key_code == DOWN_ARROW:
-        node_strength /= 1.5
+        m.node_strength /= 1.5
     if key_code == UP_ARROW:
-        node_strength *= 1.5
-    print("nodeRadius: " + str(node_radius) + ", " + "nodeStrength: " + str(node_strength))
+        m.node_strength *= 1.5
+    print("nodeRadius: " + str(m.node_radius) + ", " + "nodeStrength: " + str(m.node_strength))
 
-    for i in range(len(sorted_tags)):
-        nodes[page_sum + i].set_radius(node_radius * qf)
-        nodes[page_sum + i].set_strength(node_strength)
+    for i in range(len(m.sorted_tags)):
+        m.nodes[m.page_sum + i].set_radius(m.node_radius * qf)
+        m.nodes[m.page_sum + i].set_strength(m.node_strength)
 
 
 def timestamp():

@@ -40,8 +40,6 @@ counters = [0] * len(alphabet)
 
 char_size = 0.0
 char_color = 0
-pos_x = 0
-pos_y = 0
 
 draw_alpha = True
 
@@ -61,7 +59,6 @@ def setup():
 
 
 def draw():
-    global pos_x, pos_y
     text_font(font)
     background(1.0)
     no_stroke()

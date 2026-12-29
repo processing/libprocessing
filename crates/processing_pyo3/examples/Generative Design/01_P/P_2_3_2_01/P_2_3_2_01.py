@@ -35,80 +35,78 @@ from datetime import datetime
 
 from processing_py import *
 
-draw_mode = 1
-
-col = color(random(1.0), random(1.0), random(1.0), random(100 / 255))
-x = 0
-y = 0
 # new_x = 0
 # new_y = 0
 step_size = 5.0
-line_length = 25
+
+
+class Model:
+    def __init__(self):
+        self.draw_mode = 1
+
+        self.col = color(random(1.0), random(1.0), random(1.0), random(100 / 255))
+        self.x = mouse_x
+        self.y = mouse_y
+        self.line_length = 25
 
 
 def setup():
-    global x, y
     # use full screen size
     size(display_width, display_height)
     background(1.0)
-    x = mouse_x
-    y = mouse_y
     cursor(CROSS)
+    return Model()
 
 
-def draw():
-    global x, y
+def draw(m):
     if mouse_is_pressed:
-        d = dist(x, y, mouse_x, mouse_y)
+        d = dist(m.x, m.y, mouse_x, mouse_y)
 
         if d > step_size:
-            angle = atan2(mouse_y - y, mouse_x - x)
+            angle = atan2(mouse_y - m.y, mouse_x - m.x)
 
             push_matrix()
-            translate(x, y)
+            translate(m.x, m.y)
             rotate(angle)
-            stroke(col)
+            stroke(m.col)
             if frame_count % 2 == 0:
                 stroke(150 / 255)
-            line(0, 0, 0, line_length * random(0.95, 1.0) * d / 10)
+            line(0, 0, 0, m.line_length * random(0.95, 1.0) * d / 10)
             pop_matrix()
 
-            if draw_mode == 1:
-                x = x + cos(angle) * step_size
-                y = y + sin(angle) * step_size
+            if m.draw_mode == 1:
+                m.x = m.x + cos(angle) * step_size
+                m.y = m.y + sin(angle) * step_size
             else:
-                x = mouse_x
-                y = mouse_y
+                m.x = mouse_x
+                m.y = mouse_y
 
 
-def mouse_pressed():
-    global x, y, col
-    x = mouse_x
-    y = mouse_y
-    col = color(random(1.0), random(1.0), random(1.0), random(100 / 255))
+def mouse_pressed(m):
+    m.x = mouse_x
+    m.y = mouse_y
+    m.col = color(random(1.0), random(1.0), random(1.0), random(100 / 255))
     # line_length = random(15, 50)
 
 
-def key_released():
-    global draw_mode
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key_code == DELETE or key_code == BACKSPACE:
         background(1.0)
 
     if key == "1":
-        draw_mode = 1
+        m.draw_mode = 1
     if key == "2":
-        draw_mode = 2
+        m.draw_mode = 2
 
 
-def key_pressed():
-    global line_length
+def key_pressed(m):
     # line_length ctrls arrowkeys up/down
     if key_code == UP_ARROW:
-        line_length += 5
+        m.line_length += 5
     if key_code == DOWN_ARROW:
-        line_length -= 5
+        m.line_length -= 5
 
 
 def timestamp():

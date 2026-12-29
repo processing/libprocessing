@@ -43,9 +43,6 @@ from datetime import datetime
 
 from processing_py import *
 
-joined_text = []
-text_pos_tags = []
-
 # Alphabetical list of PENN part-of-speech tags
 # source: https://rednoise.org/rita/reference/PennTags.html
 all_pos_tags = [
@@ -125,49 +122,46 @@ all_pos_tags_full = [
     "Wh-adverb",
 ]
 
-counters = []
 
-pos_x = 0
-pos_y = 0
+class Model:
+    def __init__(self):
+        # open() resolves against the cwd, so build the path from this file
+        path = os.path.join(os.path.dirname(__file__), "data", "AllTheWorldsAStage.txt")
+        with open(path, encoding="utf-8") as f:
+            joined_text = f.read().splitlines()
 
-draw_grey_lines = False
-draw_colored_lines = True
-draw_text = True
+        joined_text = " ".join(joined_text)
+        self.joined_text = re.split(r"\s+", joined_text)
+
+        self.text_pos_tags = []
+        self.counters = [0] * len(all_pos_tags)
+        for i in range(len(self.joined_text)):
+
+            word_pos_tag = RiTa.get_pos_tags(RiTa.strip_punctuation(self.joined_text[i]))[0]  # GAP: RiTa (the part-of-speech tagger library used by the p5.js edition) has no counterpart
+
+            self.text_pos_tags.append(word_pos_tag)
+
+            if word_pos_tag in all_pos_tags:
+                tag_index = all_pos_tags.index(word_pos_tag)
+                self.counters[tag_index] += 1
+
+            self.joined_text[i] += " "
+
+        self.draw_grey_lines = False
+        self.draw_colored_lines = True
+        self.draw_text = True
 
 
 def setup():
-    global joined_text
     full_screen()
-
-    # open() resolves against the cwd, so build the path from this file
-    path = os.path.join(os.path.dirname(__file__), "data", "AllTheWorldsAStage.txt")
-    with open(path, encoding="utf-8") as f:
-        joined_text = f.read().splitlines()
 
     text_font(create_font("monospace"))
     text_size(18)
     fill(0.0)
-
-    for i in range(len(all_pos_tags)):
-        counters.append(0)
-
-    joined_text = " ".join(joined_text)
-    joined_text = re.split(r"\s+", joined_text)
-    for i in range(len(joined_text)):
-
-        word_pos_tag = RiTa.get_pos_tags(RiTa.strip_punctuation(joined_text[i]))[0]  # GAP: RiTa (the part-of-speech tagger library used by the p5.js edition) has no counterpart
-
-        text_pos_tags.append(word_pos_tag)
-
-        if word_pos_tag in all_pos_tags:
-            tag_index = all_pos_tags.index(word_pos_tag)
-            counters[tag_index] += 1
-
-        joined_text[i] += " "
+    return Model()
 
 
-def draw():
-    global pos_x, pos_y
+def draw(model):
     background(1.0)
 
     translate(50, 0)
@@ -176,9 +170,9 @@ def draw():
 
     pos_x = 0
     pos_y = 50
-    sort_positions_x = [0] * len(joined_text)
-    old_positions_x = [0] * len(joined_text)
-    old_positions_y = [0] * len(joined_text)
+    sort_positions_x = [0] * len(model.joined_text)
+    old_positions_x = [0] * len(model.joined_text)
+    old_positions_y = [0] * len(model.joined_text)
     old_x = 0
     old_y = 0
 
@@ -189,16 +183,16 @@ def draw():
             text_align(LEFT)
             text(all_pos_tags[i] + " (" + all_pos_tags_full[i] + ")", -20, i * 20 + 40)
             text_align(RIGHT)
-            text(str(counters[i]), -25, i * 20 + 40)
+            text(str(model.counters[i]), -25, i * 20 + 40)
         text_align(LEFT)
         text_size(18)
 
     translate(256, 0)
 
     # go through all characters in the text to draw them
-    for i in range(len(joined_text)):
+    for i in range(len(model.joined_text)):
         # again, find the index of the current letter in the alphabet
-        word_pos_tag = text_pos_tags[i]
+        word_pos_tag = model.text_pos_tags[i]
         if word_pos_tag not in all_pos_tags:
             continue
         index = all_pos_tags.index(word_pos_tag)
@@ -212,41 +206,40 @@ def draw():
         sort_y = index * 20 + 40
         inter_y = lerp(pos_y, sort_y, m)
 
-        if draw_grey_lines:
+        if model.draw_grey_lines:
             if old_x != 0 and old_y != 0:
                 stroke(0.0, 0.1)
                 line(old_x, old_y, inter_x, inter_y)
             old_x = inter_x
             old_y = inter_y
 
-        if draw_colored_lines:
+        if model.draw_colored_lines:
             if old_positions_x[index] != 0 and old_positions_y[index] != 0:
                 stroke(hsva(index * 10, 0.8, 0.6, 0.5))
                 line(old_positions_x[index], old_positions_y[index], inter_x, inter_y)
             old_positions_x[index] = inter_x
             old_positions_y[index] = inter_y
 
-        if draw_text:
-            text(joined_text[i], inter_x, inter_y)
+        if model.draw_text:
+            text(model.joined_text[i], inter_x, inter_y)
 
-        sort_positions_x[index] += text_width(joined_text[i])
-        pos_x += text_width(joined_text[i])
+        sort_positions_x[index] += text_width(model.joined_text[i])
+        pos_x += text_width(model.joined_text[i])
         if pos_x >= min(width, 1000):
             pos_y += 40
             pos_x = 0
 
 
-def key_released():
-    global draw_grey_lines, draw_colored_lines, draw_text
+def key_released(model):
     if key_code == CONTROL:
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        draw_grey_lines = not draw_grey_lines
+        model.draw_grey_lines = not model.draw_grey_lines
     if key == "2":
-        draw_colored_lines = not draw_colored_lines
+        model.draw_colored_lines = not model.draw_colored_lines
     if key == "3":
-        draw_text = not draw_text
+        model.draw_text = not model.draw_text
 
 
 # timestamp

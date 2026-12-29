@@ -121,26 +121,23 @@ class FileSystemItem:
 
     # ------ print and debug functions ------
     # Depth First Search
-    def print_depth_first(self):
-        global file_counter
+    def print_depth_first(self, m):
         print("printDepthFirst")
-        # global file_counter
-        file_counter = 0
-        self.print_depth_first_item(0, -1)
-        print(str(file_counter) + " files")
+        m.file_counter = 0
+        self.print_depth_first_item(m, 0, -1)
+        print(str(m.file_counter) + " files")
 
-    def print_depth_first_item(self, depth, index_to_parent):
-        global file_counter
+    def print_depth_first_item(self, m, depth, index_to_parent):
         # print four spaces for each level of depth + debug println
         for i in range(depth):
             print("    ", end="")
-        print(str(file_counter) + " " + str(index_to_parent) + "<-->" + str(file_counter) + " (" + str(depth) + ") " + os.path.basename(self.file))
+        print(str(m.file_counter) + " " + str(index_to_parent) + "<-->" + str(m.file_counter) + " (" + str(depth) + ") " + os.path.basename(self.file))
 
-        index_to_parent = file_counter
-        file_counter += 1
+        index_to_parent = m.file_counter
+        m.file_counter += 1
         # now handle the children, if any
         for i in range(self.child_count):
-            self.children[i].print_depth_first_item(depth + 1, index_to_parent)
+            self.children[i].print_depth_first_item(m, depth + 1, index_to_parent)
 
     # Breadth First Search
     def print_breadth_first(self):
@@ -278,10 +275,10 @@ class SunburstItem:
         self.angle_end = the_angle + the_extension
 
     # ------ update function, called only when the input files are changed ------
-    def update(self, the_mapping_mode):
+    def update(self, m):
         if self.index_to_parent > -1:
-            self.radius = calc_equal_area_radius(self.depth, depth_max)
-            self.depth_weight = calc_equal_area_radius(self.depth + 1, depth_max) - self.radius
+            self.radius = calc_equal_area_radius(self.depth, m.depth_max)
+            self.depth_weight = calc_equal_area_radius(self.depth + 1, m.depth_max) - self.radius
             self.x = cos(self.angle_center) * self.radius
             self.y = sin(self.angle_center) * self.radius
 
@@ -294,11 +291,11 @@ class SunburstItem:
 
             # color mapings
             percent = 0
-            if the_mapping_mode == 1:
-                percent = norm(self.last_modified, last_modified_oldest, last_modified_youngest)
-            elif the_mapping_mode == 2:
-                percent = norm(self.file_size, file_size_min, file_size_max)
-            elif the_mapping_mode == 3:
+            if m.mapping_mode == 1:
+                percent = norm(self.last_modified, m.last_modified_oldest, m.last_modified_youngest)
+            elif m.mapping_mode == 2:
+                percent = norm(self.file_size, m.file_size_min, m.file_size_max)
+            elif m.mapping_mode == 3:
                 percent = norm(self.file_size, self.folder_min_filesize, self.folder_max_filesize)
 
             # colors for files and folders
@@ -338,27 +335,35 @@ folder_brightness_end = 85
 file_arc_scale = 0.95
 folder_arc_scale = 0.95
 
-mapping_mode = 1
-
 # ------ program logic ------
-sunburst = []
 now = time.time()
-depth_max = 0
-last_modified_oldest = 0
-last_modified_youngest = 0
-file_size_min = 0
-file_size_max = 0
-child_count_min = 0
-child_count_max = 0
-file_counter = 0
+
+
+class Model:
+    def __init__(self):
+        self.mapping_mode = 1
+
+        # ------ program logic ------
+        self.sunburst = []
+        self.depth_max = 0
+        self.last_modified_oldest = 0
+        self.last_modified_youngest = 0
+        self.file_size_min = 0
+        self.file_size_max = 0
+        self.child_count_min = 0
+        self.child_count_max = 0
+        self.file_counter = 0
 
 
 def setup():
     size(1000, 800)
-    set_input_folder(default_folder_path)
+
+    m = Model()
+    set_input_folder(m, default_folder_path)
+    return m
 
 
-def draw():
+def draw(m):
     push_matrix()
     background(1.0)
     no_fill()
@@ -367,46 +372,46 @@ def draw():
     translate(width / 2, height / 2)
 
     # ------ draw the viz items ------
-    for i in range(len(sunburst)):
-        sunburst[i].draw_arc(folder_arc_scale, file_arc_scale)
+    for i in range(len(m.sunburst)):
+        m.sunburst[i].draw_arc(folder_arc_scale, file_arc_scale)
 
     pop_matrix()
 
 
 # ------ folder selection dialog + init visualization ------
-def set_input_folder(the_folder_path):
-    global sunburst, depth_max, last_modified_oldest, last_modified_youngest
-    global file_size_min, file_size_max, child_count_min, child_count_max
+def set_input_folder(m, the_folder_path):
+    if the_folder_path is None:
+        return
     # get files on harddisk
     print("\n" + str(the_folder_path))
     selected_folder = FileSystemItem(str(the_folder_path))
-    # selected_folder.print_depth_first()
+    # selected_folder.print_depth_first(m)
     # selected_folder.print_breadth_first()
 
     # init sunburst
-    sunburst = selected_folder.create_sunburst_items()
+    m.sunburst = selected_folder.create_sunburst_items()
 
     # mine sunburst -> get min and max values
     # reset the old values, without the root element
-    depth_max = 0
-    last_modified_oldest = 0
-    last_modified_youngest = 0
-    file_size_min = 0
-    file_size_max = 0
-    child_count_min = 0
-    child_count_max = 0
-    for i in range(1, len(sunburst)):
-        depth_max = max(sunburst[i].depth, depth_max)
-        last_modified_oldest = max(sunburst[i].last_modified, last_modified_oldest)
-        last_modified_youngest = min(sunburst[i].last_modified, last_modified_youngest)
-        file_size_min = min(sunburst[i].file_size, file_size_min)
-        file_size_max = max(sunburst[i].file_size, file_size_max)
-        child_count_min = min(sunburst[i].child_count, child_count_min)
-        child_count_max = max(sunburst[i].child_count, child_count_max)
+    m.depth_max = 0
+    m.last_modified_oldest = 0
+    m.last_modified_youngest = 0
+    m.file_size_min = 0
+    m.file_size_max = 0
+    m.child_count_min = 0
+    m.child_count_max = 0
+    for i in range(1, len(m.sunburst)):
+        m.depth_max = max(m.sunburst[i].depth, m.depth_max)
+        m.last_modified_oldest = max(m.sunburst[i].last_modified, m.last_modified_oldest)
+        m.last_modified_youngest = min(m.sunburst[i].last_modified, m.last_modified_youngest)
+        m.file_size_min = min(m.sunburst[i].file_size, m.file_size_min)
+        m.file_size_max = max(m.sunburst[i].file_size, m.file_size_max)
+        m.child_count_min = min(m.sunburst[i].child_count, m.child_count_min)
+        m.child_count_max = max(m.sunburst[i].child_count, m.child_count_max)
 
     # update vars
-    for i in range(len(sunburst)):
-        sunburst[i].update(mapping_mode)
+    for i in range(len(m.sunburst)):
+        m.sunburst[i].update(m)
 
 
 # ------ returns radiuses to have equal areas in each depth ------
@@ -420,25 +425,24 @@ def calc_area_radius(the_depth, the_depth_max):
 
 
 # ------ interaction ------
-def key_released():
-    global mapping_mode
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key == "o" or key == "O":
         select_folder("please select a folder", set_input_folder)
 
     if key == "1":
-        mapping_mode = 1
+        m.mapping_mode = 1
         window_title("last modified: old / young files, global")
     if key == "2":
-        mapping_mode = 2
+        m.mapping_mode = 2
         window_title("file size: big / small files, global")
     if key == "3":
-        mapping_mode = 3
+        m.mapping_mode = 3
         window_title("local folder file size: big / small files, each folder independent")
     if key == "1" or key == "2" or key == "3":
-        for i in range(len(sunburst)):
-            sunburst[i].update(mapping_mode)
+        for i in range(len(m.sunburst)):
+            m.sunburst[i].update(m)
 
 
 def timestamp():

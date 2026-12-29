@@ -35,8 +35,6 @@ tile_count_x = 10
 tile_count_y = 10
 count = 0
 color_step = 6
-end_size = 0
-step_size = 30
 act_random_seed = 0
 
 
@@ -45,7 +43,6 @@ def setup():
 
 
 def draw():
-    global step_size, end_size
     no_stroke()
     background(1.0)
     random_seed(act_random_seed)

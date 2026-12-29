@@ -4,48 +4,48 @@
 # Click the mouse to have it move to a new position.
 from processing_py import *
 
-begin_x = 20.0  # Initial x-coordinate
-begin_y = 10.0  # Initial y-coordinate
-end_x = 570.0  # Final x-coordinate
-end_y = 320.0  # Final y-coordinate
-dist_x = 0.0  # X-axis distance to move
-dist_y = 0.0  # Y-axis distance to move
 exponent = 4  # Determines the curve
-x = 0.0  # Current x-coordinate
-y = 0.0  # Current y-coordinate
 step = 0.01  # Size of each step along the path
-pct = 0.0  # Percentage traveled (0.0 to 1.0)
+
+
+class Model:
+    def __init__(self):
+        self.begin_x = 20.0  # Initial x-coordinate
+        self.begin_y = 10.0  # Initial y-coordinate
+        self.end_x = 570.0  # Final x-coordinate
+        self.end_y = 320.0  # Final y-coordinate
+        self.dist_x = self.end_x - self.begin_x  # X-axis distance to move
+        self.dist_y = self.end_y - self.begin_y  # Y-axis distance to move
+        self.x = 0.0  # Current x-coordinate
+        self.y = 0.0  # Current y-coordinate
+        self.pct = 0.0  # Percentage traveled (0.0 to 1.0)
 
 
 def setup():
-    global dist_x, dist_y
     size(640, 360)
     no_stroke()
-    dist_x = end_x - begin_x
-    dist_y = end_y - begin_y
+    return Model()
 
 
-def draw():
-    global pct, x, y
+def draw(m):
     fill(0.0, 0.01)
     rect(0, 0, width, height)
-    pct += step
-    if pct < 1.0:
-        x = begin_x + (pct * dist_x)
-        y = begin_y + (pow(pct, exponent) * dist_y)
+    m.pct += step
+    if m.pct < 1.0:
+        m.x = m.begin_x + (m.pct * m.dist_x)
+        m.y = m.begin_y + (pow(m.pct, exponent) * m.dist_y)
     fill(1.0)
-    ellipse(x, y, 20, 20)
+    ellipse(m.x, m.y, 20, 20)
 
 
-def mouse_pressed():
-    global pct, begin_x, begin_y, end_x, end_y, dist_x, dist_y
-    pct = 0.0
-    begin_x = x
-    begin_y = y
-    end_x = mouse_x
-    end_y = mouse_y
-    dist_x = end_x - begin_x
-    dist_y = end_y - begin_y
+def mouse_pressed(m):
+    m.pct = 0.0
+    m.begin_x = m.x
+    m.begin_y = m.y
+    m.end_x = mouse_x
+    m.end_y = mouse_y
+    m.dist_x = m.end_x - m.begin_x
+    m.dist_y = m.end_y - m.begin_y
 
 
 run()

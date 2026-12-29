@@ -7,24 +7,26 @@ from processing_py import *
 box_size = 20
 margin = box_size * 2
 depth = 400
-box_fill = None
 
-grid = None
-
-fcount = 0
-lastm = 0
-frate = 0
 fint = 3
 
 
+class Model:
+    def __init__(self):
+        self.grid = create_geometry(topology=TRIANGLES)
+
+        self.fcount = 0
+        self.lastm = 0
+        self.frate = 0
+
+
 def setup():
-    global grid, box_fill
     size(640, 360)
     mode_3d()
     frame_rate(60)
     no_stroke()
 
-    grid = create_geometry(topology=TRIANGLES)
+    model = Model()
 
     # Build grid using multiple translations
     i = -depth / 2 + margin
@@ -36,14 +38,15 @@ def setup():
                 # Base fill color on counter values, abs function
                 # ensures values stay within legal range
                 box_fill = color(constrain(abs(i), 0, 255) / 255, constrain(abs(j), 0, 255) / 255, constrain(abs(k), 0, 255) / 255, 0.2)
-                add_box(grid, k, j, i, box_size, box_fill)
+                add_box(model.grid, k, j, i, box_size, box_fill)
                 k += box_size
             j += box_size
         i += box_size
 
+    return model
 
-def draw():
-    global fcount, lastm, frate
+
+def draw(model):
     background(1.0)
 
     # Center and spin grid
@@ -52,17 +55,17 @@ def draw():
     rotate_y(frame_count * 0.01)
     rotate_x(frame_count * 0.01)
 
-    draw_geometry(grid)
+    draw_geometry(model.grid)
     pop_matrix()
 
-    fcount += 1
+    model.fcount += 1
     m = millis()
-    if m - lastm > 1000 * fint:
-        frate = fcount / fint
-        fcount = 0
-        lastm = m
-        print("fps: " + str(frate))
-    window_title("fps: " + str(frate))
+    if m - model.lastm > 1000 * fint:
+        model.frate = model.fcount / fint
+        model.fcount = 0
+        model.lastm = m
+        print("fps: " + str(model.frate))
+    window_title("fps: " + str(model.frate))
 
 
 # Appends a colored box (8 vertices, 12 triangles) centered at (x, y, z)

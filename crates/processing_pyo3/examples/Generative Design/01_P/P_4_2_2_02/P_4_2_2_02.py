@@ -28,45 +28,47 @@ def get_timestamp():
     return datetime.now().strftime("%y%m%d_%H%M%S")
 
 
-my_cam = None
-
 # interval_time in sec. here 5 min
 interval_time = 5 * 60
 
-seconds_since_start = 0
 start_time = get_timestamp()
-counter = 0
-do_save = True
+
+
+class Model:
+    def __init__(self):
+        print(webcam_list())  # GAP: no way to list the capture devices (Capture.list())
+        # s = "Logitech QuickCam Messenger-WDM"
+        # self.my_cam = create_webcam(s, width, height, 30)
+        self.my_cam = create_webcam(width, height, 30)  # GAP: create_webcam() is in the engine (webcam feature) but not built into this package
+        self.my_cam.start()  # GAP: Webcam.start()
+
+        self.counter = 0
+        self.do_save = True
 
 
 def setup():
-    global my_cam
     size(640, 480)
-    print(webcam_list())  # GAP: no way to list the capture devices (Capture.list())
-    # s = "Logitech QuickCam Messenger-WDM"
-    # my_cam = create_webcam(s, width, height, 30)
-    my_cam = create_webcam(width, height, 30)  # GAP: create_webcam() is in the engine (webcam feature) but not built into this package
-    my_cam.start()  # GAP: Webcam.start()
+    m = Model()
 
     no_stroke()
+    return m
 
 
-def draw():
-    global seconds_since_start, do_save, counter
-    if my_cam.available():  # GAP: Webcam.available() (a new frame has arrived); only is_connected() exists
-        my_cam.read()  # GAP: Webcam.read()
-        image(my_cam, 0, 0)
+def draw(m):
+    if m.my_cam.available():  # GAP: Webcam.available() (a new frame has arrived); only is_connected() exists
+        m.my_cam.read()  # GAP: Webcam.read()
+        image(m.my_cam, 0, 0)
 
         seconds_since_start = millis() // 1000
         interval = seconds_since_start % interval_time
 
-        if interval == 0 and do_save == True:
-            save_file_name = start_time + "-" + str(counter).zfill(5)
+        if interval == 0 and m.do_save == True:
+            save_file_name = start_time + "-" + str(m.counter).zfill(5)
             save_frame(save_file_name + ".png")
-            do_save = False
-            counter += 1
+            m.do_save = False
+            m.counter += 1
         elif interval != 0:
-            do_save = True
+            m.do_save = True
 
         # visualize the time to the next shot
         fill(random(0, 1), random(0, 1), random(0, 1))

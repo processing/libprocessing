@@ -46,10 +46,10 @@ class Letter:
         self.x = x
         self.y = y
 
-    def draw(self):
-        text_size(font_size)
+    def draw(self, m, path_sample_factor, ribbon_width):
+        text_size(m.font_size)
         path = text_to_points(self.char, self.x, self.y, path_sample_factor)
-        stroke(shape_color)
+        stroke(m.shape_color)
 
         d = 0
         while d < ribbon_width:
@@ -70,36 +70,35 @@ class Letter:
                     curve_vertex(pneu.x, pneu.y)
 
             end_shape(CLOSE)
-            d += density
+            d += m.density
 
 
-letters = []
-density = 2.5
-ribbon_width = 92
-shape_color = None
-font_size = 800
 path_simplification = 0
-path_sample_factor = 0.1
 
-text_typed = "a"
 
-font = None
+class Model:
+    def __init__(self):
+        self.letters = []
+        self.density = 2.5
+        self.shape_color = color(0.0)
+        self.font_size = 800
+
+        self.text_typed = "a"
 
 
 def setup():
-    global font, shape_color
     full_screen()
     font = load_font("data/NotoSans-Bold.ttf")
     text_font(font)
     no_fill()
     stroke_weight(1)
-    shape_color = color(0.0)
 
-    create_letters()
+    m = Model()
+    create_letters(m)
+    return m
 
 
-def draw():
-    global path_sample_factor, ribbon_width
+def draw(m):
     background(1.0)
 
     translate(100, height * 0.75)
@@ -107,59 +106,55 @@ def draw():
     path_sample_factor = 0.1 * pow(0.02, mouse_x / width)
     ribbon_width = remap(mouse_y, 0, height, 1, 200)
 
-    for i in range(len(letters)):
-        letters[i].draw()
+    for i in range(len(m.letters)):
+        m.letters[i].draw(m, path_sample_factor, ribbon_width)
 
 
-def create_letters():
-    global letters
-    letters = []
-    chars = list(text_typed)
+def create_letters(m):
+    m.letters = []
+    chars = list(m.text_typed)
 
-    text_size(font_size)
+    text_size(m.font_size)
     x = 0
     for i in range(len(chars)):
         if i > 0:
-            chars_before = text_typed[0:i]
+            chars_before = m.text_typed[0:i]
             x = text_bounds(chars_before, 0, 0)[2]
         new_letter = Letter(chars[i], x, 0)
-        letters.append(new_letter)
+        m.letters.append(new_letter)
 
 
-def key_released():
-    global density, font_size
+def key_released(m):
     if key_code == CONTROL:
         save_frame(timestamp() + ".png")
 
     if key_code == LEFT_ARROW:
-        density *= 1.25
+        m.density *= 1.25
     if key_code == RIGHT_ARROW:
-        density /= 1.25
+        m.density /= 1.25
 
     if key_code == UP_ARROW:
-        font_size *= 1.1
-        create_letters()
+        m.font_size *= 1.1
+        create_letters(m)
     if key_code == DOWN_ARROW:
-        font_size /= 1.1
-        create_letters()
+        m.font_size /= 1.1
+        create_letters(m)
 
     if key_code == ENTER:
-        create_letters()
+        create_letters(m)
 
 
-def key_pressed():
-    global text_typed
+def key_pressed(m):
     if key_code == DELETE or key_code == BACKSPACE:
-        if len(text_typed) > 0:
-            text_typed = text_typed[0 : len(text_typed) - 1]
-            create_letters()
+        if len(m.text_typed) > 0:
+            m.text_typed = m.text_typed[0 : len(m.text_typed) - 1]
+            create_letters(m)
 
 
-def key_typed():
-    global text_typed
+def key_typed(m):
     if key is not None and ord(key) >= 32:
-        text_typed += key
-        create_letters()
+        m.text_typed += key
+        create_letters(m)
 
 
 def timestamp():

@@ -42,57 +42,50 @@ from processing_py import *
 tile_count = 50
 z_scale = 150
 
-# ------ noise ------
-noise_x_range = 10
-noise_y_range = 10
-octaves = 4
-falloff = 0.5
-
 # ------ mesh coloring ------
-mid_color = None
-top_color = None
-bottom_color = None
-stroke_color = None
 threshold = 0.30
 
-# ------ mouse interaction ------
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-zoom = -280
-rotation_x = 0
-rotation_z = 0
-target_rotation_x = -PI / 3
-target_rotation_z = 0
-click_rotation_x = 0
-click_rotation_z = 0
 
-# ------ image output ------
-show_stroke = True
+class Model:
+    def __init__(self):
+        # ------ noise ------
+        self.noise_x_range = 10
+        self.noise_y_range = 10
+        self.octaves = 4
+        self.falloff = 0.5
+
+        # ------ mesh coloring ------
+        self.mid_color = hsva(191, 0.99, 0.63)
+        self.top_color = hsva(0, 0.0, 1.0)
+        self.bottom_color = hsva(0, 0.0, 0.0)
+        self.stroke_color = hsva(0, 0.0, 0.0)
+
+        # ------ mouse interaction ------
+        self.click_x = 0
+        self.click_y = 0
+        self.zoom = -280
+        self.rotation_x = 0
+        self.rotation_z = 0
+        self.target_rotation_x = -PI / 3
+        self.target_rotation_z = 0
+        self.click_rotation_x = 0
+        self.click_rotation_z = 0
+
+        # ------ image output ------
+        self.show_stroke = True
 
 
 def setup():
-    global top_color, mid_color, bottom_color, stroke_color
     size(800, 800)
     mode_3d()
     roughness(0.6)
     cursor(CROSS)
-
-    # colors
-    top_color = hsva(0, 0.0, 1.0)
-    mid_color = hsva(191, 0.99, 0.63)
-    bottom_color = hsva(0, 0.0, 0.0)
-
-    stroke_color = hsva(0, 0.0, 0.0)
+    return Model()
 
 
-def draw():
-    global offset_x, offset_y, target_rotation_x, target_rotation_z
-    global rotation_x, rotation_z, noise_x_range, noise_y_range
-
-    if show_stroke:
-        stroke(stroke_color)
+def draw(m):
+    if m.show_stroke:
+        stroke(m.stroke_color)
     else:
         no_stroke()
 
@@ -101,28 +94,28 @@ def draw():
 
     # ------ set view ------
     push_matrix()
-    translate(0, 0, zoom)
+    translate(0, 0, m.zoom)
 
     if mouse_is_pressed and mouse_button == RIGHT:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
-        target_rotation_x = min(max(click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
-        target_rotation_z = click_rotation_z + offset_x / height * TWO_PI
-    rotation_x += (target_rotation_x - rotation_x) * 0.25
-    rotation_z += (target_rotation_z - rotation_z) * 0.25
-    rotate_x(-rotation_x)
-    rotate_z(-rotation_z)
+        offset_x = mouse_x - m.click_x
+        offset_y = mouse_y - m.click_y
+        m.target_rotation_x = min(max(m.click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
+        m.target_rotation_z = m.click_rotation_z + offset_x / height * TWO_PI
+    m.rotation_x += (m.target_rotation_x - m.rotation_x) * 0.25
+    m.rotation_z += (m.target_rotation_z - m.rotation_z) * 0.25
+    rotate_x(-m.rotation_x)
+    rotate_z(-m.rotation_z)
 
     # ------ mesh noise ------
     if mouse_is_pressed and mouse_button == LEFT:
-        noise_x_range = int(mouse_x / 10)
-        noise_y_range = int(mouse_y / 10)
+        m.noise_x_range = int(mouse_x / 10)
+        m.noise_y_range = int(mouse_y / 10)
 
-    noise_detail(octaves, falloff)
+    noise_detail(m.octaves, m.falloff)
     noise_y_max = 0
 
     tile_size_y = height / tile_count
-    noise_step_y = noise_y_range / tile_count
+    noise_step_y = m.noise_y_range / tile_count
 
     for mesh_y in range(tile_count + 1):
         # each row is one triangle strip, rebuilt every frame
@@ -132,18 +125,18 @@ def draw():
             x = remap(mesh_x, 0, tile_count, -width / 2, width / 2)
             y = remap(mesh_y, 0, tile_count, -height / 2, height / 2)
 
-            noise_x = remap(mesh_x, 0, tile_count, 0, noise_x_range)
-            noise_y = remap(mesh_y, 0, tile_count, 0, noise_y_range)
+            noise_x = remap(mesh_x, 0, tile_count, 0, m.noise_x_range)
+            noise_y = remap(mesh_y, 0, tile_count, 0, m.noise_y_range)
             z1 = noise(noise_x, noise_y)
             z2 = noise(noise_x, noise_y + noise_step_y)
 
             noise_y_max = max(noise_y_max, z1)
             if z1 <= threshold:
                 amount = remap(z1, 0, threshold, 0.15, 1)
-                inter_color = lerp_color(bottom_color, mid_color, amount)
+                inter_color = lerp_color(m.bottom_color, m.mid_color, amount)
             else:
                 amount = remap(z1, threshold, noise_y_max, 0, 1)
-                inter_color = lerp_color(mid_color, top_color, amount)
+                inter_color = lerp_color(m.mid_color, m.top_color, amount)
             strip.color(inter_color)
 
             strip.vertex(x, y, z1 * z_scale)
@@ -152,44 +145,41 @@ def draw():
     pop_matrix()
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_z
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_z = rotation_z
+def mouse_pressed(m):
+    m.click_x = mouse_x
+    m.click_y = mouse_y
+    m.click_rotation_x = m.rotation_x
+    m.click_rotation_z = m.rotation_z
 
 
-def key_pressed():
-    global falloff, octaves, zoom
+def key_pressed(m):
     if key_code == UP_ARROW:
-        falloff += 0.05
+        m.falloff += 0.05
     if key_code == DOWN_ARROW:
-        falloff -= 0.05
-    if falloff > 1.0:
-        falloff = 1.0
-    if falloff < 0.0:
-        falloff = 0.0
+        m.falloff -= 0.05
+    if m.falloff > 1.0:
+        m.falloff = 1.0
+    if m.falloff < 0.0:
+        m.falloff = 0.0
 
     if key_code == LEFT_ARROW:
-        octaves -= 1
+        m.octaves -= 1
     if key_code == RIGHT_ARROW:
-        octaves += 1
-    if octaves < 0:
-        octaves = 0
+        m.octaves += 1
+    if m.octaves < 0:
+        m.octaves = 0
 
     if key == "+":
-        zoom += 20
+        m.zoom += 20
     if key == "-":
-        zoom -= 20
+        m.zoom -= 20
 
 
-def key_released():
-    global show_stroke
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key == "l" or key == "L":
-        show_stroke = not show_stroke
+        m.show_stroke = not m.show_stroke
     if key == " ":
         noise_seed(int(random(100000)))
 

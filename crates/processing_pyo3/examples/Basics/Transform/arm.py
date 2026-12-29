@@ -8,8 +8,6 @@ from processing_py import *
 
 x = 0
 y = 0
-angle1 = 0.0
-angle2 = 0.0
 seg_length = 100
 
 
@@ -24,7 +22,6 @@ def setup():
 
 
 def draw():
-    global angle1, angle2
     background(0.0)
 
     angle1 = (mouse_x / width - 0.5) * -PI

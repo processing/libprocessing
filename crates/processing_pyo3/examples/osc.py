@@ -13,34 +13,35 @@ LISTEN_PORT = 10000
 SEND_HOST = "127.0.0.1"   # this computer
 SEND_PORT = 12000
 
-latest_in = f"nothing received on port {LISTEN_PORT}"
-latest_out = "nothing sent"
-was_pressed = False
+
+class Model:
+    def __init__(self):
+        self.osc = Osc(LISTEN_PORT)
+        self.latest_in = f"nothing received on port {LISTEN_PORT}"
+        self.latest_out = "nothing sent"
+        self.was_pressed = False
 
 
 def setup():
-    global osc
     size(640, 480)
     no_stroke()
-    osc = Osc(LISTEN_PORT)
     print(f"listening on port {LISTEN_PORT}, sending to {SEND_HOST}:{SEND_PORT}")
+    return Model()
 
 
-def draw():
-    global latest_in, latest_out, was_pressed
-
+def draw(m):
     # OSC IN
-    for msg in osc.read():
-        latest_in = f"{msg}  from {msg.host}:{msg.port}"
+    for msg in m.osc.read():
+        m.latest_in = f"{msg}  from {msg.host}:{msg.port}"
 
     # OSC OUT
     if mouse_x != pmouse_x or mouse_y != pmouse_y:
-        sent = osc.send(SEND_HOST, SEND_PORT, "/mouse", mouse_x / width, mouse_y / height)
-        latest_out = f"{sent}  to {sent.host}:{sent.port}"
-    if mouse_is_pressed != was_pressed:
-        sent = osc.send(SEND_HOST, SEND_PORT, "/click", 1 if mouse_is_pressed else 0)
-        latest_out = f"{sent}  to {sent.host}:{sent.port}"
-        was_pressed = mouse_is_pressed
+        sent = m.osc.send(SEND_HOST, SEND_PORT, "/mouse", mouse_x / width, mouse_y / height)
+        m.latest_out = f"{sent}  to {sent.host}:{sent.port}"
+    if mouse_is_pressed != m.was_pressed:
+        sent = m.osc.send(SEND_HOST, SEND_PORT, "/click", 1 if mouse_is_pressed else 0)
+        m.latest_out = f"{sent}  to {sent.host}:{sent.port}"
+        m.was_pressed = mouse_is_pressed
 
     background(0)
 
@@ -58,7 +59,7 @@ def draw():
     text_size(14)
     text(f"OSC OUT: {SEND_HOST}:{SEND_PORT}", 12, 22)
     text(f"OSC IN: port {LISTEN_PORT}", 12, 42)
-    text("OSC OUT: " + latest_out, 12, height - 22)
-    text("OSC IN: " + latest_in, 12, height - 42)
+    text("OSC OUT: " + m.latest_out, 12, height - 22)
+    text("OSC IN: " + m.latest_in, 12, height - 42)
 
 run()

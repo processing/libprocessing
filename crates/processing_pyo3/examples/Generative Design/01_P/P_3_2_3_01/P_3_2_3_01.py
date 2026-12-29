@@ -36,28 +36,30 @@ from datetime import datetime
 
 from processing_py import *
 
-typed_key = "a"
 spacing = 20
 space_width = 150  # width of letter ' '
 font_size = 200
 line_spacing = font_size * 1.5
 step_size = 2
-dance_factor = 1
-letter_x = 50
-text_w = 50
-letter_y = line_spacing
 
 # distance between two points on the outline
 segment_length = 25
 
-font = None
-pnts = []
 
-freeze = False
+class Model:
+    def __init__(self):
+        typed_key = "a"
+        self.letter_x = 50
+        self.letter_y = line_spacing
+
+        #  ------ get the points on the curve's shape  ------
+        self.pnts = text_to_points(typed_key, 0, 0, 1 / segment_length)
+        self.text_w = get_width(self.pnts)
+
+        self.freeze = False
 
 
 def setup():
-    global font, pnts, text_w
     size(1200, 800)
     # make window resizable
     window_resizable(True)
@@ -68,20 +70,17 @@ def setup():
     text_font(font)
     text_size(font_size)
 
-    #  ------ get the points on the curve's shape  ------
-    pnts = text_to_points(typed_key, 0, 0, 1 / segment_length)
-    text_w = get_width(pnts)
-
     background(1.0)
+    return Model()
 
 
-def draw():
-    global dance_factor
+def draw(m):
+    pnts = m.pnts
     no_fill()
     push_matrix()
 
     # translation according the amoutn of letters
-    translate(letter_x, letter_y)
+    translate(m.letter_x, m.letter_y)
 
     # distortion on/off
     if mouse_is_pressed:
@@ -135,47 +134,45 @@ def get_width(points):
     return max_x - min_x
 
 
-def key_released():
-    global freeze
+def key_released(m):
     if key_code == TAB:
         save_frame(timestamp() + "_##.png")
     if key_code == SHIFT:
         # switch loop on/off
-        freeze = not freeze
-        if freeze == True:
+        m.freeze = not m.freeze
+        if m.freeze == True:
             no_loop()
         else:
             loop()
 
 
-def key_pressed():
-    global typed_key, pnts, text_w, letter_x, letter_y, freeze
+def key_pressed(m):
     if key_code == ENTER:
-        pnts = []
-        letter_y += line_spacing
-        text_w = letter_x = 20
+        m.pnts = []
+        m.letter_y += line_spacing
+        m.text_w = m.letter_x = 20
     elif key_code == ESCAPE or key_code == TAB:
         pass
     elif key_code == BACKSPACE or key_code == DELETE:
         background(1.0)
-        pnts = []
-        text_w = letter_x = 0
-        letter_y = line_spacing
-        freeze = False
+        m.pnts = []
+        m.text_w = m.letter_x = 0
+        m.letter_y = line_spacing
+        m.freeze = False
         loop()
     elif key == " ":
-        pnts = []
-        letter_x += space_width
-        freeze = False
+        m.pnts = []
+        m.letter_x += space_width
+        m.freeze = False
         loop()
     elif key is not None:
         typed_key = key
         # add to actual pos the letter width
-        text_w += spacing
-        letter_x += text_w
-        pnts = text_to_points(typed_key, 0, 0, 1 / segment_length)
-        text_w = get_width(pnts)
-        freeze = False
+        m.text_w += spacing
+        m.letter_x += m.text_w
+        m.pnts = text_to_points(typed_key, 0, 0, 1 / segment_length)
+        m.text_w = get_width(m.pnts)
+        m.freeze = False
         loop()
 
 

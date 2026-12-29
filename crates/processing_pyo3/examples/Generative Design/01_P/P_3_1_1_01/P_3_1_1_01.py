@@ -31,59 +31,56 @@ from datetime import datetime
 
 from processing_py import *
 
-do_save = False
-
-text_typed = "Type slow and fast!"
-font_sizes = [0.0] * len(text_typed)
 min_font_size = 15
 max_font_size = 800
-new_font_size = 0
 
-p_millis = 0
 max_time_delta = 5000.0
 
-spacing = 2  # line height
 tracking = 0  # between letters
-font = None
+
+
+class Model:
+    def __init__(self):
+        self.do_save = False
+
+        self.text_typed = "Type slow and fast!"
+        # init font_sizes
+        self.font_sizes = [min_font_size] * len(self.text_typed)
+        self.new_font_size = 0
+
+        self.font = create_font("Arial")
+
+        self.p_millis = millis()
 
 
 def setup():
-    global font, p_millis
     size(800, 600)
     # make window resizable
     window_resizable(True)
 
-    font = create_font("Arial")
-
     no_cursor()
-
-    # init font_sizes
-    for i in range(len(text_typed)):
-        font_sizes[i] = min_font_size
-
-    p_millis = millis()
+    return Model()
 
 
-def draw():
-    global spacing, new_font_size, do_save
+def draw(m):
     background(1.0)
     text_align(LEFT)
     fill(0.0)
     no_stroke()
 
-    spacing = remap(mouse_y, 0, height, 0, 120)
+    spacing = remap(mouse_y, 0, height, 0, 120)  # line height
     translate(0, 200 + spacing)
 
     x = 0
     y = 0
     font_size = 20
 
-    for i in range(len(text_typed)):
+    for i in range(len(m.text_typed)):
         # get fontsize for the actual letter from the list
-        font_size = font_sizes[i]
-        text_font(font)
+        font_size = m.font_sizes[i]
+        text_font(m.font)
         text_size(font_size)
-        letter = text_typed[i]
+        letter = m.text_typed[i]
         letter_width = text_width(letter) + tracking
 
         if x + letter_width > width:
@@ -97,43 +94,41 @@ def draw():
         x += letter_width
 
     # blinking cursor after text
-    time_delta = millis() - p_millis
-    new_font_size = remap(time_delta, 0, max_time_delta, min_font_size, max_font_size)
-    new_font_size = min(new_font_size, max_font_size)
+    time_delta = millis() - m.p_millis
+    m.new_font_size = remap(time_delta, 0, max_time_delta, min_font_size, max_font_size)
+    m.new_font_size = min(m.new_font_size, max_font_size)
 
     fill(0.78, 0.12, 0.16)
     if frame_count // 10 % 2 == 0:
         fill(1.0)
-    rect(x, y, new_font_size / 2, new_font_size / 20)
+    rect(x, y, m.new_font_size / 2, m.new_font_size / 20)
 
-    if do_save:
-        do_save = False
+    if m.do_save:
+        m.do_save = False
         save_frame(timestamp() + "_##.png")
 
 
-def key_released():
-    global do_save
+def key_released(m):
     # export png
     if key_code == CONTROL:
-        do_save = True
+        m.do_save = True
 
 
-def key_pressed():
-    global text_typed, p_millis
+def key_pressed(m):
     if key is not None:
         if key_code == DELETE or key_code == BACKSPACE:
-            if len(text_typed) > 0:
-                text_typed = text_typed[0:max(0, len(text_typed) - 1)]
-                font_sizes.pop()
+            if len(m.text_typed) > 0:
+                m.text_typed = m.text_typed[0:max(0, len(m.text_typed) - 1)]
+                m.font_sizes.pop()
         elif key_code == TAB or key_code == ENTER or key_code == ESCAPE:
             # disable those keys
             pass
         else:
-            text_typed += key
-            font_sizes.append(new_font_size)
+            m.text_typed += key
+            m.font_sizes.append(m.new_font_size)
 
         # reset timer
-        p_millis = millis()
+        m.p_millis = millis()
 
 
 # timestamp

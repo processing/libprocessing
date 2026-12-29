@@ -35,30 +35,32 @@
 from processing_py import *
 
 point_count = 600
-freq_x = 1
-freq_y = 4
-freq_z = 2
-phi_x = 0
-phi_y = 0
-
-lissajous_points = []
-
-# the triangles and the path are kept as geometries, rebuilt whenever the points change
-triangles = None
-path = None
 
 # ------ mouse interaction ------
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
 zoom = -400
-rotation_x = 0
-rotation_y = 0
-target_rotation_x = 0
-target_rotation_y = 0
-click_rotation_x = 0
-click_rotation_y = 0
+
+
+class Model:
+    def __init__(self):
+        self.freq_x = 1
+        self.freq_y = 4
+        self.freq_z = 2
+        self.phi_x = 0
+        self.phi_y = 0
+
+        # the triangles and the path are kept as geometries, rebuilt whenever the points change
+        self.triangles = None
+        self.path = None
+
+        # ------ mouse interaction ------
+        self.click_x = 0
+        self.click_y = 0
+        self.rotation_x = 0
+        self.rotation_y = 0
+        self.target_rotation_x = 0
+        self.target_rotation_y = 0
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
 
 
 def setup():
@@ -66,11 +68,12 @@ def setup():
     mode_3d()
     roughness(0.6)
 
-    calculate_lissajous_points()
+    m = Model()
+    calculate_lissajous_points(m)
+    return m
 
 
-def draw():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y
+def draw(m):
     background(1.0)
 
     lights()
@@ -79,107 +82,104 @@ def draw():
     translate(0, 0, zoom)
 
     if mouse_is_pressed and mouse_button == RIGHT:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
+        offset_x = mouse_x - m.click_x
+        offset_y = mouse_y - m.click_y
 
-        target_rotation_x = min(max(click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
-        target_rotation_y = click_rotation_y + offset_x / height * TWO_PI
+        m.target_rotation_x = min(max(m.click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
+        m.target_rotation_y = m.click_rotation_y + offset_x / height * TWO_PI
 
-    rotation_x += (target_rotation_x - rotation_x) * 0.25
-    rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(-rotation_x)
-    rotate_y(rotation_y)
+    m.rotation_x += (m.target_rotation_x - m.rotation_x) * 0.25
+    m.rotation_y += (m.target_rotation_y - m.rotation_y) * 0.25
+    rotate_x(-m.rotation_x)
+    rotate_y(m.rotation_y)
 
     # ------ draw triangles ------
     no_stroke()
     fill(1.0)
-    draw_geometry(triangles)
+    draw_geometry(m.triangles)
 
     # ------ draw lissajous path ------
     stroke(0.0)
     stroke_weight(1)
     no_fill()
-    draw_geometry(path)
+    draw_geometry(m.path)
 
 
-def calculate_lissajous_points():
-    global lissajous_points, triangles, path
+def calculate_lissajous_points(m):
     lissajous_points = []
     f = width / 2
 
     for i in range(point_count + 1):
         angle = remap(i, 0, point_count, 0, TWO_PI)
-        x = sin(angle * freq_x + radians(phi_x)) * sin(angle * 2) * f
-        y = sin(angle * freq_y + radians(phi_y)) * f
-        z = sin(angle * freq_z) * f
+        x = sin(angle * m.freq_x + radians(m.phi_x)) * sin(angle * 2) * f
+        y = sin(angle * m.freq_y + radians(m.phi_y)) * f
+        z = sin(angle * m.freq_z) * f
         lissajous_points.append(Vec3(x, y, z))
 
     # ------ triangles ------
-    triangles = create_geometry(topology=TRIANGLES)
+    m.triangles = create_geometry(topology=TRIANGLES)
     for i in range(point_count - 2):
         if i % 3 == 0:
             # lit geometry needs a normal per vertex
             n = lissajous_points[i].cross(lissajous_points[i + 2])
             n = n.normalized()
-            triangles.normal(n.x, n.y, n.z)
+            m.triangles.normal(n.x, n.y, n.z)
             # gradient for every trinangle to lissajou path
-            triangles.color(50 / 255, 50 / 255, 50 / 255, 1.0)
-            triangles.vertex(0, 0, 0)
-            triangles.color(200 / 255, 200 / 255, 200 / 255, 1.0)
-            triangles.vertex(lissajous_points[i].x, lissajous_points[i].y, lissajous_points[i].z)
-            triangles.vertex(lissajous_points[i + 2].x, lissajous_points[i + 2].y, lissajous_points[i + 2].z)
+            m.triangles.color(50 / 255, 50 / 255, 50 / 255, 1.0)
+            m.triangles.vertex(0, 0, 0)
+            m.triangles.color(200 / 255, 200 / 255, 200 / 255, 1.0)
+            m.triangles.vertex(lissajous_points[i].x, lissajous_points[i].y, lissajous_points[i].z)
+            m.triangles.vertex(lissajous_points[i + 2].x, lissajous_points[i + 2].y, lissajous_points[i + 2].z)
 
     # ------ lissajous path ------
-    path = create_geometry(topology=LINE_STRIP)
+    m.path = create_geometry(topology=LINE_STRIP)
     for i in range(point_count + 1):
-        path.color(1.0, 1.0, 1.0, 1.0)
-        path.vertex(lissajous_points[i].x, lissajous_points[i].y, lissajous_points[i].z)
+        m.path.color(1.0, 1.0, 1.0, 1.0)
+        m.path.vertex(lissajous_points[i].x, lissajous_points[i].y, lissajous_points[i].z)
 
 
-def key_pressed():
-    global freq_x, freq_y, freq_z, phi_x, phi_y
+def key_pressed(m):
     if key == "s" or key == "S":
-        save_frame(str(freq_x) + "_" + str(freq_y) + "_" + str(freq_z) + "_" + str(int(phi_x)) + "_" + str(int(phi_y)) + ".png")
+        save_frame(str(m.freq_x) + "_" + str(m.freq_y) + "_" + str(m.freq_z) + "_" + str(int(m.phi_x)) + "_" + str(int(m.phi_y)) + ".png")
 
     if key == "1":
-        freq_x -= 1
+        m.freq_x -= 1
     if key == "2":
-        freq_x += 1
-    freq_x = max(freq_x, 1)
+        m.freq_x += 1
+    m.freq_x = max(m.freq_x, 1)
 
     if key == "3":
-        freq_y -= 1
+        m.freq_y -= 1
     if key == "4":
-        freq_y += 1
-    freq_y = max(freq_y, 1)
+        m.freq_y += 1
+    m.freq_y = max(m.freq_y, 1)
 
     if key == "5":
-        freq_z -= 1
+        m.freq_z -= 1
     if key == "6":
-        freq_z += 1
-    freq_z = max(freq_z, 1)
+        m.freq_z += 1
+    m.freq_z = max(m.freq_z, 1)
 
     if key_code == LEFT_ARROW:
-        phi_x -= 15
+        m.phi_x -= 15
     if key_code == RIGHT_ARROW:
-        phi_x += 15
+        m.phi_x += 15
 
     if key_code == DOWN_ARROW:
-        phi_y -= 15
+        m.phi_y -= 15
     if key_code == UP_ARROW:
-        phi_y += 15
+        m.phi_y += 15
 
-    calculate_lissajous_points()
+    calculate_lissajous_points(m)
 
-    print("freqX: " + str(freq_x) + ", freqY: " + str(freq_y) + ", freqZ: " + str(freq_z) + ", phiX: " + str(phi_x) + ", phiY: " + str(phi_y))
+    print("freqX: " + str(m.freq_x) + ", freqY: " + str(m.freq_y) + ", freqZ: " + str(m.freq_z) + ", phiX: " + str(m.phi_x) + ", phiY: " + str(m.phi_y))
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(m):
+    m.click_x = mouse_x
+    m.click_y = mouse_y
+    m.click_rotation_x = m.rotation_x
+    m.click_rotation_y = m.rotation_y
 
 
 run()

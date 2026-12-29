@@ -38,10 +38,13 @@ from datetime import datetime
 
 from processing_py import *
 
-col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
-line_length = 0
-angle = 0
-angle_speed = 1.0
+
+class Model:
+    def __init__(self):
+        self.col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
+        self.line_length = 0
+        self.angle = 0
+        self.angle_speed = 1.0
 
 
 def setup():
@@ -49,31 +52,29 @@ def setup():
     size(display_width, display_height)
     background(1.0)
     cursor(CROSS)
+    return Model()
 
 
-def draw():
-    global angle
+def draw(m):
     if mouse_is_pressed:
         push_matrix()
         stroke_weight(1.0)
         no_fill()
-        stroke(col)
+        stroke(m.col)
         translate(mouse_x, mouse_y)
-        rotate(radians(angle))
-        line(0, 0, line_length, 0)
+        rotate(radians(m.angle))
+        line(0, 0, m.line_length, 0)
         pop_matrix()
 
-        angle += angle_speed
+        m.angle += m.angle_speed
 
 
-def mouse_pressed():
-    global line_length
+def mouse_pressed(m):
     # create a new random line length
-    line_length = random(70, 200)
+    m.line_length = random(70, 200)
 
 
-def key_released():
-    global angle, angle_speed, col
+def key_released(m):
     if key_code == DELETE or key_code == BACKSPACE:
         background(1.0)
     if key == "s" or key == "S":
@@ -81,34 +82,33 @@ def key_released():
 
     # reverse direction and mirrow angle
     if key == "d" or key == "D":
-        angle = angle + 180
-        angle_speed = angle_speed * -1
+        m.angle = m.angle + 180
+        m.angle_speed = m.angle_speed * -1
 
     # r g b alpha
     if key == " ":
-        col = color(random(1.0), random(1.0), random(1.0), random(80 / 255, 150 / 255))
+        m.col = color(random(1.0), random(1.0), random(1.0), random(80 / 255, 150 / 255))
 
     # default colors from 1 to 4
     if key == "1":
-        col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
+        m.col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
     if key == "2":
-        col = color(0.0, 130 / 255, 164 / 255, 100 / 255)
+        m.col = color(0.0, 130 / 255, 164 / 255, 100 / 255)
     if key == "3":
-        col = color(87 / 255, 35 / 255, 129 / 255, 100 / 255)
+        m.col = color(87 / 255, 35 / 255, 129 / 255, 100 / 255)
     if key == "4":
-        col = color(197 / 255, 0.0, 123 / 255, 100 / 255)
+        m.col = color(197 / 255, 0.0, 123 / 255, 100 / 255)
 
 
-def key_pressed():
-    global line_length, angle_speed
+def key_pressed(m):
     if key_code == UP_ARROW:
-        line_length += 5
+        m.line_length += 5
     if key_code == DOWN_ARROW:
-        line_length -= 5
+        m.line_length -= 5
     if key_code == LEFT_ARROW:
-        angle_speed -= 0.5
+        m.angle_speed -= 0.5
     if key_code == RIGHT_ARROW:
-        angle_speed += 0.5
+        m.angle_speed += 0.5
 
 
 def timestamp():

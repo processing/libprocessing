@@ -8,12 +8,15 @@ from processing_py import *
 box_size = 20
 margin = box_size * 2
 depth = 400
-box_fill = None
 
-fcount = 0
-lastm = 0
-frate = 0
 fint = 3
+
+
+class Model:
+    def __init__(self):
+        self.fcount = 0
+        self.lastm = 0
+        self.frate = 0
 
 
 def setup():
@@ -21,10 +24,10 @@ def setup():
     mode_3d()
     frame_rate(60)
     no_stroke()
+    return Model()
 
 
-def draw():
-    global box_fill, fcount, lastm, frate
+def draw(model):
     background(1.0)
 
     # Center and spin grid
@@ -53,14 +56,14 @@ def draw():
         i += box_size
     pop_matrix()
 
-    fcount += 1
+    model.fcount += 1
     m = millis()
-    if m - lastm > 1000 * fint:
-        frate = fcount / fint
-        fcount = 0
-        lastm = m
-        print("fps: " + str(frate))
-    window_title("fps: " + str(frate))
+    if m - model.lastm > 1000 * fint:
+        model.frate = model.fcount / fint
+        model.fcount = 0
+        model.lastm = m
+        print("fps: " + str(model.frate))
+    window_title("fps: " + str(model.frate))
 
 
 run()

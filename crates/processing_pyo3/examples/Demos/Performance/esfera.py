@@ -6,66 +6,68 @@
 from processing_py import *
 
 cuantos = 16000
-lista = []
-radio = 200
-rx = 0
-ry = 0
-pelos = None
+
+
+class Model:
+    def __init__(self):
+        self.radio = height / 3.5
+        self.lista = []
+        self.rx = 0
+        self.ry = 0
+        self.pelos = create_geometry(topology=LINES)
 
 
 def setup():
-    global radio, pelos
     size(1024, 768)
     mode_3d()
 
-    radio = height / 3.5
+    m = Model()
 
     # Two vertices per hair: black at the root, translucent gray at the tip
-    pelos = create_geometry(topology=LINES)
     for i in range(cuantos):
-        lista.append(Pelo(i))
-        pelos.color(0.0, 0.0, 0.0, 1.0)
-        pelos.vertex(0, 0, 0)
-        pelos.color(0.78, 0.78, 0.78, 0.59)
-        pelos.vertex(0, 0, 0)
-        pelos.index(2 * i)
-        pelos.index(2 * i + 1)
+        m.lista.append(Pelo(i, m.radio))
+        m.pelos.color(0.0, 0.0, 0.0, 1.0)
+        m.pelos.vertex(0, 0, 0)
+        m.pelos.color(0.78, 0.78, 0.78, 0.59)
+        m.pelos.vertex(0, 0, 0)
+        m.pelos.index(2 * i)
+        m.pelos.index(2 * i + 1)
     noise_detail(3)
+    return m
 
 
-def draw():
-    global rx, ry
+def draw(m):
     background(0.0)
 
     rxp = (mouse_x - (width / 2)) * 0.005
     ryp = (mouse_y - (height / 2)) * 0.005
-    rx = rx * 0.9 + rxp * 0.1
-    ry = ry * 0.9 + ryp * 0.1
+    m.rx = m.rx * 0.9 + rxp * 0.1
+    m.ry = m.ry * 0.9 + ryp * 0.1
 
-    rotate_y(rx)
-    rotate_x(ry)
+    rotate_y(m.rx)
+    rotate_x(m.ry)
     fill(0.0)
     no_stroke()
-    sphere(radio)
+    sphere(m.radio)
 
-    for i in range(len(lista)):
-        lista[i].dibujar()
+    for i in range(len(m.lista)):
+        m.lista[i].dibujar(m.radio, m.pelos)
 
     # Lines take the stroke color, multiplied by the vertex colors
     stroke(1.0)
     stroke_weight(1)
-    draw_geometry(pelos)
+    draw_geometry(m.pelos)
 
 
 class Pelo:
-    def __init__(self, index):
+    def __init__(self, index, radio):
         self.index = index
         self.z = random(-radio, radio)
         self.phi = random(TWO_PI)
         self.largo = random(1.15, 1.2)
         self.theta = asin(self.z / radio)
 
-    def dibujar(self):
+    def dibujar(self, radio, pelos):
         off = (noise(millis() * 0.0005, sin(self.phi)) - 0.5) * 0.3
         offb = (noise(millis() * 0.0007, sin(self.z) * 0.01) - 0.5) * 0.3
 

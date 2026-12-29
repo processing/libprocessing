@@ -32,104 +32,99 @@ from datetime import datetime
 
 from processing_py import *
 
-img = None
 
-tile_count_x = 4
-tile_count_y = 4
-tile_count = tile_count_x * tile_count_y
-image_tiles = [None] * tile_count
+class Model:
+    def __init__(self):
+        self.img = load_image("data/image.jpg")
 
-tile_width = 0
-tile_height = 0
+        self.tile_count_x = 4
+        self.tile_count_y = 4
+        tile_count = self.tile_count_x * self.tile_count_y
+        self.image_tiles = [None] * tile_count
 
-crop_x = 0
-crop_y = 0
+        self.tile_width = width // self.tile_count_y
+        self.tile_height = height // self.tile_count_x
 
-select_mode = True
-random_mode = False
+        self.crop_x = 0
+        self.crop_y = 0
+
+        self.select_mode = True
+        self.random_mode = False
 
 
 def setup():
-    global img, tile_width, tile_height
     size(1600, 1200)
-    img = load_image("data/image.jpg")
-    image(img, 0, 0)
+    m = Model()
+    image(m.img, 0, 0)
     no_cursor()
-
-    tile_width = width // tile_count_y
-    tile_height = height // tile_count_x
+    return m
 
 
-def draw():
-    global crop_x, crop_y
-    if select_mode == True:
+def draw(m):
+    if m.select_mode == True:
         # in selection mode, a white selection rectangle is drawn over the image
-        crop_x = constrain(int(mouse_x), 0, width - tile_width)
-        crop_y = constrain(int(mouse_y), 0, height - tile_height)
-        image(img, 0, 0)
+        m.crop_x = constrain(int(mouse_x), 0, width - m.tile_width)
+        m.crop_y = constrain(int(mouse_y), 0, height - m.tile_height)
+        image(m.img, 0, 0)
         no_fill()
         stroke(1.0)
-        rect(crop_x, crop_y, tile_width, tile_height)
+        rect(m.crop_x, m.crop_y, m.tile_width, m.tile_height)
     else:
         # reassemble image
         i = 0
-        for grid_y in range(tile_count_y):
-            for grid_x in range(tile_count_x):
-                image(image_tiles[i], grid_x * tile_width, grid_y * tile_height)
+        for grid_y in range(m.tile_count_y):
+            for grid_x in range(m.tile_count_x):
+                image(m.image_tiles[i], grid_x * m.tile_width, grid_y * m.tile_height)
                 i += 1
 
 
-def crop_tiles():
-    global tile_width, tile_height, tile_count, image_tiles, crop_x, crop_y
-    tile_width = width // tile_count_y
-    tile_height = height // tile_count_x
-    tile_count = tile_count_x * tile_count_y
-    image_tiles = [None] * tile_count
+def crop_tiles(m):
+    m.tile_width = width // m.tile_count_y
+    m.tile_height = height // m.tile_count_x
+    tile_count = m.tile_count_x * m.tile_count_y
+    m.image_tiles = [None] * tile_count
 
     i = 0
-    for grid_y in range(tile_count_y):
-        for grid_x in range(tile_count_x):
-            if random_mode:
-                crop_x = int(random(mouse_x - tile_width / 2, mouse_x + tile_width / 2))
-                crop_y = int(random(mouse_y - tile_height / 2, mouse_y + tile_height / 2))
-            crop_x = constrain(crop_x, 0, width - tile_width)
-            crop_y = constrain(crop_y, 0, height - tile_height)
-            image_tiles[i] = img.get(crop_x, crop_y, tile_width, tile_height)
+    for grid_y in range(m.tile_count_y):
+        for grid_x in range(m.tile_count_x):
+            if m.random_mode:
+                m.crop_x = int(random(mouse_x - m.tile_width / 2, mouse_x + m.tile_width / 2))
+                m.crop_y = int(random(mouse_y - m.tile_height / 2, mouse_y + m.tile_height / 2))
+            m.crop_x = constrain(m.crop_x, 0, width - m.tile_width)
+            m.crop_y = constrain(m.crop_y, 0, height - m.tile_height)
+            m.image_tiles[i] = m.img.get(m.crop_x, m.crop_y, m.tile_width, m.tile_height)
             i += 1
 
 
-def mouse_moved():
-    global select_mode
-    select_mode = True
+def mouse_moved(m):
+    m.select_mode = True
 
 
-def mouse_released():
-    global select_mode
-    select_mode = False
-    crop_tiles()
+def mouse_released(m):
+    m.select_mode = False
+    crop_tiles(m)
 
 
-def key_released():
-    global random_mode, tile_count_x, tile_count_y
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "r" or key == "R":
-        random_mode = not random_mode
-        crop_tiles()
+        m.random_mode = not m.random_mode
+        crop_tiles(m)
 
     if key == "1":
-        tile_count_y = 4
-        tile_count_x = 4
-        crop_tiles()
+        m.tile_count_y = 4
+        m.tile_count_x = 4
+        crop_tiles(m)
     if key == "2":
-        tile_count_y = 10
-        tile_count_x = 10
-        crop_tiles()
+        m.tile_count_y = 10
+        m.tile_count_x = 10
+        crop_tiles(m)
     if key == "3":
-        tile_count_y = 20
-        tile_count_x = 20
-        crop_tiles()
+        m.tile_count_y = 20
+        m.tile_count_x = 20
+        crop_tiles(m)
 
 
 # timestamp

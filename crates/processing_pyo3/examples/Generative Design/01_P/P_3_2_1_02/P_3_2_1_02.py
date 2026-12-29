@@ -37,48 +37,45 @@ from datetime import datetime
 
 from processing_py import *
 
-do_save = False
-
-font = None
-
-text_typed = "Type ...!"
-
-shape_set = 0
-module1 = None
-module2 = None
-
 # distance between two points on the outline
 segment_length = 6
 
 
+class Model:
+    def __init__(self):
+        self.do_save = False
+
+        self.text_typed = "Type ...!"
+
+        self.shape_set = 0
+        self.module1 = load_svg("data/A_01.svg").geometry()
+        self.module2 = load_svg("data/A_02.svg").geometry()
+        self.module1.clear_colors()
+        self.module2.clear_colors()
+
+
 def setup():
-    global font, module1, module2
     size(1024, 500)
     # make window resizable
     window_resizable(True)
-
-    module1 = load_svg("data/A_01.svg").geometry()
-    module2 = load_svg("data/A_02.svg").geometry()
-    module1.clear_colors()
-    module2.clear_colors()
 
     # load a truetype font
     font = load_font("data/FreeSans.ttf")
     text_font(font)
     text_size(200)
+    return Model()
 
 
-def draw():
-    global do_save
+def draw(m):
     background(1.0)
     no_stroke()
 
     # margin border
     translate(60, 300)
 
-    if len(text_typed) > 0:
+    if len(m.text_typed) > 0:
         # get the points on font outline
-        pnts = text_to_points(text_typed, 0, 0, 1 / segment_length)
+        pnts = text_to_points(m.text_typed, 0, 0, 1 / segment_length)
 
         # ------ svg modules ------
         # module1
@@ -94,7 +91,7 @@ def draw():
                 rotate(angle)
                 rotate(radians(-mouse_x))
                 module_size = diameter + (mouse_y / 2.5)
-                draw_geometry(module1, -module_size / 2, -module_size / 2, module_size, module_size)
+                draw_geometry(m.module1, -module_size / 2, -module_size / 2, module_size, module_size)
                 pop_matrix()
 
         # module2
@@ -110,45 +107,43 @@ def draw():
                 rotate(angle)
                 rotate(radians(mouse_x))
                 module_size = diameter + (mouse_y / 2.5)
-                draw_geometry(module2, -module_size / 2, -module_size / 2, module_size, module_size)
+                draw_geometry(m.module2, -module_size / 2, -module_size / 2, module_size, module_size)
                 pop_matrix()
 
-        if do_save:
-            do_save = False
+        if m.do_save:
+            m.do_save = False
             save_frame(timestamp() + ".png")
 
 
-def key_released():
-    global do_save
+def key_released(m):
     if key_code == CONTROL:
-        do_save = True
+        m.do_save = True
 
 
-def key_pressed():
-    global text_typed, shape_set, module1, module2
+def key_pressed(m):
     if key == "1" or key_code == DELETE or key_code == BACKSPACE:
-        text_typed = text_typed[0 : max(0, len(text_typed) - 1)]
+        m.text_typed = m.text_typed[0 : max(0, len(m.text_typed) - 1)]
     elif key_code == TAB or key_code == ENTER or key_code == ESCAPE:
         pass
     elif key is not None:
-        text_typed += key
+        m.text_typed += key
 
     if key_code == ALT:
-        shape_set = (shape_set + 1) % 4
-        if shape_set == 0:
-            module1 = load_svg("data/A_01.svg").geometry()
-            module2 = load_svg("data/A_02.svg").geometry()
-        elif shape_set == 1:
-            module1 = load_svg("data/B_01.svg").geometry()
-            module2 = load_svg("data/B_02.svg").geometry()
-        elif shape_set == 2:
-            module1 = load_svg("data/C_01.svg").geometry()
-            module2 = load_svg("data/C_02.svg").geometry()
-        elif shape_set == 3:
-            module1 = load_svg("data/D_01.svg").geometry()
-            module2 = load_svg("data/D_02.svg").geometry()
-        module1.clear_colors()
-        module2.clear_colors()
+        m.shape_set = (m.shape_set + 1) % 4
+        if m.shape_set == 0:
+            m.module1 = load_svg("data/A_01.svg").geometry()
+            m.module2 = load_svg("data/A_02.svg").geometry()
+        elif m.shape_set == 1:
+            m.module1 = load_svg("data/B_01.svg").geometry()
+            m.module2 = load_svg("data/B_02.svg").geometry()
+        elif m.shape_set == 2:
+            m.module1 = load_svg("data/C_01.svg").geometry()
+            m.module2 = load_svg("data/C_02.svg").geometry()
+        elif m.shape_set == 3:
+            m.module1 = load_svg("data/D_01.svg").geometry()
+            m.module2 = load_svg("data/D_02.svg").geometry()
+        m.module1.clear_colors()
+        m.module2.clear_colors()
 
 
 # timestamp

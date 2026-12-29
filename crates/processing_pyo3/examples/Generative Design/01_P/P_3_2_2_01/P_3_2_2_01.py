@@ -37,31 +37,31 @@ from datetime import datetime
 
 from processing_py import *
 
-do_save = False
-
-font = None
-# text_typed = "HELLO"
-
-# text_typed = "When you’re creating"
-# text_typed = "your own shit, man,"
-# text_typed = "even the sky ain’t"
-# text_typed = "  the limit."
-text_typed = "Charles Mingus"
-
-# text_typed = "WHEN YOU’RE CREATING"
-# text_typed = "your own shit, man,"
-# text_typed = "even the sky ain’t"
-# text_typed = "the limit."
-
-
-filled = False
-
 # distance between two points on the outline
 segment_length = 10
 
 
+class Model:
+    def __init__(self):
+        self.do_save = False
+
+        # self.text_typed = "HELLO"
+
+        # self.text_typed = "When you’re creating"
+        # self.text_typed = "your own shit, man,"
+        # self.text_typed = "even the sky ain’t"
+        # self.text_typed = "  the limit."
+        self.text_typed = "Charles Mingus"
+
+        # self.text_typed = "WHEN YOU’RE CREATING"
+        # self.text_typed = "your own shit, man,"
+        # self.text_typed = "even the sky ain’t"
+        # self.text_typed = "the limit."
+
+        self.filled = False
+
+
 def setup():
-    global font
     size(1824, 400)
     # make window resizable
     window_resizable(True)
@@ -70,12 +70,12 @@ def setup():
     font = load_font("data/FreeSans.ttf")
     text_font(font)
     text_size(200)
+    return Model()
 
 
-def draw():
-    global do_save
+def draw(m):
     background(1.0)
-    if filled:
+    if m.filled:
         no_stroke()
         fill(0.0)
     else:
@@ -86,9 +86,9 @@ def draw():
     # initial position
     translate(20, 260)
 
-    if len(text_typed) > 0:
+    if len(m.text_typed) > 0:
         # get the points on font outline
-        pnts = text_to_points(text_typed, 0, 0, 1 / segment_length)
+        pnts = text_to_points(m.text_typed, 0, 0, 1 / segment_length)
 
         # map mouse axis
         add_to_angle = remap(mouse_x, 0, width, -PI, +PI)
@@ -109,27 +109,25 @@ def draw():
 
             bezier(pnts[i][0], pnts[i][1], cx, cy, cx, cy, pnts[i + 1][0], pnts[i + 1][1])
 
-    if do_save:
-        do_save = False
+    if m.do_save:
+        m.do_save = False
         save_frame(timestamp() + ".png")
 
 
-def key_released():
-    global do_save, filled
+def key_released(m):
     if key_code == CONTROL:
-        do_save = True
+        m.do_save = True
     if key_code == ALT:
-        filled = not filled
+        m.filled = not m.filled
 
 
-def key_pressed():
-    global text_typed
+def key_pressed(m):
     if key_code == DELETE or key_code == BACKSPACE:
-        text_typed = text_typed[0 : max(0, len(text_typed) - 1)]
+        m.text_typed = m.text_typed[0 : max(0, len(m.text_typed) - 1)]
     elif key_code == TAB or key_code == ENTER or key_code == ESCAPE:
         pass
     elif key is not None:
-        text_typed += key
+        m.text_typed += key
 
 
 # timestamp

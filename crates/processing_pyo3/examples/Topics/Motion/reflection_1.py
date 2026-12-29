@@ -6,114 +6,110 @@
 # vector.
 from processing_py import *
 
-# Position of left hand side of floor
-base1 = None
-# Position of right hand side of floor
-base2 = None
-# Length of floor
-base_length = 0.0
-
-# A list of subpoints along the floor path
-coords = []
-
 # Variables related to moving ball
-position = None
-velocity = None
 r = 6
 speed = 3.5
 
 
+class Model:
+    def __init__(self):
+        # Position of left hand side of floor
+        self.base1 = Vec2(0, height - 150)
+        # Position of right hand side of floor
+        self.base2 = Vec2(width, height)
+
+        # A list of subpoints along the floor path
+        self.coords = []
+
+        # start ellipse at middle top of screen
+        self.position = Vec2(width / 2, 0)
+
+        # calculate initial random velocity
+        self.velocity = Vec2.random()
+        self.velocity *= speed
+
+
 def setup():
-    global base1, base2, position, velocity
     size(640, 360)
 
     fill(0.5)
-    base1 = Vec2(0, height - 150)
-    base2 = Vec2(width, height)
-    create_ground()
-
-    # start ellipse at middle top of screen
-    position = Vec2(width / 2, 0)
-
-    # calculate initial random velocity
-    velocity = Vec2.random()
-    velocity *= speed
+    m = Model()
+    create_ground(m)
+    return m
 
 
-def draw():
+def draw(m):
     # draw background
-    global position, velocity
     fill(0.0, 0.05)
     no_stroke()
     rect(0, 0, width, height)
 
     # draw base
     fill(0.78)
-    quad(base1.x, base1.y, base2.x, base2.y, base2.x, height, 0, height)
+    quad(m.base1.x, m.base1.y, m.base2.x, m.base2.y, m.base2.x, height, 0, height)
 
     # calculate base top normal
-    base_delta = (base2 - base1).normalized()
+    base_delta = (m.base2 - m.base1).normalized()
     normal = Vec2(-base_delta.y, base_delta.x)
 
     # draw ellipse
     no_stroke()
     fill(1.0)
-    ellipse(position.x, position.y, r * 2, r * 2)
+    ellipse(m.position.x, m.position.y, r * 2, r * 2)
 
     # move ellipse
-    position += velocity
+    m.position += m.velocity
 
     # normalized incidence vector
-    incidence = (velocity * -1).normalized()
+    incidence = (m.velocity * -1).normalized()
 
     # detect and handle collision
-    for i in range(len(coords)):
+    for i in range(len(m.coords)):
         # check distance between ellipse and base top coordinates
-        if position.dist(coords[i]) < r:
+        if m.position.dist(m.coords[i]) < r:
             # calculate dot product of incident vector and base top normal
             dot = incidence.dot(normal)
 
             # calculate reflection vector
             # assign reflection vector to direction vector
-            velocity = Vec2(2 * normal.x * dot - incidence.x, 2 * normal.y * dot - incidence.y)
-            velocity *= speed
+            m.velocity = Vec2(2 * normal.x * dot - incidence.x, 2 * normal.y * dot - incidence.y)
+            m.velocity *= speed
 
             # draw base top normal at collision point
             stroke(1.0, 0.5, 0.0)
-            line(position.x, position.y, position.x - normal.x * 100, position.y - normal.y * 100)
+            line(m.position.x, m.position.y, m.position.x - normal.x * 100, m.position.y - normal.y * 100)
 
     # detect boundary collision
     # right
-    if position.x > width - r:
-        position.x = width - r
-        velocity.x *= -1
+    if m.position.x > width - r:
+        m.position.x = width - r
+        m.velocity.x *= -1
     # left
-    if position.x < r:
-        position.x = r
-        velocity.x *= -1
+    if m.position.x < r:
+        m.position.x = r
+        m.velocity.x *= -1
     # top
-    if position.y < r:
-        position.y = r
-        velocity.y *= -1
+    if m.position.y < r:
+        m.position.y = r
+        m.velocity.y *= -1
         # randomize base top
-        base1.y = random(height - 100, height)
-        base2.y = random(height - 100, height)
-        create_ground()
+        m.base1.y = random(height - 100, height)
+        m.base2.y = random(height - 100, height)
+        create_ground(m)
 
 
 # Calculate variables for the ground
-def create_ground():
-    global base_length, coords
+def create_ground(m):
     # calculate length of base top
-    base_length = base1.dist(base2)
+    base_length = m.base1.dist(m.base2)
 
     # fill base top coordinate list
-    coords = []
+    m.coords = []
     for i in range(int(ceil(base_length))):
         c = Vec2()
-        c.x = base1.x + ((base2.x - base1.x) / base_length) * i
-        c.y = base1.y + ((base2.y - base1.y) / base_length) * i
-        coords.append(c)
+        c.x = m.base1.x + ((m.base2.x - m.base1.x) / base_length) * i
+        c.y = m.base1.y + ((m.base2.y - m.base1.y) / base_length) * i
+        m.coords.append(c)
 
 
 run()

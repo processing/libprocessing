@@ -49,7 +49,7 @@ class Shape:
         self.h = h
         self.c = c
 
-    def add_pos(self, x, y):
+    def add_pos(self, x, y, smoothness):
         new_pos = Vec2(x, y)
         last_pos = self.get_last_pos()
         if len(self.shape_path) == 0 or (last_pos and new_pos.dist(last_pos) > smoothness):
@@ -78,75 +78,74 @@ class Shape:
             end_shape()
             i += density
 
-
-shapes = []
 density = 2.5
-shape_height = 64
-shape_color = None
-smoothness = 0
 
-new_shape = None
+
+class Model:
+    def __init__(self):
+        self.shapes = []
+        self.shape_height = 64
+        self.shape_color = color(0.0)
+        self.smoothness = 0
+
+        self.new_shape = None
 
 
 def setup():
-    global shape_color
     size(800, 800)
     no_fill()
-    shape_color = color(0.0)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(1.0)
 
-    for shape in shapes:
+    for shape in m.shapes:
         shape.draw()
 
-    if new_shape:
-        new_shape.h = shape_height
-        new_shape.c = shape_color
-        new_shape.add_pos(mouse_x, mouse_y)
-        new_shape.draw()
+    if m.new_shape:
+        m.new_shape.h = m.shape_height
+        m.new_shape.c = m.shape_color
+        m.new_shape.add_pos(mouse_x, mouse_y, m.smoothness)
+        m.new_shape.draw()
 
 
-def mouse_pressed():
-    global new_shape
-    new_shape = Shape(shape_height, shape_color)
-    new_shape.add_pos(mouse_x, mouse_y)
+def mouse_pressed(m):
+    m.new_shape = Shape(m.shape_height, m.shape_color)
+    m.new_shape.add_pos(mouse_x, mouse_y, m.smoothness)
 
 
-def mouse_released():
-    global new_shape
-    shapes.append(new_shape)
-    new_shape = None
+def mouse_released(m):
+    m.shapes.append(m.new_shape)
+    m.new_shape = None
 
 
-def key_pressed():
-    global shapes, shape_color, shape_height, smoothness
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        shape_color = color(1.0, 0.0, 0.0)
+        m.shape_color = color(1.0, 0.0, 0.0)
     if key == "2":
-        shape_color = color(0.0, 1.0, 0.0)
+        m.shape_color = color(0.0, 1.0, 0.0)
     if key == "3":
-        shape_color = color(0.0, 0.0, 1.0)
+        m.shape_color = color(0.0, 0.0, 1.0)
     if key == "4":
-        shape_color = color(0.0)
+        m.shape_color = color(0.0)
 
     if key == " ":
-        shapes = []
+        m.shapes = []
         redraw()
 
     if key_code == RIGHT_ARROW:
-        smoothness += density
+        m.smoothness += density
     if key_code == LEFT_ARROW:
-        smoothness -= density
+        m.smoothness -= density
 
     if key_code == UP_ARROW:
-        shape_height += density
+        m.shape_height += density
     if key_code == DOWN_ARROW:
-        shape_height -= density
+        m.shape_height -= density
 
 
 def timestamp():

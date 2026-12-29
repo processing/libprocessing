@@ -40,28 +40,31 @@ from processing_py import *
 
 # ------ agents ------
 agents_count = 600  # slider 1 - 1000
-agents = []
 noise_scale = 150  # slider 1 - 1000
 noise_strength = 20  # slider 0 - 100
 agent_alpha = 76  # slider 0 - 255
-agent_color = None
 
-# ------ mouse interaction ------
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-zoom = -100
-rotation_x = 0
-rotation_y = 0
-target_rotation_x = 0
-target_rotation_y = 0
-click_rotation_x = 0
-click_rotation_y = 0
 space_size_x = 200
 space_size_y = 300
 space_size_z = 200
-freeze = False
+
+
+class Model:
+    def __init__(self):
+        # ------ agents ------
+        self.agents = []
+
+        # ------ mouse interaction ------
+        self.click_x = 0
+        self.click_y = 0
+        self.zoom = -100
+        self.rotation_x = 0
+        self.rotation_y = 0
+        self.target_rotation_x = 0
+        self.target_rotation_y = 0
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
+        self.freeze = False
 
 
 class Agent:
@@ -99,7 +102,7 @@ class Agent:
         self.ribbon.update(self.p, self.is_outside)
         self.is_outside = False
 
-    def draw(self):
+    def draw(self, agent_color):
         self.ribbon.draw_line_ribbon(agent_color, 2.0)
         # self.ribbon.draw_mesh_ribbon(agent_color, 10.0)
 
@@ -176,31 +179,31 @@ def setup():
     mode_3d()
     roughness(0.6)
 
+    m = Model()
     for i in range(1000):
-        agents.append(Agent())
+        m.agents.append(Agent())
+
+    return m
 
 
-def draw():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y
-    global rotation_x, rotation_y, agent_color
-
+def draw(m):
     background(1.0)
     lights()
 
     push_matrix()
 
     # ------ set view ------
-    translate(0, 0, zoom)
+    translate(0, 0, m.zoom)
     print(str(mouse_is_pressed) + ", " + str(mouse_button) + ", " + str(RIGHT))
     if mouse_is_pressed and mouse_button == RIGHT:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
-        target_rotation_x = min(max(click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
-        target_rotation_y = click_rotation_y + offset_x / height * TWO_PI
-    rotation_x += (target_rotation_x - rotation_x) * 0.25
-    rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(-rotation_x)
-    rotate_y(rotation_y)
+        offset_x = mouse_x - m.click_x
+        offset_y = mouse_y - m.click_y
+        m.target_rotation_x = min(max(m.click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
+        m.target_rotation_y = m.click_rotation_y + offset_x / height * TWO_PI
+    m.rotation_x += (m.target_rotation_x - m.rotation_x) * 0.25
+    m.rotation_y += (m.target_rotation_y - m.rotation_y) * 0.25
+    rotate_x(-m.rotation_x)
+    rotate_y(m.rotation_y)
 
     no_fill()
     stroke(hsva(192, 1.0, 0.64))
@@ -210,39 +213,36 @@ def draw():
     # ------ update and draw agents ------
     agent_color = color(0.0, agent_alpha / 255)
     for i in range(agents_count):
-        if freeze == False:
-            agents[i].update()
-        agents[i].draw()
+        if m.freeze == False:
+            m.agents[i].update()
+        m.agents[i].draw(agent_color)
     pop_matrix()
 
 
 # ------ interactions ------
-def key_pressed():
-    global zoom
+def key_pressed(m):
     if key_code == UP_ARROW:
-        zoom += 20
+        m.zoom += 20
     if key_code == DOWN_ARROW:
-        zoom -= 20
+        m.zoom -= 20
 
 
-def key_released():
-    global freeze
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + ".png")
     if key == "f" or key == "F":
-        freeze = not freeze
+        m.freeze = not m.freeze
     if key == " ":
         new_noise_seed = int(random(100000))
         print("newNoiseSeed: " + str(new_noise_seed))
         noise_seed(new_noise_seed)
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(m):
+    m.click_x = mouse_x
+    m.click_y = mouse_y
+    m.click_rotation_x = m.rotation_x
+    m.click_rotation_y = m.rotation_y
 
 
 def timestamp():

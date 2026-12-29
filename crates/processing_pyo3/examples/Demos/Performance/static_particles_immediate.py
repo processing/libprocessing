@@ -4,17 +4,21 @@
 # its own image() call every frame.
 from processing_py import *
 
-sprite = None
-
 npart_total = 50000
 part_size = 20
 
-positions = []
-
-fcount = 0
-lastm = 0
-frate = 0
 fint = 3
+
+
+class Model:
+    def __init__(self):
+        self.sprite = load_image("data/sprite.png")
+
+        self.positions = []
+
+        self.fcount = 0
+        self.lastm = 0
+        self.frate = 0
 
 
 def setup():
@@ -22,32 +26,34 @@ def setup():
     mode_3d()
     frame_rate(60)
 
-    global sprite
-    sprite = load_image("data/sprite.png")
+    model = Model()
 
-    init_positions()
+    init_positions(model.positions)
+
+    return model
 
 
-def draw():
-    global fcount, lastm, frate
+def draw(model):
     background(0.0)
 
     rotate_y(frame_count * 0.01)
 
+    sprite = model.sprite
+    positions = model.positions
     for n in range(npart_total):
-        draw_particle(positions[n])
+        draw_particle(sprite, positions[n])
 
-    fcount += 1
+    model.fcount += 1
     m = millis()
-    if m - lastm > 1000 * fint:
-        frate = fcount / fint
-        fcount = 0
-        lastm = m
-        print("fps: " + str(frate))
-    window_title("fps: " + str(frate))
+    if m - model.lastm > 1000 * fint:
+        model.frate = model.fcount / fint
+        model.fcount = 0
+        model.lastm = m
+        print("fps: " + str(model.frate))
+    window_title("fps: " + str(model.frate))
 
 
-def draw_particle(center):
+def draw_particle(sprite, center):
     no_stroke()
     tint(1.0)
     push_matrix()
@@ -56,7 +62,7 @@ def draw_particle(center):
     pop_matrix()
 
 
-def init_positions():
+def init_positions(positions):
     for n in range(npart_total):
         positions.append(Vec3(random(-500, +500), random(-500, +500), random(-500, +500)))
 

@@ -40,159 +40,162 @@ from datetime import datetime
 from processing_py import *
 
 tile_size = 30
-grid_resolution_x = 0
-grid_resolution_y = 0
-draw_grid_on = True
-tiles = []
-tile_colors = []
-active_tile_color = color(0.0)
-
-random_mode = False
-
-modules_a = []
-modules_b = []
-modules_c = []
-modules_d = []
-modules_e = []
-modules_f = []
-modules_g = []
-modules_h = []
 
 modules = ["A", "B", "C", "D", "E", "F", "G", "H"]
-active_moduls_set = "A"
 
-font = None
-debug_mode = False
+
+class Model:
+    def __init__(self):
+        self.grid_resolution_x = round(width / tile_size) + 2
+        self.grid_resolution_y = round(height / tile_size) + 2
+        self.draw_grid_on = True
+        self.tiles = []
+        self.tile_colors = []
+        self.active_tile_color = color(0.0)
+
+        self.random_mode = False
+
+        self.modules_a = []
+        self.modules_b = []
+        self.modules_c = []
+        self.modules_d = []
+        self.modules_e = []
+        self.modules_f = []
+        self.modules_g = []
+        self.modules_h = []
+
+        self.active_moduls_set = "A"
+
+        self.font = create_font("sans-serif")
+        self.debug_mode = False
 
 
 def setup():
-    global font, grid_resolution_x, grid_resolution_y
     # use full screen size
     size(display_width, display_height)
     # size(600, 600)
     cursor(CROSS)
-    font = create_font("sans-serif")
-    text_font(font)
+    m = Model()
+    text_font(m.font)
     text_size(8)
     text_align(CENTER, CENTER)
 
-    grid_resolution_x = round(width / tile_size) + 2
-    grid_resolution_y = round(height / tile_size) + 2
-    for grid_x in range(grid_resolution_x):
-        tiles.append(["0"] * grid_resolution_y)
-        tile_colors.append([None] * grid_resolution_y)
-    init_tiles()
+    for grid_x in range(m.grid_resolution_x):
+        m.tiles.append(["0"] * m.grid_resolution_y)
+        m.tile_colors.append([None] * m.grid_resolution_y)
+    init_tiles(m)
 
     # load svg modules
     for i in range(16):
-        modules_a.append(load_svg("data/A_" + str(i).zfill(2) + ".svg").geometry())
-        modules_b.append(load_svg("data/B_" + str(i).zfill(2) + ".svg").geometry())
-        modules_c.append(load_svg("data/C_" + str(i).zfill(2) + ".svg").geometry())
-        modules_d.append(load_svg("data/D_" + str(i).zfill(2) + ".svg").geometry())
-        modules_e.append(load_svg("data/E_" + str(i).zfill(2) + ".svg").geometry())
-        modules_f.append(load_svg("data/F_" + str(i).zfill(2) + ".svg").geometry())
-        modules_g.append(load_svg("data/J_" + str(i).zfill(2) + ".svg").geometry())
-        modules_h.append(load_svg("data/K_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_a.append(load_svg("data/A_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_b.append(load_svg("data/B_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_c.append(load_svg("data/C_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_d.append(load_svg("data/D_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_e.append(load_svg("data/E_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_f.append(load_svg("data/F_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_g.append(load_svg("data/J_" + str(i).zfill(2) + ".svg").geometry())
+        m.modules_h.append(load_svg("data/K_" + str(i).zfill(2) + ".svg").geometry())
 
         # disable Style
-        modules_a[i].clear_colors()
-        modules_b[i].clear_colors()
-        modules_c[i].clear_colors()
-        modules_d[i].clear_colors()
-        modules_e[i].clear_colors()
-        modules_f[i].clear_colors()
-        modules_g[i].clear_colors()
-        modules_h[i].clear_colors()
+        m.modules_a[i].clear_colors()
+        m.modules_b[i].clear_colors()
+        m.modules_c[i].clear_colors()
+        m.modules_d[i].clear_colors()
+        m.modules_e[i].clear_colors()
+        m.modules_f[i].clear_colors()
+        m.modules_g[i].clear_colors()
+        m.modules_h[i].clear_colors()
+
+    return m
 
 
-def draw():
-    text_font(font)
+def draw(m):
+    text_font(m.font)
     text_size(8)
     text_align(CENTER, CENTER)
     background(1.0)
 
     if mouse_is_pressed and mouse_button == LEFT:
-        set_tile()
+        set_tile(m)
     if mouse_is_pressed and mouse_button == RIGHT:
-        unset_tile()
+        unset_tile(m)
 
-    if draw_grid_on:
-        draw_grid()
-    draw_moduls()
-
-
-def init_tiles():
-    for grid_y in range(grid_resolution_y):
-        for grid_x in range(grid_resolution_x):
-            tiles[grid_x][grid_y] = "0"
-            tile_colors[grid_x][grid_y] = hsva(random(255), 0.0, constrain(random(255) / 100, 0, 1))
+    if m.draw_grid_on:
+        draw_grid(m)
+    draw_moduls(m)
 
 
-def set_tile():
+def init_tiles(m):
+    for grid_y in range(m.grid_resolution_y):
+        for grid_x in range(m.grid_resolution_x):
+            m.tiles[grid_x][grid_y] = "0"
+            m.tile_colors[grid_x][grid_y] = hsva(random(255), 0.0, constrain(random(255) / 100, 0, 1))
+
+
+def set_tile(m):
     # convert mouse position to grid coordinates
     grid_x = floor(mouse_x / tile_size) + 1
-    grid_x = constrain(grid_x, 1, grid_resolution_x - 2)
+    grid_x = constrain(grid_x, 1, m.grid_resolution_x - 2)
     grid_y = floor(mouse_y / tile_size) + 1
-    grid_y = constrain(grid_y, 1, grid_resolution_y - 2)
-    tiles[grid_x][grid_y] = active_moduls_set
-    tile_colors[grid_x][grid_y] = active_tile_color
+    grid_y = constrain(grid_y, 1, m.grid_resolution_y - 2)
+    m.tiles[grid_x][grid_y] = m.active_moduls_set
+    m.tile_colors[grid_x][grid_y] = m.active_tile_color
 
 
-def unset_tile():
+def unset_tile(m):
     grid_x = floor(mouse_x / tile_size) + 1
-    grid_x = constrain(grid_x, 1, grid_resolution_x - 2)
+    grid_x = constrain(grid_x, 1, m.grid_resolution_x - 2)
     grid_y = floor(mouse_y / tile_size) + 1
-    grid_y = constrain(grid_y, 1, grid_resolution_y - 2)
-    tiles[grid_x][grid_y] = "0"
+    grid_y = constrain(grid_y, 1, m.grid_resolution_y - 2)
+    m.tiles[grid_x][grid_y] = "0"
 
 
-def draw_grid():
+def draw_grid(m):
     rect_mode(CENTER)
-    for grid_y in range(grid_resolution_y):
-        for grid_x in range(grid_resolution_x):
+    for grid_y in range(m.grid_resolution_y):
+        for grid_x in range(m.grid_resolution_x):
             pos_x = tile_size * grid_x - tile_size / 2
             pos_y = tile_size * grid_y - tile_size / 2
             stroke_weight(0.15)
             fill(1.0)
-            if debug_mode:
-                if tiles[grid_x][grid_y] == "1":
+            if m.debug_mode:
+                if m.tiles[grid_x][grid_y] == "1":
                     fill(1.0)
             stroke(0.0)
             no_fill()
             rect(pos_x, pos_y, tile_size, tile_size)
 
 
-def draw_moduls():
-    global active_moduls_set
-    if random_mode:
-        active_moduls_set = modules[int(random(len(modules)))]
+def draw_moduls(m):
+    if m.random_mode:
+        m.active_moduls_set = modules[int(random(len(modules)))]
 
-    for grid_y in range(1, grid_resolution_y - 1):
-        for grid_x in range(1, grid_resolution_x - 1):
+    for grid_y in range(1, m.grid_resolution_y - 1):
+        for grid_x in range(1, m.grid_resolution_x - 1):
             # use only active tiles
-            current_tile = tiles[grid_x][grid_y]
+            current_tile = m.tiles[grid_x][grid_y]
             if current_tile != "0":
                 binary_result = ""
                 # check the four neighbours. is it active (not '0')?
                 # create a binary result out of it, eg. 1011
                 # binary_result = north + west + south + east
                 # north
-                if tiles[grid_x][grid_y - 1] != "0":
+                if m.tiles[grid_x][grid_y - 1] != "0":
                     binary_result = "1"
                 else:
                     binary_result = "0"
                 # west
-                if tiles[grid_x - 1][grid_y] != "0":
+                if m.tiles[grid_x - 1][grid_y] != "0":
                     binary_result += "1"
                 else:
                     binary_result += "0"
                 # south
-                if tiles[grid_x][grid_y + 1] != "0":
+                if m.tiles[grid_x][grid_y + 1] != "0":
                     binary_result += "1"
                 else:
                     binary_result += "0"
                 # east
-                if tiles[grid_x + 1][grid_y] != "0":
+                if m.tiles[grid_x + 1][grid_y] != "0":
                     binary_result += "1"
                 else:
                     binary_result += "0"
@@ -202,71 +205,70 @@ def draw_moduls():
                 pos_x = tile_size * grid_x - tile_size / 2
                 pos_y = tile_size * grid_y - tile_size / 2
 
-                fill(tile_colors[grid_x][grid_y])
+                fill(m.tile_colors[grid_x][grid_y])
                 no_stroke()
 
                 # decimal_result is the also the index for the shape array
                 if current_tile == "A":
-                    draw_geometry(modules_a[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_a[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "B":
-                    draw_geometry(modules_b[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_b[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "C":
-                    draw_geometry(modules_c[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_c[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "D":
-                    draw_geometry(modules_d[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_d[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "E":
-                    draw_geometry(modules_e[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_e[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "F":
-                    draw_geometry(modules_f[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_f[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "G":
-                    draw_geometry(modules_g[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_g[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
                 elif current_tile == "H":
-                    draw_geometry(modules_h[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
+                    draw_geometry(m.modules_h[decimal_result], pos_x - tile_size / 2, pos_y - tile_size / 2, tile_size, tile_size)
 
-                if debug_mode:
+                if m.debug_mode:
                     fill(1.0)
                     text(current_tile + "\n" + str(decimal_result) + "\n" + binary_result, pos_x, pos_y)
 
 
-def key_released():
-    global draw_grid_on, debug_mode, random_mode, active_moduls_set, active_tile_color
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key_code == DELETE or key_code == BACKSPACE:
-        init_tiles()
+        init_tiles(m)
     if key == "g" or key == "G":
-        draw_grid_on = not draw_grid_on
+        m.draw_grid_on = not m.draw_grid_on
     if key == "d" or key == "D":
-        debug_mode = not debug_mode
+        m.debug_mode = not m.debug_mode
     if key == "r" or key == "R":
-        random_mode = not random_mode
+        m.random_mode = not m.random_mode
     if key == "1":
-        active_moduls_set = "A"
+        m.active_moduls_set = "A"
     if key == "2":
-        active_moduls_set = "B"
+        m.active_moduls_set = "B"
     if key == "3":
-        active_moduls_set = "C"
+        m.active_moduls_set = "C"
     if key == "4":
-        active_moduls_set = "D"
+        m.active_moduls_set = "D"
     if key == "5":
-        active_moduls_set = "E"
+        m.active_moduls_set = "E"
     if key == "6":
-        active_moduls_set = "F"
+        m.active_moduls_set = "F"
     if key == "7":
-        active_moduls_set = "G"
+        m.active_moduls_set = "G"
     if key == "8":
-        active_moduls_set = "H"
+        m.active_moduls_set = "H"
 
     if key == "y" or key == "Y":
-        active_tile_color = color(0.0)
+        m.active_tile_color = color(0.0)
     if key == "x" or key == "X":
-        active_tile_color = hsva(52, 1.0, 0.71)
+        m.active_tile_color = hsva(52, 1.0, 0.71)
     if key == "c" or key == "C":
-        active_tile_color = hsva(192, 1.0, 0.64)
+        m.active_tile_color = hsva(192, 1.0, 0.64)
     if key == "v" or key == "V":
-        active_tile_color = hsva(273, 0.73, 0.51)
+        m.active_tile_color = hsva(273, 0.73, 0.51)
     if key == "b" or key == "B":
-        active_tile_color = hsva(323, 1.0, 0.77)
+        m.active_tile_color = hsva(323, 1.0, 0.77)
 
 
 def timestamp():

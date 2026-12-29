@@ -16,12 +16,11 @@
 from processing_py import *
 
 population = None
-info = ""
 button = None
 
 
 def setup():
-    global population, info, button
+    global population, button
     size(800, 200)
     popmax = 10
     mutation_rate = 0.05  # A pretty high mutation rate here, our population is rather small we need to enforce variety
@@ -30,11 +29,8 @@ def setup():
     # A simple button class
     button = Rectangle(10, 140, 160, 22)
 
-    info = ""
-
 
 def draw():
-    global info
     background(1.0)
     # Display the faces
     population.display()
