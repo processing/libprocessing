@@ -450,6 +450,12 @@ pub fn graphics_changes(graphics_entity: Entity) -> error::Result<u64> {
     app_mut(|app| graphics::changes(app, graphics_entity))
 }
 
+/// How many times an object and everything it reads from may have been written. The list differs
+/// from an earlier one when the object's contents may have changed.
+pub fn changes(entity: Entity) -> error::Result<Vec<(Entity, u64)>> {
+    app_mut(|app| Ok(access::changes(app.world(), entity)))
+}
+
 /// Update window size when resized.
 pub fn surface_resize(graphics_entity: Entity, width: u32, height: u32) -> error::Result<()> {
     app_mut(|app| {
@@ -2096,6 +2102,7 @@ pub fn geometry_normal(entity: Entity, normal: Vec3) -> error::Result<()> {
 pub fn geometry_color(entity: Entity, color: Color) -> error::Result<()> {
     app_mut(|app| {
         access::close_users(app, entity)?;
+        access::wrote(app.world_mut(), entity);
         geometry::color(app.world_mut(), entity, color)
     })
 }
@@ -3532,6 +3539,7 @@ pub fn shader_set(
                 .run_system_cached_with(material::set_property, property)
                 .unwrap()?;
         }
+        access::wrote(app.world_mut(), entity);
         access::dependencies_changed(app.world_mut());
         Ok(())
     })
