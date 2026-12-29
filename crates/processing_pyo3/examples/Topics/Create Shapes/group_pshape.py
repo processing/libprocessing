@@ -1,69 +1,65 @@
 # GroupPShape
 #
-# How to group multiple PShapes into one PShape
+# How to group multiple shapes into one geometry
 from processing_py import *
 
-# A PShape that will group PShapes
+# A geometry that holds the star and the path
 group = None
+# A geometry of its own for the rectangle, so it can turn separately
+rectangle = None
 
 
 def setup():
-    global group
+    global group, rectangle
     size(640, 360)
 
-    # Create the shape as a group
-    group = create_shape(GROUP)  # GAP: create_shape(GROUP) retained shape group
+    # Everything drawn inside the "with" block is stored in the geometry
+    group = create_geometry()
+    with group:
+        no_fill()
+        stroke(1.0)
 
-    # Make a polygon PShape
-    star = create_shape()  # GAP: create_shape() retained shape with its own style
-    star.begin_shape()  # GAP: Shape.begin_shape
-    star.no_fill()  # GAP: Shape.no_fill
-    star.stroke(1.0)  # GAP: Shape.stroke
-    star.vertex(0, -50)  # GAP: Shape.vertex
-    star.vertex(14, -20)
-    star.vertex(47, -15)
-    star.vertex(23, 7)
-    star.vertex(29, 40)
-    star.vertex(0, 25)
-    star.vertex(-29, 40)
-    star.vertex(-23, 7)
-    star.vertex(-47, -15)
-    star.vertex(-14, -20)
-    star.end_shape(CLOSE)  # GAP: Shape.end_shape
+        # Make a polygon
+        begin_shape()
+        vertex(0, -50)
+        vertex(14, -20)
+        vertex(47, -15)
+        vertex(23, 7)
+        vertex(29, 40)
+        vertex(0, 25)
+        vertex(-29, 40)
+        vertex(-23, 7)
+        vertex(-47, -15)
+        vertex(-14, -20)
+        end_shape(CLOSE)
 
-    # Make a path PShape
-    path = create_shape()  # GAP: create_shape()
-    path.begin_shape()
-    path.no_fill()
-    path.stroke(1.0)
-    a = -PI
-    while a < 0:
-        r = random(60, 70)
-        path.vertex(r * cos(a), r * sin(a))
-        a += 0.1
-    path.end_shape()
+        # Make a path
+        begin_shape()
+        a = -PI
+        while a < 0:
+            r = random(60, 70)
+            vertex(r * cos(a), r * sin(a))
+            a += 0.1
+        end_shape()
 
-    # Make a primitive (Rectangle) PShape
-    rectangle = create_shape(RECT, -10, -10, 20, 20)  # GAP: create_shape(RECT, x, y, w, h) primitive shape
-    rectangle.set_fill(False)  # GAP: Shape.set_fill(False)
-    rectangle.set_stroke(color(1.0))  # GAP: Shape.set_stroke(color)
-
-    # Add them all to the group
-    group.add_child(star)  # GAP: Shape.add_child
-    group.add_child(path)
-    group.add_child(rectangle)
+    # Make a primitive (Rectangle)
+    rectangle = create_geometry()
+    with rectangle:
+        no_fill()
+        stroke(1.0)
+        rect(-10, -10, 20, 20)
 
 
 def draw():
-    # We can access them individually via the group PShape
-    rectangle = group.get_child(2)  # GAP: Shape.get_child(i)
-    # Shapes can be rotated
-    rectangle.rotate(0.1)  # GAP: Shape.rotate (accumulating shape-local transform)
-
     background(0.2)
-    # Display the group PShape
     translate(mouse_x, mouse_y)
-    shape(group)  # GAP: shape(s) draws a retained shape
+    # A white fill shows the geometries in their own colors
+    fill(1.0)
+    # Display the star and the path together
+    draw_geometry(group)
+    # The rectangle can be rotated on its own
+    rotate(frame_count * 0.1)
+    draw_geometry(rectangle)
 
 
 run()

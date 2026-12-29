@@ -11,7 +11,7 @@ use bevy::{
 use processing::prelude::*;
 use processing_render::color::pixel_to_srgba;
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::{PyIndexError, PyRuntimeError, PyValueError},
     prelude::*,
     types::{PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
@@ -1178,6 +1178,16 @@ impl Geometry {
     pub fn set_vertex(&self, i: u32, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let v = extract_vec3(args)?;
         geometry_set_vertex(self.entity, i, v).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    }
+
+    /// The position of vertex `i`.
+    pub fn get_vertex(&self, i: u32) -> PyResult<crate::math::PyVec3> {
+        let i = i as usize;
+        geometry_get_positions(self.entity, i, i + 1)
+            .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?
+            .first()
+            .map(|&position| crate::math::PyVec3(position.into()))
+            .ok_or_else(|| PyIndexError::new_err("vertex index out of range"))
     }
 
     /// Sets the normal of vertex `i`.

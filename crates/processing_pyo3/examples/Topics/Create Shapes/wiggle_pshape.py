@@ -36,14 +36,14 @@ class Wiggler:
         a = 0.0
         while a < TWO_PI:
             v = Vec2.from_angle(a)
-            v.mult(100)
+            v *= 100
             self.original.append(v)
             a += 0.2
 
         # Now make the geometry with those vertices
         self.s = create_geometry(topology=TRIANGLES)
         self.s.color(0.5, 0.5, 0.5, 1.0)
-        no_stroke()  # GAP: stroke() on a Geometry draws every triangle edge; the polygon outline needs a Shape
+        no_stroke()  # GAP: stroke() on a Geometry draws every triangle edge
         for v in self.original:
             self.s.vertex(v.x, v.y, 0)
         # The circle is convex, so a triangle fan from the first vertex fills it
@@ -60,8 +60,8 @@ class Wiggler:
             pos = self.original[i]
             a = TWO_PI * noise(xoff, self.yoff)
             r = Vec2.from_angle(a)
-            r.mult(4)
-            r.add(pos)
+            r *= 4
+            r += pos
             # Set the location of each vertex to the new one
             self.s.set_vertex(i, r.x, r.y, 0)
             # increment perlin noise x value
