@@ -1650,6 +1650,122 @@ pub extern "C" fn processing_text_descent(graphics_id: u64) -> f32 {
     error::check(|| graphics_text_descent(graphics_entity)).unwrap_or(0.0)
 }
 
+pub const PROCESSING_PATH_MOVE_TO: u8 = 0;
+pub const PROCESSING_PATH_LINE_TO: u8 = 1;
+pub const PROCESSING_PATH_QUAD_TO: u8 = 2;
+pub const PROCESSING_PATH_CUBIC_TO: u8 = 3;
+pub const PROCESSING_PATH_CLOSE: u8 = 4;
+
+/// One command of a glyph outline. `kind` is a `PROCESSING_PATH_*` constant. `(x, y)` is the
+/// end point. A quad's control point is `(cx1, cy1)`. A cubic's are `(cx1, cy1)` and
+/// `(cx2, cy2)`. Unused fields are zero.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PathSegment {
+    /// Which contour the command belongs to, counting from zero.
+    pub contour: u32,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub cx1: f32,
+    pub cy1: f32,
+    pub cx2: f32,
+    pub cy2: f32,
+}
+
+/// Flattens contours into `PathSegment`s, each tagged with the index of its contour.
+fn path_segments(
+    contours: &[Vec<render::primitive::text::PathCommand>],
+) -> impl Iterator<Item = PathSegment> + '_ {
+    use render::primitive::text::PathCommand;
+
+    contours.iter().enumerate().flat_map(|(i, contour)| {
+        contour.iter().map(move |cmd| {
+            let s = PathSegment {
+                contour: i as u32,
+                ..Default::default()
+            };
+            match *cmd {
+                PathCommand::MoveTo(x, y) => PathSegment {
+                    kind: PROCESSING_PATH_MOVE_TO,
+                    x,
+                    y,
+                    ..s
+                },
+                PathCommand::LineTo(x, y) => PathSegment {
+                    kind: PROCESSING_PATH_LINE_TO,
+                    x,
+                    y,
+                    ..s
+                },
+                PathCommand::QuadTo { cx, cy, x, y } => PathSegment {
+                    kind: PROCESSING_PATH_QUAD_TO,
+                    x,
+                    y,
+                    cx1: cx,
+                    cy1: cy,
+                    ..s
+                },
+                PathCommand::CubicTo {
+                    cx1,
+                    cy1,
+                    cx2,
+                    cy2,
+                    x,
+                    y,
+                } => PathSegment {
+                    kind: PROCESSING_PATH_CUBIC_TO,
+                    x,
+                    y,
+                    cx1,
+                    cy1,
+                    cx2,
+                    cy2,
+                    ..s
+                },
+                PathCommand::Close => PathSegment {
+                    kind: PROCESSING_PATH_CLOSE,
+                    ..s
+                },
+            }
+        })
+    })
+}
+
+/// The outlines of `text` laid out at `(x, y)` in the current font and text size, as path
+/// commands. Writes up to `out_len` commands to `out` and returns how many there are in all, so
+/// a first call with `out_len` 0 sizes the buffer.
+///
+/// # Safety
+/// - `str_ptr` is a valid null-terminated string.
+/// - `out` is valid for writes of `out_len` elements, or `out_len` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn processing_text_to_contours(
+    graphics_id: u64,
+    str_ptr: *const std::ffi::c_char,
+    x: f32,
+    y: f32,
+    out: *mut PathSegment,
+    out_len: u32,
+) -> u32 {
+    error::clear_error();
+    let graphics_entity = Entity::from_bits(graphics_id);
+    let contours = error::check(|| {
+        let content = unsafe { cstr_to_str(str_ptr) }?;
+        graphics_text_to_contours(graphics_entity, content, x, y)
+    });
+    let Some(contours) = contours else { return 0 };
+
+    let mut total = 0u32;
+    for segment in path_segments(&contours) {
+        if total < out_len {
+            unsafe { out.add(total as usize).write(segment) };
+        }
+        total += 1;
+    }
+    total
+}
+
 /// Create an image from raw pixel data.
 ///
 /// # Safety
@@ -4646,4 +4762,67 @@ pub extern "C" fn processing_moved_y() -> f32 {
 pub extern "C" fn processing_mouse_wheel() -> f32 {
     error::clear_error();
     error::check(input_mouse_wheel).unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use processing::prelude::render::primitive::text::PathCommand;
+
+    #[test]
+    fn path_segments_tag_contours_and_fill_only_used_fields() {
+        let contours = vec![
+            vec![
+                PathCommand::MoveTo(1.0, 2.0),
+                PathCommand::QuadTo {
+                    cx: 3.0,
+                    cy: 4.0,
+                    x: 5.0,
+                    y: 6.0,
+                },
+                PathCommand::Close,
+            ],
+            vec![
+                PathCommand::MoveTo(7.0, 8.0),
+                PathCommand::CubicTo {
+                    cx1: 9.0,
+                    cy1: 10.0,
+                    cx2: 11.0,
+                    cy2: 12.0,
+                    x: 13.0,
+                    y: 14.0,
+                },
+                PathCommand::LineTo(15.0, 16.0),
+            ],
+        ];
+
+        let segment = |contour, kind, x, y, cx1, cy1, cx2, cy2| PathSegment {
+            contour,
+            kind,
+            x,
+            y,
+            cx1,
+            cy1,
+            cx2,
+            cy2,
+        };
+        let expected = vec![
+            segment(0, PROCESSING_PATH_MOVE_TO, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0),
+            segment(0, PROCESSING_PATH_QUAD_TO, 5.0, 6.0, 3.0, 4.0, 0.0, 0.0),
+            segment(0, PROCESSING_PATH_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            segment(1, PROCESSING_PATH_MOVE_TO, 7.0, 8.0, 0.0, 0.0, 0.0, 0.0),
+            segment(
+                1,
+                PROCESSING_PATH_CUBIC_TO,
+                13.0,
+                14.0,
+                9.0,
+                10.0,
+                11.0,
+                12.0,
+            ),
+            segment(1, PROCESSING_PATH_LINE_TO, 15.0, 16.0, 0.0, 0.0, 0.0, 0.0),
+        ];
+        assert_eq!(path_segments(&contours).collect::<Vec<_>>(), expected);
+    }
 }
