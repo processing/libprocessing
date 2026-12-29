@@ -404,3 +404,7 @@ python = "lazy_textures.py"
 [[case]]
 name = "py_lazy_particles"
 python = "lazy_particles.py"
+
+[[case]]
+name = "py_sketch_model"
+python = "sketch_model.py"

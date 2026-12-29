@@ -22,6 +22,7 @@ mod input;
 pub(crate) mod material;
 pub(crate) mod math;
 mod midi;
+mod model;
 mod monitor;
 mod osc;
 pub(crate) mod particles;
@@ -282,6 +283,7 @@ fn no_event(module: &Bound<'_, PyModule>) -> PyResult<Py<PyAny>> {
 
 /// Calls the sketch's `name` callback, with an event if it takes a parameter
 /// (`def mouse_pressed(e)`), as py5 and Processing's `mousePressed(MouseEvent)` do.
+/// In a sketch with a model, the model comes first.
 fn call_event_callback(
     module: &Bound<'_, PyModule>,
     locals: &Bound<'_, PyAny>,
@@ -292,6 +294,9 @@ fn call_event_callback(
         return Ok(());
     };
     if !cb.is_callable() {
+        return Ok(());
+    }
+    if model::event(module, &cb, || event(module))? {
         return Ok(());
     }
     let inspect = PyModule::import(module.py(), "inspect")?;
@@ -325,7 +330,7 @@ fn dispatch_event_callbacks(
     let err =
         |e: processing::prelude::error::ProcessingError| PyRuntimeError::new_err(format!("{e}"));
 
-    serial::dispatch(locals)?;
+    serial::dispatch(module, locals)?;
 
     let update_events = |f: &dyn Fn(&mut EventState)| {
         EVENT_STATE.with(|s| {
@@ -1629,6 +1634,16 @@ pub mod processing_py {
         ensure_graphics(module)
     }
 
+    /// Runs the sketch's `setup()` and keeps the model it returns for later frames.
+    #[pyfunction]
+    #[pyo3(pass_module)]
+    fn _host_setup(module: &Bound<'_, PyModule>, ns: &Bound<'_, PyAny>) -> PyResult<()> {
+        match ns.get_item("setup") {
+            Ok(setup) => model::setup(module, &setup, ns.get_item("draw").ok().as_ref()),
+            Err(_) => model::clear(module),
+        }
+    }
+
     #[pyfunction]
     #[pyo3(pass_module, signature = (ns, force=false))]
     fn _host_frame(
@@ -1657,7 +1672,7 @@ pub mod processing_py {
         }
         sync_globals(module, ns)?;
         let draw_result = match ns.get_item("draw") {
-            Ok(draw) if draw.is_callable() => draw.call0().map(|_| ()),
+            Ok(draw) if draw.is_callable() => model::draw(module, &draw),
             _ => Ok(()),
         };
         // Finish the frame even when draw() raised
@@ -1799,51 +1814,55 @@ pub mod processing_py {
 
     /// Hands a dialog's answer to the sketch: returned, and passed to `callback` if there is one.
     fn selected(
+        module: &Bound<'_, PyModule>,
         path: Option<std::path::PathBuf>,
         callback: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Option<String>> {
         let path = path.map(|path| path.to_string_lossy().into_owned());
         if let Some(callback) = callback {
-            callback.call1((path.clone(),))?;
+            model::selected(module, &callback, path.clone())?;
         }
         Ok(path)
     }
 
     /// Asks for a file to open and returns its path, or `None` if the dialog is cancelled.
     #[pyfunction]
-    #[pyo3(signature = (prompt="Select a file", callback=None, *, folder=None))]
+    #[pyo3(pass_module, signature = (prompt="Select a file", callback=None, *, folder=None))]
     fn select_input(
+        module: &Bound<'_, PyModule>,
         prompt: &str,
         callback: Option<Bound<'_, PyAny>>,
         folder: Option<std::path::PathBuf>,
     ) -> PyResult<Option<String>> {
         let path = processing_glfw::desktop::select_input(prompt, folder.as_deref());
-        selected(path, callback)
+        selected(module, path, callback)
     }
 
     /// Asks where to save a file and returns the path, or `None` if the dialog is cancelled.
     #[pyfunction]
-    #[pyo3(signature = (prompt="Save as", callback=None, *, folder=None, name=None))]
+    #[pyo3(pass_module, signature = (prompt="Save as", callback=None, *, folder=None, name=None))]
     fn select_output(
+        module: &Bound<'_, PyModule>,
         prompt: &str,
         callback: Option<Bound<'_, PyAny>>,
         folder: Option<std::path::PathBuf>,
         name: Option<&str>,
     ) -> PyResult<Option<String>> {
         let path = processing_glfw::desktop::select_output(prompt, folder.as_deref(), name);
-        selected(path, callback)
+        selected(module, path, callback)
     }
 
     /// Asks for a folder and returns its path, or `None` if the dialog is cancelled.
     #[pyfunction]
-    #[pyo3(signature = (prompt="Select a folder", callback=None, *, folder=None))]
+    #[pyo3(pass_module, signature = (prompt="Select a folder", callback=None, *, folder=None))]
     fn select_folder(
+        module: &Bound<'_, PyModule>,
         prompt: &str,
         callback: Option<Bound<'_, PyAny>>,
         folder: Option<std::path::PathBuf>,
     ) -> PyResult<Option<String>> {
         let path = processing_glfw::desktop::select_folder(prompt, folder.as_deref());
-        selected(path, callback)
+        selected(module, path, callback)
     }
 
     /// Opens a web page in the default browser.
@@ -2071,7 +2090,7 @@ pub mod processing_py {
             }
 
             if let Some(ref setup) = setup_fn {
-                setup.call0()?;
+                model::setup(module, setup, draw_fn.as_ref())?;
             }
             if exit_requested() {
                 return Ok(());
@@ -2152,7 +2171,8 @@ pub mod processing_py {
                             if let Some(mut graphics) = get_graphics_mut(module)? {
                                 graphics.surface.close_added_windows()?;
                             }
-                            if let Err(e) = setup.call0() {
+                            let draw = globals.get_item("draw").ok();
+                            if let Err(e) = model::setup(module, &setup, draw.as_ref()) {
                                 report_live_error(py, e)?;
                             }
                         }
@@ -2211,7 +2231,7 @@ pub mod processing_py {
                     wg.bind(py).borrow().begin_draw()?;
                 }
                 sync_globals(module, &globals)?;
-                let drawn = draw_fn_ref.call0();
+                let drawn = model::draw(module, draw_fn_ref);
                 for wg in &windows {
                     wg.bind(py).borrow().end_draw()?;
                 }
@@ -2244,6 +2264,9 @@ pub mod processing_py {
                 }
             })
         });
+
+        // the model's objects are released while the app they belong to exists
+        model::clear(module)?;
 
         // tear down the app while the thread-local is still alive; the eager
         // TLS destructor aborts inside a Bevy resource drop
