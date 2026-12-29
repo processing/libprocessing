@@ -42,7 +42,7 @@ pub use processing_render::{
     render::filter::Filter,
     *,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub use processing_serial::{
     DataBits, Parity, SerialBuffer, SerialConfig, SerialDisconnected, SerialReady, SerialStatus,
     StopBits, serial_active, serial_available, serial_buffer, serial_buffer_until, serial_clear,

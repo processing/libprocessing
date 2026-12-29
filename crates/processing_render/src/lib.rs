@@ -193,6 +193,25 @@ pub fn surface_create_macos(
     })
 }
 
+/// Create a WebGPU surface from an iOS UIView handle.
+#[cfg(target_os = "ios")]
+pub fn surface_create_ios(
+    window_handle: u64,
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+    transparent: bool,
+) -> error::Result<Entity> {
+    app_mut(|app| {
+        app.world_mut()
+            .run_system_cached_with(
+                surface::create_surface_ios,
+                (window_handle, width, height, scale_factor, transparent),
+            )
+            .unwrap()
+    })
+}
+
 /// Create a WebGPU surface from a Windows HWND handle.
 #[cfg(target_os = "windows")]
 pub fn surface_create_windows(

@@ -88,7 +88,7 @@ fn create_app(config: Config) -> App {
     app.add_plugins(processing_audio::AudioPlugin);
     app.add_plugins(processing_osc::OscPlugin);
     app.add_plugins(processing_input::InputPlugin);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     app.add_plugins(processing_serial::SerialPlugin);
     app.add_plugins(processing_render::ProcessingRenderPlugin);
 

@@ -11,7 +11,8 @@ workspace = true
 bevy = { workspace = true }
 processing_core = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# iOS has no serial ports, and serialport's port listing links IOKit
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 crossbeam-channel = "0.5"
 serialport = "4.10"
 
