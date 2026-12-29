@@ -65,7 +65,7 @@ bevy = { git = "https://github.com/processing/bevy", branch = "main", default-fe
 ] }
 bevy_naga_reflect = { git = "https://github.com/tychedelia/bevy_naga_reflect", branch = "main" }
 bevy_cuda = { git = "https://github.com/tychedelia/bevy_cuda" }
-naga = { version = "29", features = ["wgsl-in"] }
+naga = { version = "29", features = ["wgsl-in", "spv-out"] }
 wesl = { version = "0.6", features = ["naga-ext"] }
 pyo3 = { git = "https://github.com/PyO3/pyo3", branch = "main" }
 pyo3-introspection = { git = "https://github.com/PyO3/pyo3", branch = "main" }

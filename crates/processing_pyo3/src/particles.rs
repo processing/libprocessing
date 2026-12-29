@@ -965,6 +965,20 @@ impl Particles {
         operands: &Bound<'_, PyTuple>,
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
+        if let Ok(shader) = kind.extract::<PyRef<crate::shader::Shader>>() {
+            if !operands.is_empty() {
+                return Err(PyTypeError::new_err(
+                    "apply(shader): pass kernel parameters as keywords",
+                ));
+            }
+            let compute = compute_for_shader(shader.entity)
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
+            if let Some(kwargs) = kwargs {
+                crate::compute::set_compute_kwargs(compute, kwargs)?;
+            }
+            return particles_apply(self.entity, compute)
+                .map_err(|e| PyRuntimeError::new_err(format!("{e}")));
+        }
         if let Ok(compute) = kind.extract::<PyRef<Compute>>() {
             if !operands.is_empty() {
                 return Err(PyTypeError::new_err(

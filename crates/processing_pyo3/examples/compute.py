@@ -1,6 +1,6 @@
 import struct
 
-from processing_py import Graphics, Shader, Compute, Buffer
+from processing_py import *
 
 g = Graphics.new_offscreen(1, 1, "", None)
 g.begin_draw()
@@ -19,9 +19,9 @@ fn main() {
 """)
 
 buf = create_buffer(size=16)
-compute = create_compute(shader)
-compute.set(output=buf)
-compute.dispatch(1, 1, 1)
+compute1 = create_compute(shader)
+compute1.set(output=buf)
+compute1.dispatch(1, 1, 1)
 
 data = buf.read()
 assert isinstance(data, bytes), f"expected bytes, got {type(data)}"
@@ -101,6 +101,35 @@ compute6 = create_compute(copy_shader)
 compute6.set(src=src_buf, dst=dst_buf)
 compute6.dispatch(1, 1, 1)
 assert list(struct.unpack("<4f", dst_buf.read())) == [10.0, 20.0, 30.0, 40.0]
+print("PASS")
+
+
+compute(compute6, 4)
+assert list(struct.unpack("<4f", dst_buf.read())) == [10.0, 20.0, 30.0, 40.0]
+print("PASS")
+
+
+scale_shader = create_shader("""
+struct Params { scale: f32 }
+@group(0) @binding(0) var<storage, read_write> data: array<f32>;
+@group(0) @binding(1) var<uniform> params: Params;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < arrayLength(&data) {
+        data[id.x] = data[id.x] * params.scale;
+    }
+}
+""")
+
+values = create_buffer(float, 100)
+values.write([1.0] * 100)
+scale = create_compute(scale_shader)
+scale.set(data=values, scale=3.0)
+compute(scale, 100)
+assert values.read() == [3.0] * 100
+compute(scale, 100, scale=0.5)
+assert values.read() == [1.5] * 100
 print("PASS")
 
 g.end_draw()

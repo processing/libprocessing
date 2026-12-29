@@ -163,7 +163,23 @@ itself. Material bindings from 100 up are the engine's; a shader declares its ow
 
 ### Shader
 
-[//]: # (TODO: Document Shader API object, do we even need this with a sufficiently robust Material API?)
+A shader is compiled WGSL or WESL source. What it can be used for follows from the entry points it has: a
+`@vertex` or `@fragment` entry point makes it usable for a material, a `@fragment` entry point for a filter, and a
+`@compute` entry point for a compute.
+
+A shader holds no values. A material or a compute made from it holds them, so one shader can be used with more than
+one set.
+
+### Compute
+
+`create_compute(shader)` makes a compute from a shader with a `@compute` entry point. Its values are set by name
+with `c.set(name=value)`: numbers, vectors, matrices, colors, images and buffers.
+
+`compute(c, x, y=1, z=1)` runs it `x` by `y` by `z` times. Keywords set values first, so `compute(c, n, dt=0.016)`
+is `c.set(dt=0.016)` followed by `compute(c, n)`. The shader's `@workgroup_size` decides how the work is grouped; the
+count is rounded up to whole workgroups, so a shader whose workgroup is larger than one checks its invocation id
+against the size of what it writes. `c.dispatch(x, y, z)` counts workgroups instead. `Particles.apply(c)` runs a
+compute once for each particle, and takes a shader in place of one.
 
 ### Buffer
 

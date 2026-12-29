@@ -31,8 +31,15 @@ use processing_core::error::{ProcessingError, Result as ProcessingResult};
 
 pub struct ComputePlugin;
 
+/// The compute `shader_compute` runs for each shader, keyed by the shader.
+#[derive(Resource, Default)]
+pub struct ComputeRegistry {
+    pub(crate) by_shader: HashMap<Entity, Entity>,
+}
+
 impl Plugin for ComputePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<ComputeRegistry>();
         if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render_app
                 .init_resource::<UpdateUploads>()
@@ -635,6 +642,8 @@ pub struct Compute {
     pub entry_point: String,
     pub pipeline_id: CachedComputePipelineId,
     pub bind_group_layout_descriptors: Vec<(u32, BindGroupLayoutDescriptor)>,
+    /// The invocations one workgroup covers in each dimension.
+    pub workgroup_size: [u32; 3],
     pub mesh_bindings: HashMap<String, MeshBindingRef>,
     /// Storage arrays bound to a particle system's columns by the last apply or emit.
     pub column_bindings: HashSet<String>,
@@ -678,6 +687,7 @@ pub fn create_compute(app: &mut App, shader_entity: Entity) -> ProcessingResult<
             )
         })?;
     let entry_point = compute_ep.name.clone();
+    let workgroup_size = workgroup_size(&module, &entry_point)?;
 
     let mut shader = DynamicShader::new(module).map_err(|e| {
         let mut msg = e.to_string();
@@ -746,6 +756,7 @@ pub fn create_compute(app: &mut App, shader_entity: Entity) -> ProcessingResult<
                     entry_point,
                     pipeline_id,
                     bind_group_layout_descriptors,
+                    workgroup_size,
                     mesh_bindings: HashMap::new(),
                     column_bindings: HashSet::new(),
                 })
@@ -753,6 +764,86 @@ pub fn create_compute(app: &mut App, shader_entity: Entity) -> ProcessingResult<
         }
     }
     Err(ProcessingError::PipelineNotReady(MAX_WAIT))
+}
+
+/// The compute kept for `shader`, made on first use.
+pub fn for_shader(app: &mut App, shader: Entity) -> ProcessingResult<Entity> {
+    if let Some(&compute) = app
+        .world()
+        .resource::<ComputeRegistry>()
+        .by_shader
+        .get(&shader)
+    {
+        return Ok(compute);
+    }
+    let compute = create_compute(app, shader)?;
+    app.world_mut()
+        .resource_mut::<ComputeRegistry>()
+        .by_shader
+        .insert(shader, compute);
+    Ok(compute)
+}
+
+/// The invocations one workgroup of a compute entry point covers, with any size given by an
+/// override at the override's default.
+pub fn workgroup_size(module: &naga::Module, entry_point: &str) -> ProcessingResult<[u32; 3]> {
+    let find = |module: &naga::Module| {
+        module
+            .entry_points
+            .iter()
+            .find(|entry| entry.stage == naga::ShaderStage::Compute && entry.name == entry_point)
+            .map(|entry| {
+                (
+                    entry.workgroup_size,
+                    entry.workgroup_size_overrides.is_some(),
+                )
+            })
+    };
+    let invalid = |error: String| ProcessingError::ShaderCompilationError(error);
+    let (size, overridden) =
+        find(module).ok_or_else(|| invalid("Shader has no @compute entry point".to_string()))?;
+    if !overridden {
+        return Ok(size);
+    }
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(module)
+    .map_err(|error| invalid(error.to_string()))?;
+    let (resolved, _) = naga::back::pipeline_constants::process_overrides(
+        module,
+        &info,
+        Some((naga::ShaderStage::Compute, entry_point)),
+        &Default::default(),
+    )
+    .map_err(|error| invalid(format!("workgroup size: {error}")))?;
+    find(&resolved)
+        .map(|(size, _)| size)
+        .ok_or_else(|| invalid("Shader has no @compute entry point".to_string()))
+}
+
+/// The workgroups that cover `invocations`, or `None` when there are none to run.
+pub fn workgroups(
+    invocations: [u32; 3],
+    size: [u32; 3],
+    limit: u32,
+) -> ProcessingResult<Option<[u32; 3]>> {
+    if invocations.contains(&0) {
+        return Ok(None);
+    }
+    let mut groups = [0; 3];
+    for dimension in 0..3 {
+        groups[dimension] = invocations[dimension].div_ceil(size[dimension].max(1));
+        if groups[dimension] > limit {
+            return Err(ProcessingError::InvalidArgument(format!(
+                "{} invocations in workgroups of {} is {} workgroups, and one dispatch takes \
+                 at most {limit} in a dimension",
+                invocations[dimension], size[dimension], groups[dimension]
+            )));
+        }
+    }
+    Ok(Some(groups))
 }
 
 /// A kernel dispatch, with the shader's values as they were when it was issued.
@@ -928,7 +1019,14 @@ pub fn dispatch(
     Ok(())
 }
 
-pub fn destroy_compute(In(entity): In<Entity>, mut commands: Commands) -> ProcessingResult<()> {
+pub fn destroy_compute(
+    In(entity): In<Entity>,
+    mut commands: Commands,
+    mut registry: ResMut<ComputeRegistry>,
+) -> ProcessingResult<()> {
+    registry
+        .by_shader
+        .retain(|_, &mut compute| compute != entity);
     commands.entity(entity).despawn();
     Ok(())
 }
@@ -1015,6 +1113,44 @@ mod tests {
 
     fn floats(values: &[f32]) -> Vec<u8> {
         values.iter().flat_map(|f| f.to_le_bytes()).collect()
+    }
+
+    fn module(source: &str) -> naga::Module {
+        naga::front::wgsl::parse_str(source).unwrap()
+    }
+
+    #[test]
+    fn the_workgroup_size_is_read_from_the_shader() {
+        let fixed = module("@compute @workgroup_size(8, 4) fn main() {}");
+        assert_eq!(workgroup_size(&fixed, "main").unwrap(), [8, 4, 1]);
+
+        let overridden = module(
+            "override width: u32 = 16; override rows = 2;
+            @compute @workgroup_size(width, rows * 3) fn main() {}",
+        );
+        assert_eq!(workgroup_size(&overridden, "main").unwrap(), [16, 6, 1]);
+
+        let fragment = module("@fragment fn main() -> @location(0) vec4f { return vec4f(); }");
+        assert!(workgroup_size(&fragment, "main").is_err());
+    }
+
+    #[test]
+    fn invocations_round_up_to_whole_workgroups() {
+        assert_eq!(
+            workgroups([100, 1, 1], [64, 1, 1], 65535).unwrap(),
+            Some([2, 1, 1])
+        );
+        assert_eq!(
+            workgroups([64, 9, 1], [64, 8, 1], 65535).unwrap(),
+            Some([1, 2, 1])
+        );
+        assert_eq!(workgroups([0, 1, 1], [64, 1, 1], 65535).unwrap(), None);
+        assert_eq!(
+            workgroups([65535, 1, 1], [1, 1, 1], 65535).unwrap(),
+            Some([65535, 1, 1])
+        );
+        let error = workgroups([65536, 1, 1], [1, 1, 1], 65535).unwrap_err();
+        assert!(error.to_string().contains("65536 workgroups"), "{error}");
     }
 
     #[test]

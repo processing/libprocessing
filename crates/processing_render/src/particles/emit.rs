@@ -311,7 +311,18 @@ pub fn particles_gather(
     compute_dispatch(neighbor, capacity.div_ceil(WORKGROUP_SIZE), 1, 1)
 }
 
+/// Runs a compute over every particle. A shader stands for the compute made from it.
 pub fn particles_apply(particles_entity: Entity, compute_entity: Entity) -> error::Result<()> {
+    let compute_entity = app_mut(|app| {
+        if app
+            .world()
+            .get::<crate::material::custom::Shader>(compute_entity)
+            .is_some()
+        {
+            return crate::compute::for_shader(app, compute_entity);
+        }
+        Ok(compute_entity)
+    })?;
     ensure_columns(particles_entity, compute_entity)?;
 
     let (capacity, buffers) = app_mut(|app| {

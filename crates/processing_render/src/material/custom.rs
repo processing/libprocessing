@@ -254,6 +254,25 @@ pub struct Shader {
     pub vertex_inputs: u32,
 }
 
+pub const STAGE_VERTEX: u32 = 1;
+pub const STAGE_FRAGMENT: u32 = 2;
+pub const STAGE_COMPUTE: u32 = 4;
+
+impl Shader {
+    /// The stages the shader has an entry point for, as `STAGE_*` bits.
+    pub fn stages(&self) -> u32 {
+        self.module.entry_points.iter().fold(0, |stages, entry| {
+            stages
+                | match entry.stage {
+                    naga::ShaderStage::Vertex => STAGE_VERTEX,
+                    naga::ShaderStage::Fragment => STAGE_FRAGMENT,
+                    naga::ShaderStage::Compute => STAGE_COMPUTE,
+                    _ => 0,
+                }
+        })
+    }
+}
+
 /// A compiled shader and the file it was loaded from, kept so edits to the file reload it.
 struct ShaderFile {
     file: Handle<ShaderAsset>,
