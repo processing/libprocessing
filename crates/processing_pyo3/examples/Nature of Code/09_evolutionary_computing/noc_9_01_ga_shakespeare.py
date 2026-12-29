@@ -42,10 +42,6 @@ popmax = 0
 mutation_rate = 0
 population = None
 
-best_phrase = ""
-all_phrases = ""
-stats = ""
-
 
 def setup():
     global target, popmax, mutation_rate, population
@@ -81,7 +77,6 @@ def draw():
 
 
 def display_info():
-    global best_phrase, all_phrases, stats
     # Display current status of population
     answer = population.get_best()
 

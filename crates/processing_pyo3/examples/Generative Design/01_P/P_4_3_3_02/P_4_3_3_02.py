@@ -28,103 +28,94 @@ from datetime import datetime
 
 from processing_py import *
 
-video = None
-
-pixel_index = 0
-c = None
-
-x1 = 0
-x2 = 0
-x3 = 0
-y1 = 0
-y2 = 0
-y3 = 0
-curve_point_x = 0
-curve_point_y = 0
-
-counter = 0
 max_counter = 100000
 
 
+class Model:
+    def __init__(self):
+        self.video = create_webcam(width, height, 30)  # GAP: create_webcam() is missing from the shipped build (the engine's "webcam" feature is off)
+
+        self.x1 = 0
+        self.y1 = height // 2
+        self.x2 = width // 2
+        self.y2 = 0
+        self.x3 = width
+        self.y3 = height // 2
+
+        self.counter = 0
+
+
 def setup():
-    global video, x1, y1, x2, y2, x3, y3
     size(640, 480)
-    video = create_webcam(width, height, 30)  # GAP: create_webcam() is missing from the shipped build (the engine's "webcam" feature is off)
     background(1.0)
-    x1 = 0
-    y1 = height // 2
-    x2 = width // 2
-    y2 = 0
-    x3 = width
-    y3 = height // 2
+    return Model()
 
 
-def draw():
-    global pixel_index, c, x1, y1, x2, y2, x3, y3, curve_point_x, curve_point_y, counter
+def draw(m):
     no_fill()
 
     # get actual web cam image
-    video.load_pixels()  # GAP: Webcam.load_pixels() is missing
+    m.video.load_pixels()  # GAP: Webcam.load_pixels() is missing
 
     # first line
-    pixel_index = int((video.width - 1 - int(x1)) + int(y1) * video.width)  # GAP: Webcam.width is missing
-    c = video.pixels[pixel_index]  # GAP: Webcam.pixels is missing
+    pixel_index = int((m.video.width - 1 - int(m.x1)) + int(m.y1) * m.video.width)  # GAP: Webcam.width is missing
+    c = m.video.pixels[pixel_index]  # GAP: Webcam.pixels is missing
     hue_value = hue(c)
     stroke_weight(hue_value / 50)
     stroke(c)
 
     begin_shape()
-    curve_vertex(x1, y1)
-    curve_vertex(x1, y1)
+    curve_vertex(m.x1, m.y1)
+    curve_vertex(m.x1, m.y1)
     for i in range(7):
-        curve_point_x = constrain(x1 + random(-50, 50), 0, width - 1)
-        curve_point_y = constrain(y1 + random(-50, 50), 0, height - 1)
+        curve_point_x = constrain(m.x1 + random(-50, 50), 0, width - 1)
+        curve_point_y = constrain(m.y1 + random(-50, 50), 0, height - 1)
         curve_vertex(curve_point_x, curve_point_y)
     curve_vertex(curve_point_x, curve_point_y)
     end_shape()
-    x1 = curve_point_x
-    y1 = curve_point_y
+    m.x1 = curve_point_x
+    m.y1 = curve_point_y
 
     # second line
-    pixel_index = int((video.width - 1 - int(x2)) + int(y2) * video.width)
-    c = video.pixels[pixel_index]
+    pixel_index = int((m.video.width - 1 - int(m.x2)) + int(m.y2) * m.video.width)
+    c = m.video.pixels[pixel_index]
     saturation_value = saturation(c) * 100
     stroke_weight(saturation_value / 2)
     stroke(c)
 
     begin_shape()
-    curve_vertex(x2, y2)
-    curve_vertex(x2, y2)
+    curve_vertex(m.x2, m.y2)
+    curve_vertex(m.x2, m.y2)
     for i in range(7):
-        curve_point_x = constrain(x2 + random(-50, 50), 0, width - 1)
-        curve_point_y = constrain(y2 + random(-50, 50), 0, height - 1)
+        curve_point_x = constrain(m.x2 + random(-50, 50), 0, width - 1)
+        curve_point_y = constrain(m.y2 + random(-50, 50), 0, height - 1)
         curve_vertex(curve_point_x, curve_point_y)
     curve_vertex(curve_point_x, curve_point_y)
     end_shape()
-    x2 = curve_point_x
-    y2 = curve_point_y
+    m.x2 = curve_point_x
+    m.y2 = curve_point_y
 
     # third line
-    pixel_index = int((video.width - 1 - int(x3)) + int(y3) * video.width)
-    c = video.pixels[pixel_index]
+    pixel_index = int((m.video.width - 1 - int(m.x3)) + int(m.y3) * m.video.width)
+    c = m.video.pixels[pixel_index]
     brightness_value = brightness(c) * 100
     stroke_weight(brightness_value / 100)
     stroke(c)
 
     begin_shape()
-    curve_vertex(x3, y3)
-    curve_vertex(x3, y3)
+    curve_vertex(m.x3, m.y3)
+    curve_vertex(m.x3, m.y3)
     for i in range(7):
-        curve_point_x = constrain(x3 + random(-50, 50), 0, width - 1)
-        curve_point_y = constrain(y3 + random(-50, 50), 0, height - 1)
+        curve_point_x = constrain(m.x3 + random(-50, 50), 0, width - 1)
+        curve_point_y = constrain(m.y3 + random(-50, 50), 0, height - 1)
         curve_vertex(curve_point_x, curve_point_y)
     curve_vertex(curve_point_x, curve_point_y)
     end_shape()
-    x3 = curve_point_x
-    y3 = curve_point_y
+    m.x3 = curve_point_x
+    m.y3 = curve_point_y
 
-    counter += 1
-    if counter >= max_counter:
+    m.counter += 1
+    if m.counter >= max_counter:
         no_loop()
 
 

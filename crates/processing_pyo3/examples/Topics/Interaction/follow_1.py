@@ -6,7 +6,6 @@ from processing_py import *
 
 x = 100.0
 y = 100.0
-angle1 = 0.0
 seg_length = 50
 
 
@@ -17,7 +16,7 @@ def setup():
 
 
 def draw():
-    global x, y, angle1
+    global x, y
     background(0.0)
 
     dx = mouse_x - x

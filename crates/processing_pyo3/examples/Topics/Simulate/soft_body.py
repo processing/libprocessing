@@ -4,98 +4,98 @@
 # Softbody dynamics simulation using curve_vertex() and curve_tightness().
 from processing_py import *
 
-# center point
-center_x = 0.0
-center_y = 0.0
-
 radius = 45
-rot_angle = -90
-accel_x = 0.0
-accel_y = 0.0
 springing = 0.0009
 damping = 0.98
 
 # corner nodes
 nodes = 5
-node_start_x = [0.0] * nodes
-node_start_y = [0.0] * nodes
-node_x = [0.0] * nodes
-node_y = [0.0] * nodes
-angle = [0.0] * nodes
-frequency = [0.0] * nodes
 
-# soft-body dynamics
-organic_constant = 1.0
+
+class Model:
+    def __init__(self):
+        # center shape in window
+        self.center_x = width / 2
+        self.center_y = height / 2
+
+        self.rot_angle = -90
+        self.accel_x = 0.0
+        self.accel_y = 0.0
+
+        self.node_start_x = [0.0] * nodes
+        self.node_start_y = [0.0] * nodes
+        self.node_x = [0.0] * nodes
+        self.node_y = [0.0] * nodes
+        self.angle = [0.0] * nodes
+        self.frequency = [0.0] * nodes
+        # initialize frequencies for corner nodes
+        for i in range(nodes):
+            self.frequency[i] = random(5, 12)
+
+        # soft-body dynamics
+        self.organic_constant = 1.0
 
 
 def setup():
-    global center_x, center_y
     size(640, 360)
-    # center shape in window
-    center_x = width / 2
-    center_y = height / 2
-    # initialize frequencies for corner nodes
-    for i in range(nodes):
-        frequency[i] = random(5, 12)
     no_stroke()
     frame_rate(30)
+    return Model()
 
 
-def draw():
+def draw(m):
     # fade background
     fill(0.0, 0.39)
     rect(0, 0, width, height)
-    draw_shape()
-    move_shape()
+    draw_shape(m)
+    move_shape(m)
 
 
-def draw_shape():
-    global rot_angle
+def draw_shape(m):
     # calculate node starting positions
     for i in range(nodes):
-        node_start_x[i] = center_x + cos(radians(rot_angle)) * radius
-        node_start_y[i] = center_y + sin(radians(rot_angle)) * radius
-        rot_angle += 360.0 / nodes
+        m.node_start_x[i] = m.center_x + cos(radians(m.rot_angle)) * radius
+        m.node_start_y[i] = m.center_y + sin(radians(m.rot_angle)) * radius
+        m.rot_angle += 360.0 / nodes
 
     # draw polygon
-    curve_tightness(organic_constant)
+    curve_tightness(m.organic_constant)
     fill(1.0)
     begin_shape()
     for i in range(nodes):
-        curve_vertex(node_x[i], node_y[i])
+        curve_vertex(m.node_x[i], m.node_y[i])
     for i in range(nodes - 1):
-        curve_vertex(node_x[i], node_y[i])
+        curve_vertex(m.node_x[i], m.node_y[i])
     end_shape(CLOSE)
 
 
-def move_shape():
-    global center_x, center_y, accel_x, accel_y, organic_constant
+def move_shape(m):
     # move center point
-    delta_x = mouse_x - center_x
-    delta_y = mouse_y - center_y
+    delta_x = mouse_x - m.center_x
+    delta_y = mouse_y - m.center_y
 
     # create springing effect
     delta_x *= springing
     delta_y *= springing
-    accel_x += delta_x
-    accel_y += delta_y
+    m.accel_x += delta_x
+    m.accel_y += delta_y
 
     # move predator's center
-    center_x += accel_x
-    center_y += accel_y
+    m.center_x += m.accel_x
+    m.center_y += m.accel_y
 
     # slow down springing
-    accel_x *= damping
-    accel_y *= damping
+    m.accel_x *= damping
+    m.accel_y *= damping
 
     # change curve tightness
-    organic_constant = 1 - ((abs(accel_x) + abs(accel_y)) * 0.1)
+    m.organic_constant = 1 - ((abs(m.accel_x) + abs(m.accel_y)) * 0.1)
 
     # move nodes
     for i in range(nodes):
-        node_x[i] = node_start_x[i] + sin(radians(angle[i])) * (accel_x * 2)
-        node_y[i] = node_start_y[i] + sin(radians(angle[i])) * (accel_y * 2)
-        angle[i] += frequency[i]
+        m.node_x[i] = m.node_start_x[i] + sin(radians(m.angle[i])) * (m.accel_x * 2)
+        m.node_y[i] = m.node_start_y[i] + sin(radians(m.angle[i])) * (m.accel_y * 2)
+        m.angle[i] += m.frequency[i]
 
 
 run()

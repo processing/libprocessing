@@ -232,94 +232,93 @@ class Attractor:
 
 default_colors = [color(0.0, 130 / 255, 164 / 255)]
 
-colors = None
-
-freeze = False
-
 max_count = 50
-x_count = 0  # slider 0 - max_count
-y_count = 0  # slider 0 - max_count
-z_count = 0  # slider 0 - max_count
-old_x_count = 0
-old_y_count = 0
-old_z_count = 0
-grid_step_x = 0  # slider 1 - 50
-grid_step_y = 0  # slider 1 - 50
-grid_step_z = 0  # slider 1 - 50
-old_grid_step_x = 0
-old_grid_step_y = 0
-old_grid_step_z = 0
 
-attractor_radius = 150  # slider 1 - 1000
-attractor_strength = 3  # slider 0 - 10
-attractor_ramp = 1  # slider 0.1 - 3
-node_damping = 0.1  # slider 0 - 1
 
-draw_x = True  # toggle
-draw_y = True  # toggle
-draw_z = True  # toggle
-lock_x = False  # toggle
-lock_y = False  # toggle
-lock_z = False  # toggle
+class Model:
+    def __init__(self):
+        self.colors = None
 
-invert_background = False  # toggle
-line_weight = 1  # slider 0.2 - 20
-line_alpha = 50  # slider 0 - 100
+        self.freeze = False
 
-draw_lines = True  # toggle
-draw_curves = False  # toggle
+        self.x_count = 0  # slider 0 - max_count
+        self.y_count = 0  # slider 0 - max_count
+        self.z_count = 0  # slider 0 - max_count
+        self.old_x_count = 0
+        self.old_y_count = 0
+        self.old_z_count = 0
+        self.grid_step_x = 0  # slider 1 - 50
+        self.grid_step_y = 0  # slider 1 - 50
+        self.grid_step_z = 0  # slider 1 - 50
+        self.old_grid_step_x = 0
+        self.old_grid_step_y = 0
+        self.old_grid_step_z = 0
 
-# nodes array
-nodes = []
-for iz in range(max_count * 2 + 1):
-    layer = []
-    for iy in range(max_count * 2 + 1):
-        layer.append([None] * (max_count * 2 + 1))
-    nodes.append(layer)
+        self.attractor_radius = 150  # slider 1 - 1000
+        self.attractor_strength = 3  # slider 0 - 10
+        self.attractor_ramp = 1  # slider 0.1 - 3
+        self.node_damping = 0.1  # slider 0 - 1
 
-# attraktor
-my_attractor = None
+        self.draw_x = True  # toggle
+        self.draw_y = True  # toggle
+        self.draw_z = True  # toggle
+        self.lock_x = False  # toggle
+        self.lock_y = False  # toggle
+        self.lock_z = False  # toggle
 
-# ------ mouse interaction ------
+        self.invert_background = False  # toggle
+        self.line_weight = 1  # slider 0.2 - 20
+        self.line_alpha = 50  # slider 0 - 100
 
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-rotation_x = 0
-rotation_y = 0
-target_rotation_x = 0
-target_rotation_y = 0
-click_rotation_x = 0
-click_rotation_y = 0
-mouse_in_window = False
+        self.draw_lines = True  # toggle
+        self.draw_curves = False  # toggle
 
-# ------ image output ------
+        # nodes array
+        self.nodes = []
+        for iz in range(max_count * 2 + 1):
+            layer = []
+            for iy in range(max_count * 2 + 1):
+                layer.append([None] * (max_count * 2 + 1))
+            self.nodes.append(layer)
 
-save_one_frame = False
+        # attraktor
+        self.my_attractor = Attractor()
+        self.my_attractor.set_mode(Attractor.SMOOTH)
+
+        # ------ mouse interaction ------
+
+        self.click_x = 0
+        self.click_y = 0
+        self.rotation_x = 0
+        self.rotation_y = 0
+        self.target_rotation_x = 0
+        self.target_rotation_y = 0
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
+        self.mouse_in_window = False
+
+        # ------ image output ------
+
+        self.save_one_frame = False
 
 
 def setup():
-    global my_attractor
     size(1000, 1000)
     mode_3d()
     hint(DISABLE_DEPTH_TEST)
 
-    # init attractor
-    my_attractor = Attractor()
-    my_attractor.set_mode(Attractor.SMOOTH)
+    model = Model()
 
     # init grid
-    reset()
+    reset(model)
+
+    return model
 
 
-def draw():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y
-    global old_x_count, old_y_count, old_z_count, save_one_frame
-
+def draw(model):
     bg_color = color(1.0)
     circle_color = color(0.0)
-    if invert_background:
+    if model.invert_background:
         bg_color = color(0.0)
         circle_color = color(1.0)
     background(bg_color)
@@ -330,117 +329,117 @@ def draw():
 
     no_fill()
     stroke(0.0, 1.0)
-    stroke_weight(line_weight)
+    stroke_weight(model.line_weight)
 
     # ------ set view ------
     push_matrix()
 
     if mouse_is_pressed and mouse_button == RIGHT:
-        offset_x = (mouse_x - click_x)
-        offset_y = -(mouse_y - click_y)
+        offset_x = (mouse_x - model.click_x)
+        offset_y = -(mouse_y - model.click_y)
 
-        target_rotation_x = min(max(click_rotation_x + offset_y / float(width) * TWO_PI, -HALF_PI), HALF_PI)
-        target_rotation_y = click_rotation_y + offset_x / float(height) * TWO_PI
-    rotation_x += (target_rotation_x - rotation_x) * 0.25
-    rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(rotation_x)
-    rotate_y(rotation_y)
+        model.target_rotation_x = min(max(model.click_rotation_x + offset_y / float(width) * TWO_PI, -HALF_PI), HALF_PI)
+        model.target_rotation_y = model.click_rotation_y + offset_x / float(height) * TWO_PI
+    model.rotation_x += (model.target_rotation_x - model.rotation_x) * 0.25
+    model.rotation_y += (model.target_rotation_y - model.rotation_y) * 0.25
+    rotate_x(model.rotation_x)
+    rotate_y(model.rotation_y)
 
     # ------ set parameters ------
-    if x_count != old_x_count or y_count != old_y_count or z_count != old_z_count:
+    if model.x_count != model.old_x_count or model.y_count != model.old_y_count or model.z_count != model.old_z_count:
         # init_grid()
-        old_x_count = x_count
-        old_y_count = y_count
-        old_z_count = z_count
+        model.old_x_count = model.x_count
+        model.old_y_count = model.y_count
+        model.old_z_count = model.z_count
 
-    if nodes[0][0][0].damping != node_damping:
-        update_damping()
+    if model.nodes[0][0][0].damping != model.node_damping:
+        update_damping(model)
 
-    my_attractor.radius = attractor_radius
-    my_attractor.ramp = attractor_ramp
+    model.my_attractor.radius = model.attractor_radius
+    model.my_attractor.ramp = model.attractor_ramp
     if mouse_is_pressed and mouse_button == LEFT:
         if not key_is_pressed:
             # attraction, if left click
-            my_attractor.strength = -attractor_strength
+            model.my_attractor.strength = -model.attractor_strength
         elif key_is_pressed and key_code == SHIFT:
             # repulsion, if shift + left click
-            my_attractor.strength = attractor_strength
+            model.my_attractor.strength = model.attractor_strength
     else:
         # otherwise no attraction or repulsion
-        my_attractor.strength = 0
+        model.my_attractor.strength = 0
 
     random_seed(433)
     m = millis() / 1000.0
 
     # set attractor at the mouse position
-    my_attractor.x = (mouse_x - width / 2)
-    my_attractor.y = (mouse_y - height / 2)
-    my_attractor.z = 0
-    my_attractor.rotate_x(-rotation_x)
-    my_attractor.rotate_y(-rotation_y)
+    model.my_attractor.x = (mouse_x - width / 2)
+    model.my_attractor.y = (mouse_y - height / 2)
+    model.my_attractor.z = 0
+    model.my_attractor.rotate_x(-model.rotation_x)
+    model.my_attractor.rotate_y(-model.rotation_y)
 
     # ------ attract and update node positions ------
-    for iz in range(max_count - z_count, max_count + z_count + 1):
-        for iy in range(max_count - y_count, max_count + y_count + 1):
-            for ix in range(max_count - x_count, max_count + x_count + 1):
-                my_attractor.attract(nodes[iz][iy][ix])
-                nodes[iz][iy][ix].update(lock_x, lock_y, lock_z)
+    for iz in range(max_count - model.z_count, max_count + model.z_count + 1):
+        for iy in range(max_count - model.y_count, max_count + model.y_count + 1):
+            for ix in range(max_count - model.x_count, max_count + model.x_count + 1):
+                model.my_attractor.attract(model.nodes[iz][iy][ix])
+                model.nodes[iz][iy][ix].update(model.lock_x, model.lock_y, model.lock_z)
 
     # ------ draw lines ------
     line_drawn = False
 
     # x
-    if draw_x and x_count > 0:
-        for iz in range(max_count - z_count, max_count + z_count + 1):
-            c = colors[iz % len(colors)]
-            if c == color(0.0) and invert_background:
+    if model.draw_x and model.x_count > 0:
+        for iz in range(max_count - model.z_count, max_count + model.z_count + 1):
+            c = model.colors[iz % len(model.colors)]
+            if c == color(0.0) and model.invert_background:
                 c = color(1.0)
-            stroke(c.with_alpha(line_alpha / 100))
-            for iy in range(max_count - y_count, max_count + y_count + 1):
-                draw_line(nodes[iz][iy], x_count, draw_curves)
+            stroke(c.with_alpha(model.line_alpha / 100))
+            for iy in range(max_count - model.y_count, max_count + model.y_count + 1):
+                draw_line(model.nodes[iz][iy], model.x_count, model.draw_curves)
         line_drawn = True
 
     # y
-    if draw_y and y_count > 0:
-        for iz in range(max_count - z_count, max_count + z_count + 1):
-            c = colors[iz % len(colors)]
-            if c == color(0.0) and invert_background:
+    if model.draw_y and model.y_count > 0:
+        for iz in range(max_count - model.z_count, max_count + model.z_count + 1):
+            c = model.colors[iz % len(model.colors)]
+            if c == color(0.0) and model.invert_background:
                 c = color(1.0)
-            stroke(c.with_alpha(line_alpha / 100))
-            for ix in range(max_count - x_count, max_count + x_count + 1):
+            stroke(c.with_alpha(model.line_alpha / 100))
+            for ix in range(max_count - model.x_count, max_count + model.x_count + 1):
                 pts = [None] * (max_count * 2 + 1)
                 ii = 0
                 for iy in range(max_count * 2 + 1):
-                    pts[ii] = nodes[iz][iy][ix]
+                    pts[ii] = model.nodes[iz][iy][ix]
                     ii += 1
-                draw_line(pts, y_count, draw_curves)
+                draw_line(pts, model.y_count, model.draw_curves)
         line_drawn = True
 
     # z
-    if draw_z and z_count > 0:
-        for iy in range(max_count - y_count, max_count + y_count + 1):
-            c = colors[iy % len(colors)]
-            if c == color(0.0) and invert_background:
+    if model.draw_z and model.z_count > 0:
+        for iy in range(max_count - model.y_count, max_count + model.y_count + 1):
+            c = model.colors[iy % len(model.colors)]
+            if c == color(0.0) and model.invert_background:
                 c = color(1.0)
-            stroke(c.with_alpha(line_alpha / 100))
-            for ix in range(max_count - x_count, max_count + x_count + 1):
+            stroke(c.with_alpha(model.line_alpha / 100))
+            for ix in range(max_count - model.x_count, max_count + model.x_count + 1):
                 pts = [None] * (max_count * 2 + 1)
                 ii = 0
                 for iz in range(max_count * 2 + 1):
-                    pts[ii] = nodes[iz][iy][ix]
+                    pts[ii] = model.nodes[iz][iy][ix]
                     ii += 1
-                draw_line(pts, z_count, draw_curves)
+                draw_line(pts, model.z_count, model.draw_curves)
         line_drawn = True
 
     # if no lines were drawn, draw dots
     if not line_drawn:
-        for iz in range(max_count - z_count, max_count + z_count + 1):
-            c = colors[iz % len(colors)]
-            stroke(red(c), green(c), blue(c), line_alpha / 100)
+        for iz in range(max_count - model.z_count, max_count + model.z_count + 1):
+            c = model.colors[iz % len(model.colors)]
+            stroke(red(c), green(c), blue(c), model.line_alpha / 100)
 
-            for iy in range(max_count - y_count, max_count + y_count + 1):
-                for ix in range(max_count - x_count, max_count + x_count + 1):
-                    n = nodes[iz][iy][ix]
+            for iy in range(max_count - model.y_count, max_count + model.y_count + 1):
+                for ix in range(max_count - model.x_count, max_count + model.x_count + 1):
+                    n = model.nodes[iz][iy][ix]
                     point(n.x, n.y, n.z)
         pop_matrix()
     else:
@@ -448,17 +447,17 @@ def draw():
 
     # ------ draw attractor radius ------
 
-    if mouse_in_window and not save_one_frame:
+    if model.mouse_in_window and not model.save_one_frame:
         no_fill()
         stroke_weight(1)
         stroke(circle_color.with_alpha(0.2))
-        ellipse(mouse_x - width / 2, mouse_y - height / 2, my_attractor.radius * 2, my_attractor.radius * 2)
+        ellipse(mouse_x - width / 2, mouse_y - height / 2, model.my_attractor.radius * 2, model.my_attractor.radius * 2)
 
     # ------ image output ------
 
-    if save_one_frame:
+    if model.save_one_frame:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        model.save_one_frame = False
 
 
 def draw_line(points, len_, curves):
@@ -513,15 +512,15 @@ def draw_line(points, len_, curves):
     end_shape()
 
 
-def init_grid():
+def init_grid(model):
     for iz in range(max_count * 2 + 1):
         for iy in range(max_count * 2 + 1):
             for ix in range(max_count * 2 + 1):
-                x_pos = (ix - max_count) * grid_step_x
-                y_pos = (iy - max_count) * grid_step_y
-                z_pos = (iz - max_count) * grid_step_z
+                x_pos = (ix - max_count) * model.grid_step_x
+                y_pos = (iy - max_count) * model.grid_step_y
+                z_pos = (iz - max_count) * model.grid_step_z
 
-                if nodes[iz][iy][ix] == None:
+                if model.nodes[iz][iy][ix] == None:
                     n = Node(x_pos, y_pos, z_pos)
                     n.min_x = -20000
                     n.max_x = 20000
@@ -530,7 +529,7 @@ def init_grid():
                     n.min_z = -20000
                     n.max_z = 20000
                 else:
-                    n = nodes[iz][iy][ix]
+                    n = model.nodes[iz][iy][ix]
                     n.x = x_pos
                     n.y = y_pos
                     n.z = z_pos
@@ -538,186 +537,170 @@ def init_grid():
                     n.velocity.y = 0
                     n.velocity.z = 0
 
-                n.damping = node_damping
+                n.damping = model.node_damping
 
-                nodes[iz][iy][ix] = n
+                model.nodes[iz][iy][ix] = n
 
 
-def scale_grid(the_factor_x, the_factor_y, the_factor_z):
+def scale_grid(model, the_factor_x, the_factor_y, the_factor_z):
     for iz in range(9):
         for iy in range(max_count * 2 + 1):
             for ix in range(max_count * 2 + 1):
-                nodes[iz][iy][ix].x *= the_factor_x
-                nodes[iz][iy][ix].y *= the_factor_y
-                nodes[iz][iy][ix].z *= the_factor_z
+                model.nodes[iz][iy][ix].x *= the_factor_x
+                model.nodes[iz][iy][ix].y *= the_factor_y
+                model.nodes[iz][iy][ix].z *= the_factor_z
 
 
-def update_damping():
+def update_damping(model):
     for iz in range(max_count * 2 + 1):
         for iy in range(max_count * 2 + 1):
             for ix in range(max_count * 2 + 1):
-                nodes[iz][iy][ix].damping = node_damping
+                model.nodes[iz][iy][ix].damping = model.node_damping
 
 
 # ------ functions for reset and presets ------
 
-def reset():
-    global colors, target_rotation_x, target_rotation_y
-    colors = default_colors
-    set_paras(10, 10, 10, 30, 30, 30, 150, 3, 1, 0.1, False, 1, 50, True, True, True, False, False, False, False)
+def reset(model):
+    model.colors = default_colors
+    set_paras(model, 10, 10, 10, 30, 30, 30, 150, 3, 1, 0.1, False, 1, 50, True, True, True, False, False, False, False)
 
-    init_grid()
+    init_grid(model)
 
-    target_rotation_x = 0
-    target_rotation_y = 0
-
-
-def set1():
-    global colors, target_rotation_x, target_rotation_y
-    colors = [None] * 1
-    colors[0] = color(0.0)
-
-    set_paras(10, 50, 10, 20, 10, 20, 400, 1, 1, 0.03, False, 6, 10, False, True, False, False, False, False, False)
-    init_grid()
-
-    target_rotation_x = 0
-    target_rotation_y = 0
+    model.target_rotation_x = 0
+    model.target_rotation_y = 0
 
 
-def set2():
-    global colors, target_rotation_x, target_rotation_y
-    colors = [None] * 2
-    colors[0] = hsva(52, 1.0, 0.71, 1.0)
-    colors[1] = hsva(192, 1.0, 0.64, 1.0)
+def set1(model):
+    model.colors = [None] * 1
+    model.colors[0] = color(0.0)
 
-    set_paras(20, 20, 2, 20, 10, 40, 200, 3, 1, 0.1, False, 1, 50, True, True, False, True, True, False, True)
-    init_grid()
-    target_rotation_x = -HALF_PI
-    target_rotation_y = 0
+    set_paras(model, 10, 50, 10, 20, 10, 20, 400, 1, 1, 0.03, False, 6, 10, False, True, False, False, False, False, False)
+    init_grid(model)
 
-
-def set3():
-    global colors, target_rotation_x, target_rotation_y
-    colors = [None] * 1
-    colors[0] = hsva(323, 1.0, 0.77)
-
-    set_paras(20, 4, 20, 4, 15, 25, 300, 8, 1, 0.1, True, 1, 50, False, True, False, True, False, True, False)
-    init_grid()
-
-    target_rotation_x = 0
-    target_rotation_y = -HALF_PI
+    model.target_rotation_x = 0
+    model.target_rotation_y = 0
 
 
-def set4():
-    global colors, target_rotation_x, target_rotation_y
+def set2(model):
+    model.colors = [None] * 2
+    model.colors[0] = hsva(52, 1.0, 0.71, 1.0)
+    model.colors[1] = hsva(192, 1.0, 0.64, 1.0)
+
+    set_paras(model, 20, 20, 2, 20, 10, 40, 200, 3, 1, 0.1, False, 1, 50, True, True, False, True, True, False, True)
+    init_grid(model)
+    model.target_rotation_x = -HALF_PI
+    model.target_rotation_y = 0
+
+
+def set3(model):
+    model.colors = [None] * 1
+    model.colors[0] = hsva(323, 1.0, 0.77)
+
+    set_paras(model, 20, 4, 20, 4, 15, 25, 300, 8, 1, 0.1, True, 1, 50, False, True, False, True, False, True, False)
+    init_grid(model)
+
+    model.target_rotation_x = 0
+    model.target_rotation_y = -HALF_PI
+
+
+def set4(model):
     m = max_count * 2 + 1
-    colors = [None] * m
+    model.colors = [None] * m
     for i in range(m):
         h = remap(i, 0, m, 100, 300)
-        colors[i] = hsva(h, 0.6, 0.5)
+        model.colors[i] = hsva(h, 0.6, 0.5)
 
-    set_paras(10, 10, 50, 30, 30, 6, 300, 3, 1, 0.1, False, 1, 50, True, False, False, False, False, False, False)
-    init_grid()
+    set_paras(model, 10, 10, 50, 30, 30, 6, 300, 3, 1, 0.1, False, 1, 50, True, False, False, False, False, False, False)
+    init_grid(model)
 
-    target_rotation_x = 0
-    target_rotation_y = 0
+    model.target_rotation_x = 0
+    model.target_rotation_y = 0
 
 
-def set_paras(the_x_count, the_y_count, the_z_count, the_grid_step_x, the_grid_step_y, the_grid_step_z,
+def set_paras(model, the_x_count, the_y_count, the_z_count, the_grid_step_x, the_grid_step_y, the_grid_step_z,
               the_attractor_radius, the_attractor_strength, the_attractor_ramp, the_node_damping,
               the_invert_background, the_line_weigth, the_line_alpha,
               the_draw_x, the_draw_y, the_draw_z,
               the_lock_x, the_lock_y, the_lock_z, the_draw_curves):
-    global x_count, y_count, z_count, old_x_count, old_y_count, old_z_count
-    global grid_step_x, grid_step_y, grid_step_z, old_grid_step_x, old_grid_step_y, old_grid_step_z
-    global attractor_radius, attractor_strength, attractor_ramp, node_damping
-    global invert_background, line_weight, line_alpha
-    global draw_x, draw_y, draw_z, lock_x, lock_y, lock_z, draw_lines, draw_curves
-
-    x_count = the_x_count
-    y_count = the_y_count
-    z_count = the_z_count
-    old_x_count = the_x_count
-    old_y_count = the_y_count
-    old_z_count = the_z_count
+    model.x_count = the_x_count
+    model.y_count = the_y_count
+    model.z_count = the_z_count
+    model.old_x_count = the_x_count
+    model.old_y_count = the_y_count
+    model.old_z_count = the_z_count
 
     # a new grid step scales the existing grid
-    grid_step_x = the_grid_step_x
-    if old_grid_step_x != 0:
-        scale_grid(grid_step_x / old_grid_step_x, 1, 1)
-    old_grid_step_x = grid_step_x
-    grid_step_y = the_grid_step_y
-    if old_grid_step_y != 0:
-        scale_grid(1, grid_step_y / old_grid_step_y, 1)
-    old_grid_step_y = grid_step_y
-    grid_step_z = the_grid_step_z
-    if old_grid_step_z != 0:
-        scale_grid(1, 1, grid_step_z / old_grid_step_z)
-    old_grid_step_z = grid_step_z
+    model.grid_step_x = the_grid_step_x
+    if model.old_grid_step_x != 0:
+        scale_grid(model, model.grid_step_x / model.old_grid_step_x, 1, 1)
+    model.old_grid_step_x = model.grid_step_x
+    model.grid_step_y = the_grid_step_y
+    if model.old_grid_step_y != 0:
+        scale_grid(model, 1, model.grid_step_y / model.old_grid_step_y, 1)
+    model.old_grid_step_y = model.grid_step_y
+    model.grid_step_z = the_grid_step_z
+    if model.old_grid_step_z != 0:
+        scale_grid(model, 1, 1, model.grid_step_z / model.old_grid_step_z)
+    model.old_grid_step_z = model.grid_step_z
 
-    attractor_radius = the_attractor_radius
-    attractor_strength = the_attractor_strength
-    attractor_ramp = the_attractor_ramp
-    node_damping = the_node_damping
+    model.attractor_radius = the_attractor_radius
+    model.attractor_strength = the_attractor_strength
+    model.attractor_ramp = the_attractor_ramp
+    model.node_damping = the_node_damping
 
-    invert_background = the_invert_background
-    line_weight = the_line_weigth
-    line_alpha = the_line_alpha
-    draw_x = the_draw_x
-    draw_y = the_draw_y
-    draw_z = the_draw_z
+    model.invert_background = the_invert_background
+    model.line_weight = the_line_weigth
+    model.line_alpha = the_line_alpha
+    model.draw_x = the_draw_x
+    model.draw_y = the_draw_y
+    model.draw_z = the_draw_z
 
-    lock_x = the_lock_x
-    lock_y = the_lock_y
-    lock_z = the_lock_z
+    model.lock_x = the_lock_x
+    model.lock_y = the_lock_y
+    model.lock_z = the_lock_z
 
     the_draw_lines = not the_draw_curves
-    draw_lines = the_draw_lines
-    draw_curves = the_draw_curves
+    model.draw_lines = the_draw_lines
+    model.draw_curves = the_draw_curves
 
 
-def key_pressed():
-    global target_rotation_x, target_rotation_y, save_one_frame, freeze
-
+def key_pressed(model):
     if key_code == LEFT_ARROW:
-        target_rotation_y += 0.02
+        model.target_rotation_y += 0.02
     if key_code == RIGHT_ARROW:
-        target_rotation_y -= 0.02
+        model.target_rotation_y -= 0.02
     if key_code == UP_ARROW:
-        target_rotation_x -= 0.02
+        model.target_rotation_x -= 0.02
     if key_code == DOWN_ARROW:
-        target_rotation_x += 0.02
+        model.target_rotation_x += 0.02
 
     if key == "r" or key == "R":
         # reset()
-        init_grid()
+        init_grid(model)
     if key == "s" or key == "S":
-        save_one_frame = True
+        model.save_one_frame = True
 
     if key == " ":
-        freeze = not freeze
-        if freeze:
+        model.freeze = not model.freeze
+        if model.freeze:
             no_loop()
         else:
             loop()
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(model):
+    model.click_x = mouse_x
+    model.click_y = mouse_y
+    model.click_rotation_x = model.rotation_x
+    model.click_rotation_y = model.rotation_y
 
 
-def mouse_entered():
-    global mouse_in_window
-    mouse_in_window = True
+def mouse_entered(model):
+    model.mouse_in_window = True
 
 
-def mouse_exited():
-    global mouse_in_window
-    mouse_in_window = False
+def mouse_exited(model):
+    model.mouse_in_window = False
 
 
 def timestamp():

@@ -34,22 +34,26 @@ from datetime import datetime
 
 from processing_py import *
 
-octaves = 4
-falloff = 0.5
 
-noise_mode = 1
+class Model:
+    def __init__(self):
+        self.octaves = 4
+        self.falloff = 0.5
+
+        self.noise_mode = 1
 
 
 def setup():
     size(512, 512)
     pixel_density(1)
     cursor(CROSS)
+    return Model()
 
 
-def draw():
+def draw(m):
     background(0.0)
 
-    noise_detail(octaves, falloff)
+    noise_detail(m.octaves, m.falloff)
 
     noise_x_range = int(mouse_x / 10)
     noise_y_range = int(mouse_y / 10)
@@ -61,47 +65,45 @@ def draw():
             noise_y = remap(y, 0, height, 0, noise_y_range)
 
             noise_value = 0
-            if noise_mode == 1:
+            if m.noise_mode == 1:
                 noise_value = noise(noise_x, noise_y) * 255
-            elif noise_mode == 2:
+            elif m.noise_mode == 2:
                 n = noise(noise_x, noise_y) * 24
                 noise_value = (n - int(n)) * 255
 
             px[x + y * width] = color(noise_value / 255)
     update_pixels(px)
 
-    print("octaves: " + str(octaves) + " falloff: " + str(falloff) + " noiseXRange: 0-" + str(noise_x_range) + " noiseYRange: 0-" + str(noise_y_range))
+    print("octaves: " + str(m.octaves) + " falloff: " + str(m.falloff) + " noiseXRange: 0-" + str(noise_x_range) + " noiseYRange: 0-" + str(noise_y_range))
 
 
-def key_released():
-    global noise_mode
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key == " ":
         noise_seed(int(random(100000)))
     if key == "1":
-        noise_mode = 1
+        m.noise_mode = 1
     if key == "2":
-        noise_mode = 2
+        m.noise_mode = 2
 
 
-def key_pressed():
-    global falloff, octaves
+def key_pressed(m):
     if key_code == UP_ARROW:
-        falloff += 0.05
+        m.falloff += 0.05
     if key_code == DOWN_ARROW:
-        falloff -= 0.05
-    if falloff > 1.0:
-        falloff = 1.0
-    if falloff < 0.0:
-        falloff = 0.0
+        m.falloff -= 0.05
+    if m.falloff > 1.0:
+        m.falloff = 1.0
+    if m.falloff < 0.0:
+        m.falloff = 0.0
 
     if key_code == LEFT_ARROW:
-        octaves -= 1
+        m.octaves -= 1
     if key_code == RIGHT_ARROW:
-        octaves += 1
-    if octaves < 0:
-        octaves = 0
+        m.octaves += 1
+    if m.octaves < 0:
+        m.octaves = 0
 
 
 # timestamp

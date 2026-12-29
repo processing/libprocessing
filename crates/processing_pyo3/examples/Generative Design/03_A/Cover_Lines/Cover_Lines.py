@@ -41,16 +41,21 @@ class Ribbon:
                     self.color_points.append(ColorPoint(col))
         self.options = options
 
+        # the pen of the ribbon
+        self.pen_x = 0
+        self.pen_y = 0
+        self.pen_a = 0
+        self.pen_w = 0
+
     def draw(self, x, y):
-        global pen_x, pen_y, pen_a, pen_w
-        pen_x = x
-        pen_y = y
-        pen_a = 0
-        pen_w = 50
+        self.pen_x = x
+        self.pen_y = y
+        self.pen_a = 0
+        self.pen_w = 50
 
         for i in range(len(self.color_points)):
             t = remap(i, 0, len(self.color_points) - 1, 0, 1)
-            self.color_points[i].draw(t, self.options)
+            self.color_points[i].draw(self, t, self.options)
 
 
 class ColorPoint:
@@ -59,8 +64,7 @@ class ColorPoint:
         self.hue_index = 0
         self.alpha_index = 0
 
-    def draw(self, t, opt):
-        global pen_x, pen_y, pen_a, pen_w
+    def draw(self, ribbon, t, opt):
         # stroke_cap(SQUARE)
         stroke_weight(0.3)
         stroke(self.col)
@@ -71,15 +75,15 @@ class ColorPoint:
         b = blue(self.col)
         a = alpha(self.col)
 
-        new_a = pen_a + angle_difference(radians(hue(self.col)), pen_a) * 0.02
-        new_x = pen_x + cos(new_a) * opt["step"]
-        new_y = pen_y + sin(new_a) * opt["step"]
-        new_w = pen_w + (remap(alpha(self.col), 0, 1, opt["minW"], opt["maxW"]) - pen_w) * 0.05
+        new_a = ribbon.pen_a + angle_difference(radians(hue(self.col)), ribbon.pen_a) * 0.02
+        new_x = ribbon.pen_x + cos(new_a) * opt["step"]
+        new_y = ribbon.pen_y + sin(new_a) * opt["step"]
+        new_w = ribbon.pen_w + (remap(alpha(self.col), 0, 1, opt["minW"], opt["maxW"]) - ribbon.pen_w) * 0.05
 
-        x1o = pen_x + cos(pen_a - HALF_PI) * pen_w / 2
-        y1o = pen_y + sin(pen_a - HALF_PI) * pen_w / 2
-        x1u = pen_x + cos(pen_a + HALF_PI) * pen_w / 2
-        y1u = pen_y + sin(pen_a + HALF_PI) * pen_w / 2
+        x1o = ribbon.pen_x + cos(ribbon.pen_a - HALF_PI) * ribbon.pen_w / 2
+        y1o = ribbon.pen_y + sin(ribbon.pen_a - HALF_PI) * ribbon.pen_w / 2
+        x1u = ribbon.pen_x + cos(ribbon.pen_a + HALF_PI) * ribbon.pen_w / 2
+        y1u = ribbon.pen_y + sin(ribbon.pen_a + HALF_PI) * ribbon.pen_w / 2
 
         x2o = new_x + cos(new_a - HALF_PI) * new_w / 2
         y2o = new_y + sin(new_a - HALF_PI) * new_w / 2
@@ -101,10 +105,10 @@ class ColorPoint:
             stroke(r, g, b, alph)
             line(x1, y1, x2, y2)
 
-        pen_x = new_x
-        pen_y = new_y
-        pen_a = new_a
-        pen_w = new_w
+        ribbon.pen_x = new_x
+        ribbon.pen_y = new_y
+        ribbon.pen_a = new_a
+        ribbon.pen_w = new_w
 
 
 def angle_difference(the_angle_1, the_angle_2):
@@ -127,18 +131,6 @@ def angle_difference(the_angle_1, the_angle_2):
             return -d2
 
 
-# the pen of the ribbon
-pen_x = 0
-pen_y = 0
-pen_a = 0
-pen_w = 0
-
-# loaded from data/imageColors.json
-image_colors = None
-
-color_points = []
-ribbon = None
-
 # chose 8 for print quality (caution: very slow)
 mm_to_px = 2
 
@@ -148,13 +140,13 @@ cover_height = 600
 
 
 def setup():
-    global image_colors, ribbon
     size(cover_width * mm_to_px, cover_height * mm_to_px)
 
     with open("data/imageColors.json") as f:
         image_colors = json.load(f)
 
     # create colorPoints
+    color_points = []
     for i in range(len(image_colors)):
         c = color(image_colors[i]["r"] / 255, image_colors[i]["g"] / 255, image_colors[i]["b"] / 255, image_colors[i]["a"] / 255)
         color_points.append(ColorPoint(c))

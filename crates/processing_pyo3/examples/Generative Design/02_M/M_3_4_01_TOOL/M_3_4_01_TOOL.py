@@ -652,8 +652,6 @@ class Mesh:
 
 # ------ initial parameters and declarations ------
 
-my_mesh = None
-
 form = Mesh.FIGURE8TORUS  # 1 - 20
 mesh_alpha = 100  # 0 - 100
 mesh_specular = 100  # 0 - 255
@@ -687,38 +685,36 @@ min_brightness = 60  # 0 - 100
 max_brightness = 65
 
 
-# ------ mouse interaction ------
+class Model:
+    def __init__(self):
+        self.my_mesh = Mesh(form)
 
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-rotation_x = 0.5
-rotation_y = -0.4
-target_rotation_x = 0.5
-target_rotation_y = -0.4
-click_rotation_x = 0
-click_rotation_y = 0
+        # ------ mouse interaction ------
 
+        self.click_x = 0
+        self.click_y = 0
+        self.rotation_x = 0.5
+        self.rotation_y = -0.4
+        self.target_rotation_x = 0.5
+        self.target_rotation_y = -0.4
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
 
-# ------ image output ------
+        # ------ image output ------
 
-save_one_frame = False
+        self.save_one_frame = False
 
 
 def setup():
-    global my_mesh
     size(1000, 1000)
     mode_3d()
 
     no_stroke()
 
-    my_mesh = Mesh(form)
+    return Model()
 
 
-def draw():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y, save_one_frame
-
+def draw(model):
     # Set general drawing mode
     if use_blend_black:
         background(0.0)
@@ -734,79 +730,77 @@ def draw():
     # translate(width * 0.5, height * 0.5) is not needed: the 3D origin is the canvas center
 
     if mouse_is_pressed and mouse_button == RIGHT:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
+        offset_x = mouse_x - model.click_x
+        offset_y = mouse_y - model.click_y
 
-        target_rotation_x = min(max(click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
-        target_rotation_y = click_rotation_y + offset_x / height * TWO_PI
-    rotation_x += (target_rotation_x - rotation_x) * 0.25
-    rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(-rotation_x)
-    rotate_y(rotation_y)
+        model.target_rotation_x = min(max(model.click_rotation_x + offset_y / width * TWO_PI, -HALF_PI), HALF_PI)
+        model.target_rotation_y = model.click_rotation_y + offset_x / height * TWO_PI
+    model.rotation_x += (model.target_rotation_x - model.rotation_x) * 0.25
+    model.rotation_y += (model.target_rotation_y - model.rotation_y) * 0.25
+    rotate_x(-model.rotation_x)
+    rotate_y(model.rotation_y)
 
     scale(mesh_scale)
 
     # ------ set parameters and draw mesh ------
-    my_mesh.set_form(form)
-    window_title("Current form: " + my_mesh.get_form_name())
+    model.my_mesh.set_form(form)
+    window_title("Current form: " + model.my_mesh.get_form_name())
 
     if draw_triangles and draw_no_strip:
-        my_mesh.set_draw_mode(TRIANGLES)
+        model.my_mesh.set_draw_mode(TRIANGLES)
     elif draw_triangles and draw_strip:
-        my_mesh.set_draw_mode(TRIANGLE_STRIP)
+        model.my_mesh.set_draw_mode(TRIANGLE_STRIP)
     elif draw_quads and draw_no_strip:
-        my_mesh.set_draw_mode(QUADS)
+        model.my_mesh.set_draw_mode(QUADS)
     elif draw_quads and draw_strip:
-        my_mesh.set_draw_mode(QUAD_STRIP)
+        model.my_mesh.set_draw_mode(QUAD_STRIP)
 
-    my_mesh.set_u_min(u_center - u_range / 2)
-    my_mesh.set_u_max(u_center + u_range / 2)
-    my_mesh.set_u_count(u_count)
+    model.my_mesh.set_u_min(u_center - u_range / 2)
+    model.my_mesh.set_u_max(u_center + u_range / 2)
+    model.my_mesh.set_u_count(u_count)
 
-    my_mesh.set_v_min(v_center - v_range / 2)
-    my_mesh.set_v_max(v_center + v_range / 2)
-    my_mesh.set_v_count(v_count)
+    model.my_mesh.set_v_min(v_center - v_range / 2)
+    model.my_mesh.set_v_max(v_center + v_range / 2)
+    model.my_mesh.set_v_count(v_count)
 
-    my_mesh.set_param(0, param_extra)
+    model.my_mesh.set_param(0, param_extra)
 
-    my_mesh.set_color_range(min_hue, max_hue, min_saturation, max_saturation, min_brightness, max_brightness, mesh_alpha)
+    model.my_mesh.set_color_range(min_hue, max_hue, min_saturation, max_saturation, min_brightness, max_brightness, mesh_alpha)
 
-    my_mesh.set_mesh_distortion(mesh_distortion)
+    model.my_mesh.set_mesh_distortion(mesh_distortion)
 
-    my_mesh.update()
+    model.my_mesh.update()
 
     random_seed(123)
-    my_mesh.draw()
+    model.my_mesh.draw()
 
     pop_matrix()
 
     # ------ image output ------
 
     # image output
-    if save_one_frame:
+    if model.save_one_frame:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        model.save_one_frame = False
 
 
-def key_pressed():
-    global save_one_frame
+def key_pressed(model):
     if key == "s" or key == "S":
-        save_one_frame = True
+        model.save_one_frame = True
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(model):
+    model.click_x = mouse_x
+    model.click_y = mouse_y
+    model.click_rotation_x = model.rotation_x
+    model.click_rotation_y = model.rotation_y
 
 
-def mouse_entered():
+def mouse_entered(model):
     loop()
 
 
-def mouse_exited():
+def mouse_exited(model):
     no_loop()
 
 

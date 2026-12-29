@@ -11,9 +11,6 @@ ni = 4
 nj = 5
 RESI = ni * 10
 RESJ = nj * 10
-outp = []
-inp = []
-normp = []
 auto_normals = False
 patch = None
 
@@ -45,7 +42,7 @@ def key_pressed():
 
 
 def build():
-    global outp, normp, inp, patch
+    global patch
 
     outp = []
     normp = []

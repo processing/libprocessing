@@ -31,11 +31,9 @@ life_counter = 0  # Timer for cycle of generation
 
 target = None  # Target position
 
-info = ""
-
 
 def setup():
-    global lifetime, life_counter, target, population, info
+    global lifetime, life_counter, target, population
     size(640, 360)
     # The number of cycles we will allow a generation to live
     lifetime = height
@@ -49,11 +47,9 @@ def setup():
     mutation_rate = 0.01
     population = Population(mutation_rate, 50)
 
-    info = ""
-
 
 def draw():
-    global life_counter, info
+    global life_counter
     background(0.4)
 
     # Draw the start and target positions

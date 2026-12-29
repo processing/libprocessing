@@ -6,10 +6,6 @@
 # returned. These values are then scaled to produce larger movements.
 from processing_py import *
 
-x1 = 0.0
-x2 = 0.0
-y1 = 0.0
-y2 = 0.0
 angle1 = 0.0
 angle2 = 0.0
 scalar = 70
@@ -22,7 +18,7 @@ def setup():
 
 
 def draw():
-    global x1, x2, y1, y2, angle1, angle2
+    global angle1, angle2
     background(0.0)
 
     ang1 = radians(angle1)

@@ -38,9 +38,6 @@ tile_height = 0
 
 count = 0
 color_step = 15
-circle_count = 0
-end_size = 0
-end_offset = 0
 
 act_random_seed = 0
 
@@ -53,7 +50,6 @@ def setup():
 
 
 def draw():
-    global circle_count, end_size, end_offset
     no_fill()
     stroke(0.0, 128 / 255)
     background(1.0)

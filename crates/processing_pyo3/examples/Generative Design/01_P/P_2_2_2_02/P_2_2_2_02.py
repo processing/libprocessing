@@ -36,14 +36,7 @@ EAST = 1
 SOUTH = 2
 WEST = 3
 
-pos_x = 0
-pos_y = 0
-pos_x_cross = 0
-pos_y_cross = 0
-
-direction = SOUTH
 angle_count = 7  # 1 - ...
-angle = 0
 step_size = 3
 min_length = 10
 
@@ -51,68 +44,71 @@ min_length = 10
 d_weight = 50
 d_stroke = 4
 
-draw_mode = 1
+
+class Model:
+    def __init__(self):
+        self.direction = SOUTH
+        self.angle = get_random_angle(self.direction)
+
+        self.pos_x = int(random(0, width))
+        self.pos_y = 5
+        self.pos_x_cross = self.pos_x
+        self.pos_y_cross = self.pos_y
+
+        self.draw_mode = 1
 
 
 def setup():
-    global angle, pos_x, pos_y, pos_x_cross, pos_y_cross
     size(600, 600)
     background(1.0)
-
-    angle = get_random_angle(direction)
-
-    pos_x = int(random(0, width))
-    pos_y = 5
-    pos_x_cross = pos_x
-    pos_y_cross = pos_y
+    return Model()
 
 
-def draw():
-    global angle, direction, pos_x, pos_y, pos_x_cross, pos_y_cross
+def draw(m):
     for i in range(int(mouse_x) + 1):
 
         # ------ draw dot at current position ------
         stroke_weight(1)
         stroke(0.5)
-        point(pos_x, pos_y)
+        point(m.pos_x, m.pos_y)
 
         # ------ make step ------
-        pos_x += cos(radians(angle)) * step_size
-        pos_y += sin(radians(angle)) * step_size
+        m.pos_x += cos(radians(m.angle)) * step_size
+        m.pos_y += sin(radians(m.angle)) * step_size
 
         # ------ check if agent is near one of the display borders ------
         reached_border = False
 
-        if pos_y <= 5:
-            direction = SOUTH
+        if m.pos_y <= 5:
+            m.direction = SOUTH
             reached_border = True
-        elif pos_x >= width - 5:
-            direction = WEST
+        elif m.pos_x >= width - 5:
+            m.direction = WEST
             reached_border = True
-        elif pos_y >= height - 5:
-            direction = NORTH
+        elif m.pos_y >= height - 5:
+            m.direction = NORTH
             reached_border = True
-        elif pos_x <= 5:
-            direction = EAST
+        elif m.pos_x <= 5:
+            m.direction = EAST
             reached_border = True
 
         # ------ if agent is crossing his path or border was reached ------
-        px = int(pos_x)
-        py = int(pos_y)
+        px = int(m.pos_x)
+        py = int(m.pos_y)
         if get(px, py) != color(1.0) or reached_border:
-            angle = get_random_angle(direction)
-            distance = dist(pos_x, pos_y, pos_x_cross, pos_y_cross)
+            m.angle = get_random_angle(m.direction)
+            distance = dist(m.pos_x, m.pos_y, m.pos_x_cross, m.pos_y_cross)
             if distance >= min_length:
                 stroke_weight(distance / d_weight)
-                if draw_mode == 1:
+                if m.draw_mode == 1:
                     stroke(0.0)
-                if draw_mode == 2:
+                if m.draw_mode == 2:
                     stroke(hsva(52, 1.0, constrain(distance / d_stroke / 100, 0, 1)))
-                if draw_mode == 3:
+                if m.draw_mode == 3:
                     stroke(hsva(192, 1.0, 0.64, constrain(distance / d_stroke / 100, 0, 1)))
-                line(pos_x, pos_y, pos_x_cross, pos_y_cross)
-            pos_x_cross = pos_x
-            pos_y_cross = pos_y
+                line(m.pos_x, m.pos_y, m.pos_x_cross, m.pos_y_cross)
+            m.pos_x_cross = m.pos_x
+            m.pos_y_cross = m.pos_y
 
 
 def get_random_angle(the_direction):
@@ -130,19 +126,18 @@ def get_random_angle(the_direction):
     return 0
 
 
-def key_released():
-    global draw_mode
+def key_released(m):
     if key_code == DELETE or key_code == BACKSPACE:
         background(1.0)
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        draw_mode = 1
+        m.draw_mode = 1
     if key == "2":
-        draw_mode = 2
+        m.draw_mode = 2
     if key == "3":
-        draw_mode = 3
+        m.draw_mode = 3
 
 
 def timestamp():

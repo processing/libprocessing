@@ -137,6 +137,9 @@ class Quat:
         self.y = y
         self.z = z
 
+    def copy(self):
+        return Quat(self.w, self.x, self.y, self.z)
+
     def reset(self):
         self.w = 1.0
         self.x = 0.0

@@ -52,46 +52,43 @@ class SubTitleObject:
 # You have to download the video file first
 # Please see https://github.com/generative-design/Code-Package-p5.js/tree/master/data
 video_src = "data/video.mp4"
-video = None
 subtitle_src = "data/subs.vtt"
-subtitles = []
 
 search_query = "\\b(comet)\\b"  # text field
 
-search_results = []
-current_result = None
-
-fragment_timer = None
-
-# index of the next search result, None if the time update handler is not installed
-time_update_index = None
-
-row = 0
-col = 0
-frame_width = 0
-frame_height = 0
-
 tile_mode = True  # checkbox
 
-# position, size and visibility of the playing video (the video element of the original)
-video_x = 0
-video_y = 0
-video_width = 0
-video_height = 0
-video_visible = False
 
+class Model:
+    def __init__(self):
+        self.video = load_movie(video_src)  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
+        file = open(subtitle_src, encoding="utf-8")
+        lines = file.read().split("\n")
+        file.close()
+        self.subtitles = parse_subtitles(lines)
 
-def preload():
-    global video
-    video = load_movie(video_src)  # GAP: load_movie(path) -> Movie is missing; create_video(path) needs a build with the video feature
-    file = open(subtitle_src, encoding="utf-8")
-    lines = file.read().split("\n")
-    file.close()
-    parse_subtitles(lines)
+        self.search_results = []
+        self.current_result = None
+
+        self.fragment_timer = None
+
+        # index of the next search result, None if the time update handler is not installed
+        self.time_update_index = None
+
+        self.row = 0
+        self.col = 0
+        self.frame_width = 0
+        self.frame_height = 0
+
+        # position, size and visibility of the playing video (the video element of the original)
+        self.video_x = 0
+        self.video_y = 0
+        self.video_width = 0
+        self.video_height = 0
+        self.video_visible = False
 
 
 def parse_subtitles(lines):
-    global subtitles
     subtitles = []
     timecode_reg_ex = re.compile(r"((\d{2}:){2}\d{2}(,|\.)\d{3})\s-->\s((\d{2}:){2}\d{2}(,|\.)\d{3})")
     start_time = None
@@ -111,6 +108,7 @@ def parse_subtitles(lines):
             if start_time and end_time:
                 dialog += line + " "
     print(len(subtitles), "subtitles")
+    return subtitles
 
 
 # the leading digits of a string as a number (JavaScript parseInt)
@@ -132,74 +130,70 @@ def get_time_in_seconds(time_string):
     return (hours * 60 * 60) + (minutes * 60) + seconds + (mil_seconds / 1000)
 
 
-def find_subtiles(search_pattern):
+def find_subtiles(m, search_pattern):
     search_pattern = re.compile(search_pattern, re.IGNORECASE)
     results = []
-    for subtitle in subtitles:
+    for subtitle in m.subtitles:
         if search_pattern.search(subtitle.dialog):
             results.append(subtitle)
     return results
 
 
-def generate_montage():
-    global fragment_timer, row, col, search_results
-    global video_x, video_y, video_width, video_height, video_visible
-    fragment_timer = None
-    video.stop()  # GAP: Movie.stop()
+def generate_montage(m):
+    m.fragment_timer = None
+    m.video.stop()  # GAP: Movie.stop()
     if tile_mode:
-        video_width = width * 0.25
+        m.video_width = width * 0.25
     else:
-        video_width = width
-    video_height = video_width * video.height / video.width  # GAP: Movie.width / Movie.height
-    video_x = 0
-    video_y = 0
-    video_visible = True
+        m.video_width = width
+    m.video_height = m.video_width * m.video.height / m.video.width  # GAP: Movie.width / Movie.height
+    m.video_x = 0
+    m.video_y = 0
+    m.video_visible = True
     background(0.0)
-    row = 0
-    col = 0
+    m.row = 0
+    m.col = 0
 
-    search_results = find_subtiles(search_query)
-    print("Found " + str(len(search_results)) + " results for search query " + search_query)
+    m.search_results = find_subtiles(m, search_query)
+    print("Found " + str(len(m.search_results)) + " results for search query " + search_query)
 
-    if len(search_results) > 0:
+    if len(m.search_results) > 0:
         # the page of the original scrolls; a window taller than the screen is clamped to the screen
-        window_resize(width, int(len(search_results) * video_height))  # GAP: a window_resize() taller than the screen leaves the canvas blank (white) from then on
+        window_resize(width, int(len(m.search_results) * m.video_height))  # GAP: a window_resize() taller than the screen leaves the canvas blank (white) from then on
         background(0.0)
-        video.play()  # GAP: Movie.play()
-        video.speed(1)  # GAP: Movie.speed(rate)
-        query_result_montage(search_results, 0)
+        m.video.play()  # GAP: Movie.play()
+        m.video.speed(1)  # GAP: Movie.speed(rate)
+        query_result_montage(m, m.search_results, 0)
 
 
-def query_result_montage(search_results, i):
-    global time_update_index
-    time_update_index = i
+def query_result_montage(m, search_results, i):
+    m.time_update_index = i
 
 
 # the ontimeupdate handler of the video, runs while the video plays
-def time_update():
-    global current_result, col, video_x, video_y, time_update_index
-    i = time_update_index
-    if i < len(search_results) - 1:
-        if video.time() > search_results[i].start_time:  # GAP: Movie.time()
-            current_result = search_results[i]
-            video.speed(video.speed() / QUARTER_PI)  # GAP: Movie.speed() / Movie.speed(rate)
-            print(video.speed(), current_result.start_time_stamp, current_result.dialog)
+def time_update(m):
+    i = m.time_update_index
+    if i < len(m.search_results) - 1:
+        if m.video.time() > m.search_results[i].start_time:  # GAP: Movie.time()
+            m.current_result = m.search_results[i]
+            m.video.speed(m.video.speed() / QUARTER_PI)  # GAP: Movie.speed() / Movie.speed(rate)
+            print(m.video.speed(), m.current_result.start_time_stamp, m.current_result.dialog)
             if tile_mode:
-                frame_pos = get_frame_pos()
-                img = video.get()  # GAP: Movie.get() (the current frame as an Image)
-                image(img, frame_pos.x, frame_pos.y, frame_width, frame_height)
+                frame_pos = get_frame_pos(m)
+                img = m.video.get()  # GAP: Movie.get() (the current frame as an Image)
+                image(img, frame_pos.x, frame_pos.y, m.frame_width, m.frame_height)
 
-                draw_dialog(current_result.dialog, frame_pos.x, frame_pos.y, frame_width, frame_height)
+                draw_dialog(m.current_result.dialog, frame_pos.x, frame_pos.y, m.frame_width, m.frame_height)
 
-                text(current_result.end_time_stamp, frame_pos.x, frame_pos.y)
+                text(m.current_result.end_time_stamp, frame_pos.x, frame_pos.y)
 
-                col += 1
-                frame_pos = get_frame_pos()
-                video_x = frame_pos.x
-                video_y = frame_pos.y
-            time_update_index = i + 1
+                m.col += 1
+                frame_pos = get_frame_pos(m)
+                m.video_x = frame_pos.x
+                m.video_y = frame_pos.y
+            m.time_update_index = i + 1
     else:
-        time_update_index = None
+        m.time_update_index = None
 
 
 # the subtitle span of the original: white, centered at the bottom of the frame, with a black shadow
@@ -214,48 +208,47 @@ def draw_dialog(dialog, x, y, w, h):
     pop_style()
 
 
-def toggle_playback():
-    global fragment_timer
-    fragment_timer = None
-    if video.is_playing():  # GAP: Movie.is_playing()
-        video.pause()  # GAP: Movie.pause()
+def toggle_playback(m):
+    m.fragment_timer = None
+    if m.video.is_playing():  # GAP: Movie.is_playing()
+        m.video.pause()  # GAP: Movie.pause()
     else:
-        video.play()  # GAP: Movie.play()
+        m.video.play()  # GAP: Movie.play()
 
 
-def get_frame_pos():
-    global frame_width, frame_height, col, row
-    frame_width = video_width
-    frame_height = video_height
-    x = frame_width * col
-    y = frame_height * row
-    if x + frame_width > width:
-        col = 0
-        row += 1
-        x = frame_width * col
-        y = frame_height * row
+def get_frame_pos(m):
+    m.frame_width = m.video_width
+    m.frame_height = m.video_height
+    x = m.frame_width * m.col
+    y = m.frame_height * m.row
+    if x + m.frame_width > width:
+        m.col = 0
+        m.row += 1
+        x = m.frame_width * m.col
+        y = m.frame_height * m.row
     return Vec2(x, y)
 
 
 def setup():
     size(1280, 1000)
-    preload()
+    m = Model()
 
     fill(1.0)
     stroke(0.0)
     text_size(10)
     text_align(LEFT, TOP)
 
-    generate_montage()
+    generate_montage(m)
+    return m
 
 
-def draw():
+def draw(m):
     # show the playing video at its current position
-    if video_visible:
-        image(video, video_x, video_y, video_width, video_height)  # GAP: image() with a Movie source
+    if m.video_visible:
+        image(m.video, m.video_x, m.video_y, m.video_width, m.video_height)  # GAP: image() with a Movie source
 
-    if time_update_index != None:
-        time_update()
+    if m.time_update_index != None:
+        time_update(m)
 
 
 run()

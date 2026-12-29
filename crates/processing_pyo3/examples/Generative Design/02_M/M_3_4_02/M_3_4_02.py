@@ -643,29 +643,33 @@ class Mesh:
 
 # parameters
 mesh_count = 6
-my_meshes = []
 
 form = Mesh.SPHERE
 
 u_count = 8
 v_count = 4
 
-# rotation
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-rotation_x = 0
-rotation_y = 0
-target_rotation_x = 0
-target_rotation_y = 0
-click_rotation_x = 0
-click_rotation_y = 0
+
+class Model:
+    def __init__(self):
+        self.my_meshes = []
+
+        # rotation
+        self.click_x = 0
+        self.click_y = 0
+        self.rotation_x = 0
+        self.rotation_y = 0
+        self.target_rotation_x = 0
+        self.target_rotation_y = 0
+        self.click_rotation_x = 0
+        self.click_rotation_y = 0
 
 
 def setup():
     size(800, 800)
     mode_3d()
+
+    model = Model()
 
     # ------ initialize meshes ------
     random_seed(35976)
@@ -677,20 +681,22 @@ def setup():
         v_min = random(-6, 6)
         v_max = v_min + random(1, 2)
 
-        my_meshes.append(Mesh(form, u_count, v_count, u_min, u_max, v_min, v_max))
-        my_meshes[i].set_draw_mode(QUAD_STRIP)
+        model.my_meshes.append(Mesh(form, u_count, v_count, u_min, u_max, v_min, v_max))
+        model.my_meshes[i].set_draw_mode(QUAD_STRIP)
 
         col = random(160, 240)
-        my_meshes[i].set_color_range(col, col, 0, 0, 100, 100, 100)
+        model.my_meshes[i].set_color_range(col, col, 0, 0, 100, 100, 100)
+
+    return model
 
 
-def draw():
+def draw(model):
     # ------ setup canvas, lights and view ------
     # setup drawing style
     background(1.0)
     stroke_weight(1 / 130.0)
 
-    set_view()
+    set_view(model)
 
     scale(130)
 
@@ -699,31 +705,29 @@ def draw():
     for i in range(mesh_count):
         push_matrix()
         scale(random(0.9, 1.2))
-        my_meshes[i].draw()
+        model.my_meshes[i].draw()
         pop_matrix()
 
 
-def mouse_pressed():
-    global click_x, click_y, click_rotation_x, click_rotation_y
-    click_x = mouse_x
-    click_y = mouse_y
-    click_rotation_x = rotation_x
-    click_rotation_y = rotation_y
+def mouse_pressed(model):
+    model.click_x = mouse_x
+    model.click_y = mouse_y
+    model.click_rotation_x = model.rotation_x
+    model.click_rotation_y = model.rotation_y
 
 
-def set_view():
-    global offset_x, offset_y, target_rotation_x, target_rotation_y, rotation_x, rotation_y
+def set_view(model):
     # translate(width * 0.5, height * 0.5) is not needed: the 3D origin is the canvas center
 
     if mouse_is_pressed:
-        offset_x = mouse_x - click_x
-        offset_y = mouse_y - click_y
-        target_rotation_x = click_rotation_x + offset_x / width * TWO_PI
-        target_rotation_y = min(max(click_rotation_y + offset_y / height * TWO_PI, -HALF_PI), HALF_PI)
-        rotation_x += (target_rotation_x - rotation_x) * 0.25
-        rotation_y += (target_rotation_y - rotation_y) * 0.25
-    rotate_x(-rotation_y)
-    rotate_y(rotation_x)
+        offset_x = mouse_x - model.click_x
+        offset_y = mouse_y - model.click_y
+        model.target_rotation_x = model.click_rotation_x + offset_x / width * TWO_PI
+        model.target_rotation_y = min(max(model.click_rotation_y + offset_y / height * TWO_PI, -HALF_PI), HALF_PI)
+        model.rotation_x += (model.target_rotation_x - model.rotation_x) * 0.25
+        model.rotation_y += (model.target_rotation_y - model.rotation_y) * 0.25
+    rotate_x(-model.rotation_y)
+    rotate_y(model.rotation_x)
 
 
 run()

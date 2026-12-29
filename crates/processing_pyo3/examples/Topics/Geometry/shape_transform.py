@@ -11,53 +11,52 @@
 # 'p' key toggles between cube/pyramid
 from processing_py import *
 
-pts = 4
-angle = 0
 radius = 99
-cylinder_length = 95
+angle_inc = PI / 300.0
 
-# vertices
-vertices = []
-is_pyramid = False
 
-angle_inc = 0
-tube = None
-ends = None
+class Model:
+    def __init__(self):
+        self.pts = 4
+        self.cylinder_length = 95
+        self.is_pyramid = False
+
+        self.tube = None
+        self.ends = None
 
 
 def setup():
-    global angle_inc
     size(640, 360)
     mode_3d()
     no_stroke()
-    angle_inc = PI / 300.0
     roughness(0.6)
-    build_shape()
+    m = Model()
+    build_shape(m)
+    return m
 
 
-def draw():
+def draw(m):
     lights()
     background(0.67, 0.37, 0.37)
     fill(1.0, 0.78, 0.78)
     rotate_x(frame_count * angle_inc)
     rotate_y(frame_count * angle_inc)
     rotate_z(frame_count * angle_inc)
-    draw_geometry(tube)
-    draw_geometry(ends)
+    draw_geometry(m.tube)
+    draw_geometry(m.ends)
 
 
 # The mesh only changes with the keys, so it is rebuilt on key presses
-def build_shape():
-    global vertices, angle, cylinder_length, tube, ends
+def build_shape(m):
     # initialize vertex arrays
     vertices = [[], []]
 
     # fill arrays
     for i in range(2):
         angle = 0
-        for j in range(pts + 1):
+        for j in range(m.pts + 1):
             v = Vec3(0, 0, 0)
-            if is_pyramid:
+            if m.is_pyramid:
                 if i == 1:
                     v.x = 0
                     v.y = 0
@@ -67,21 +66,21 @@ def build_shape():
             else:
                 v.x = cos(radians(angle)) * radius
                 v.y = sin(radians(angle)) * radius
-            v.z = cylinder_length
+            v.z = m.cylinder_length
             vertices[i].append(v)
-            angle += 360.0 / pts
-        cylinder_length *= -1
+            angle += 360.0 / m.pts
+        m.cylinder_length *= -1
 
     # build cylinder tube
-    tube = create_geometry(topology=TRIANGLES)
-    for j in range(pts):
-        add_quad(tube, vertices[0][j], vertices[1][j], vertices[1][j + 1], vertices[0][j + 1])
+    m.tube = create_geometry(topology=TRIANGLES)
+    for j in range(m.pts):
+        add_quad(m.tube, vertices[0][j], vertices[1][j], vertices[1][j + 1], vertices[0][j + 1])
 
     # build cylinder ends as fans; the two ends face opposite ways
-    ends = create_geometry(topology=TRIANGLES)
-    for j in range(1, pts - 1):
-        add_triangle(ends, vertices[0][0], vertices[0][j], vertices[0][j + 1])
-        add_triangle(ends, vertices[1][0], vertices[1][j + 1], vertices[1][j])
+    m.ends = create_geometry(topology=TRIANGLES)
+    for j in range(1, m.pts - 1):
+        add_triangle(m.ends, vertices[0][0], vertices[0][j], vertices[0][j + 1])
+        add_triangle(m.ends, vertices[1][0], vertices[1][j + 1], vertices[1][j])
 
 
 # Adds a flat-shaded triangle: lit geometry needs a normal per vertex
@@ -101,22 +100,21 @@ def add_quad(g, a, b, c, d):
 
 # up/down arrow keys control
 # polygon detail.
-def key_pressed():
-    global pts, is_pyramid
+def key_pressed(m):
     if key is None:
         # pts
         if key_code == UP_ARROW:
-            if pts < 90:
-                pts += 1
+            if m.pts < 90:
+                m.pts += 1
         elif key_code == DOWN_ARROW:
-            if pts > 4:
-                pts -= 1
+            if m.pts > 4:
+                m.pts -= 1
     if key == "p":
-        if is_pyramid:
-            is_pyramid = False
+        if m.is_pyramid:
+            m.is_pyramid = False
         else:
-            is_pyramid = True
-    build_shape()
+            m.is_pyramid = True
+    build_shape(m)
 
 
 run()

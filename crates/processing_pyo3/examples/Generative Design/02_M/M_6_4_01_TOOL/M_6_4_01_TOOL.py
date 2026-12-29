@@ -1071,7 +1071,7 @@ class WikipediaGraph:
 
         return False
 
-    def mouse_released(self):
+    def mouse_released(self, last_mouse_button):
         if self.selected_node != None:
             self.selected_node = None
 
@@ -1153,9 +1153,7 @@ class WikipediaGraph:
 
 # start with this keyword
 act_keyword = "Design"
-act_node = None
 
-zoom = 0.75  # slider 0.05 - 1
 auto_zoom = False  # toggle
 
 result_count = 10  # slider 1 - 50
@@ -1169,12 +1167,10 @@ node_strength = 15  # slider 0 - 50
 node_damping = 0.5  # slider 0 - 1
 
 invert_background = False  # toggle
-draw_fish_eyed = False  # toggle
 line_weight = 1  # slider 1 - 20
 line_alpha = 100  # slider 0 - 100
 link_color = 0.89  # slider 0 - 1
 
-colorize_nodes = True  # toggle
 min_node_diameter = 8  # slider 0 - 60
 node_diameter_factor = 20  # slider 0 - 100
 node_color = 1
@@ -1183,27 +1179,33 @@ show_text = True  # toggle
 show_rollover_text = True
 show_rollover_neighbours = False  # toggle
 
-# the graph
-my_wikipedia_graph = None
 
-# ------ mouse interaction ------
+class Model:
+    def __init__(self):
+        self.zoom = 0.75  # slider 0.05 - 1
 
-dragging = False
-offset_x = 0
-offset_y = 0
-click_x = 0
-click_y = 0
-click_offset_x = 0
-click_offset_y = 0
-last_mouse_button = 0
+        self.draw_fish_eyed = False  # toggle
 
-# ------ image output ------
+        self.colorize_nodes = True  # toggle
 
-save_one_frame = False
+        # the graph
+        self.my_wikipedia_graph = WikipediaGraph()
+
+        # ------ mouse interaction ------
+
+        self.dragging = False
+        self.click_x = 0
+        self.click_y = 0
+        self.click_offset_x = 0
+        self.click_offset_y = 0
+        self.last_mouse_button = 0
+
+        # ------ image output ------
+
+        self.save_one_frame = False
 
 
 def setup():
-    global my_wikipedia_graph, act_node
     size(800, 800)
 
     no_stroke()
@@ -1211,17 +1213,16 @@ def setup():
     # make window resizable
     window_resizable(True)
 
-    # construct a new WikipediaGraph
-    my_wikipedia_graph = WikipediaGraph()
+    model = Model()
 
     # add the first node to the graph
-    act_node = my_wikipedia_graph.add_node(act_keyword, 0, 0)
+    act_node = model.my_wikipedia_graph.add_node(act_keyword, 0, 0)
     act_node.was_clicked = True
 
+    return model
 
-def draw():
-    global zoom, save_one_frame
 
+def draw(model):
     # ------ white/black background ------
 
     bg_color = color(1.0)
@@ -1230,48 +1231,48 @@ def draw():
     background(bg_color)
 
     # ------ update zooming and position of graph ------
-    my_wikipedia_graph.auto_zoom = auto_zoom
+    model.my_wikipedia_graph.auto_zoom = auto_zoom
     if auto_zoom:
-        zoom = my_wikipedia_graph.get_zoom()
+        model.zoom = model.my_wikipedia_graph.get_zoom()
     else:
-        my_wikipedia_graph.set_zoom(zoom)
+        model.my_wikipedia_graph.set_zoom(model.zoom)
         # canvas dragging
-        if dragging:
-            my_wikipedia_graph.set_offset(click_offset_x + (mouse_x - click_x), click_offset_y + (mouse_y - click_y))
+        if model.dragging:
+            model.my_wikipedia_graph.set_offset(model.click_offset_x + (mouse_x - model.click_x), model.click_offset_y + (mouse_y - model.click_y))
 
     # ------ update and draw graph ------
-    my_wikipedia_graph.set_result_count(result_count)
+    model.my_wikipedia_graph.set_result_count(result_count)
 
-    my_wikipedia_graph.set_spring_length(spring_length)
-    my_wikipedia_graph.set_spring_stiffness(spring_stiffness)
-    my_wikipedia_graph.set_spring_damping(spring_damping)
+    model.my_wikipedia_graph.set_spring_length(spring_length)
+    model.my_wikipedia_graph.set_spring_stiffness(spring_stiffness)
+    model.my_wikipedia_graph.set_spring_damping(spring_damping)
 
-    my_wikipedia_graph.set_node_radius(node_radius)
-    my_wikipedia_graph.set_node_strength(-node_strength)
-    my_wikipedia_graph.set_node_damping(node_damping)
+    model.my_wikipedia_graph.set_node_radius(node_radius)
+    model.my_wikipedia_graph.set_node_strength(-node_strength)
+    model.my_wikipedia_graph.set_node_damping(node_damping)
 
-    my_wikipedia_graph.set_invert_background(invert_background)
-    my_wikipedia_graph.set_draw_hyperbolic(draw_fish_eyed)
+    model.my_wikipedia_graph.set_invert_background(invert_background)
+    model.my_wikipedia_graph.set_draw_hyperbolic(model.draw_fish_eyed)
 
-    my_wikipedia_graph.set_line_weight(line_weight)
-    my_wikipedia_graph.set_line_alpha(line_alpha)
-    my_wikipedia_graph.set_link_color(linear_color(link_color))
+    model.my_wikipedia_graph.set_line_weight(line_weight)
+    model.my_wikipedia_graph.set_line_alpha(line_alpha)
+    model.my_wikipedia_graph.set_link_color(linear_color(link_color))
 
-    my_wikipedia_graph.set_min_node_diameter(min_node_diameter)
-    my_wikipedia_graph.set_node_diameter_factor(node_diameter_factor)
-    my_wikipedia_graph.set_colorize_nodes(colorize_nodes)
+    model.my_wikipedia_graph.set_min_node_diameter(min_node_diameter)
+    model.my_wikipedia_graph.set_node_diameter_factor(node_diameter_factor)
+    model.my_wikipedia_graph.set_colorize_nodes(model.colorize_nodes)
 
-    my_wikipedia_graph.set_show_text(show_text)
-    my_wikipedia_graph.set_show_rollover_text(show_rollover_text)
-    my_wikipedia_graph.set_show_rollover_neighbours(show_rollover_neighbours)
+    model.my_wikipedia_graph.set_show_text(show_text)
+    model.my_wikipedia_graph.set_show_rollover_text(show_rollover_text)
+    model.my_wikipedia_graph.set_show_rollover_neighbours(show_rollover_neighbours)
 
-    my_wikipedia_graph.update()
-    my_wikipedia_graph.draw()
+    model.my_wikipedia_graph.update()
+    model.my_wikipedia_graph.draw()
 
     # ------ image output ------
-    if save_one_frame == True:
+    if model.save_one_frame == True:
         save_frame(timestamp() + ".png")
-        save_one_frame = False
+        model.save_one_frame = False
 
 
 # converts special chars in a string to be suitable for a url
@@ -1292,60 +1293,57 @@ def linear_color(the_value):
 
 # ------ key and mouse events ------
 
-def key_pressed():
-    global colorize_nodes, draw_fish_eyed, zoom, save_one_frame
-    if not my_wikipedia_graph.editing:
+def key_pressed(model):
+    if not model.my_wikipedia_graph.editing:
         if key == "1":
-            colorize_nodes = not colorize_nodes
+            model.colorize_nodes = not model.colorize_nodes
         if key == "2":
-            draw_fish_eyed = not draw_fish_eyed
+            model.draw_fish_eyed = not model.draw_fish_eyed
 
         if key_code == UP_ARROW:
-            zoom += 0.05
+            model.zoom += 0.05
         if key_code == DOWN_ARROW:
-            zoom -= 0.05
-        zoom = max(zoom, 0.1)
+            model.zoom -= 0.05
+        model.zoom = max(model.zoom, 0.1)
 
         if key == "s" or key == "S":
-            save_one_frame = True
+            model.save_one_frame = True
     else:
         # type the name of the new node, enter confirms it
         if key_code == ENTER:
-            my_wikipedia_graph.confirm_edit(my_wikipedia_graph.edit_text)
+            model.my_wikipedia_graph.confirm_edit(model.my_wikipedia_graph.edit_text)
         elif key_code == BACKSPACE:
-            my_wikipedia_graph.edit_text = my_wikipedia_graph.edit_text[:-1]
+            model.my_wikipedia_graph.edit_text = model.my_wikipedia_graph.edit_text[:-1]
         elif key != None and len(key) == 1:
-            my_wikipedia_graph.edit_text += key
+            model.my_wikipedia_graph.edit_text += key
 
 
-def mouse_pressed():
-    global last_mouse_button, dragging, click_x, click_y, click_offset_x, click_offset_y
-    last_mouse_button = mouse_button
+def mouse_pressed(model):
+    model.last_mouse_button = mouse_button
 
     # tell graph that mouse was pressed
-    event_handled = my_wikipedia_graph.mouse_pressed()
+    event_handled = model.my_wikipedia_graph.mouse_pressed()
     # if the graph didn't do anything with the mouse event
     if not event_handled:
         # canvas dragging
         if mouse_button == RIGHT:
-            dragging = True
-            click_x = mouse_x
-            click_y = mouse_y
-            click_offset_x = my_wikipedia_graph.offset.x
-            click_offset_y = my_wikipedia_graph.offset.y
+            model.dragging = True
+            model.click_x = mouse_x
+            model.click_y = mouse_y
+            model.click_offset_x = model.my_wikipedia_graph.offset.x
+            model.click_offset_y = model.my_wikipedia_graph.offset.y
 
 
-def mouse_released():
-    global dragging
-    event_handled = my_wikipedia_graph.mouse_released()
-    dragging = False
+def mouse_released(model):
+    event_handled = model.my_wikipedia_graph.mouse_released(model.last_mouse_button)
+    model.dragging = False
 
 
-def mouse_entered():
+def mouse_entered(model):
     loop()
 
 
-def mouse_exited():
+def mouse_exited(model):
     no_loop()
 
 

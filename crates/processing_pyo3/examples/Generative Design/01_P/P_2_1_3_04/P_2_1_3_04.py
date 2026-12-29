@@ -33,19 +33,21 @@ from datetime import datetime
 
 from processing_py import *
 
-tile_count_x = 6
-tile_count_y = 6
-count = 0
 
-draw_mode = 1
+class Model:
+    def __init__(self):
+        self.tile_count_x = 6
+        self.tile_count_y = 6
+
+        self.draw_mode = 1
 
 
 def setup():
     size(550, 550)
+    return Model()
 
 
-def draw():
-    global count
+def draw(m):
     rect_mode(CENTER)
     stroke(0.0)
     no_fill()
@@ -54,10 +56,10 @@ def draw():
     count = int(mouse_x) // 10 + 10
     para = mouse_y / height
 
-    for grid_y in range(tile_count_y + 1):
-        for grid_x in range(tile_count_x + 1):
-            tile_width = width / tile_count_x
-            tile_height = height / tile_count_y
+    for grid_y in range(m.tile_count_y + 1):
+        for grid_x in range(m.tile_count_x + 1):
+            tile_width = width / m.tile_count_x
+            tile_height = height / m.tile_count_y
             pos_x = tile_width * grid_x + tile_width / 2
             pos_y = tile_height * grid_y + tile_height / 2
 
@@ -65,13 +67,13 @@ def draw():
             translate(pos_x, pos_y)
 
             # switch between modules
-            if draw_mode == 1:
+            if m.draw_mode == 1:
                 for i in range(count):
                     rect(0, 0, tile_width, tile_height)
                     scale(1 - 3.0 / count)
                     rotate(para * 0.1)
 
-            elif draw_mode == 2:
+            elif m.draw_mode == 2:
                 for i in range(count):
                     no_stroke()
                     color_mode(HSB)
@@ -83,7 +85,7 @@ def draw():
                     scale(1 - 3.0 / count)
                     rotate(para * 1.5)
 
-            elif draw_mode == 3:
+            elif m.draw_mode == 3:
                 for i in range(count):
                     no_stroke()
                     gradient = lerp_color(color(0.0, 130 / 255, 164 / 255), color(1.0), i / count)
@@ -105,26 +107,25 @@ def draw():
             pop_matrix()
 
 
-def key_released():
-    global draw_mode, tile_count_x, tile_count_y
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        draw_mode = 1
+        m.draw_mode = 1
     if key == "2":
-        draw_mode = 2
+        m.draw_mode = 2
     if key == "3":
-        draw_mode = 3
+        m.draw_mode = 3
 
     if key_code == DOWN_ARROW:
-        tile_count_y = max(tile_count_y - 1, 1)
+        m.tile_count_y = max(m.tile_count_y - 1, 1)
     if key_code == UP_ARROW:
-        tile_count_y += 1
+        m.tile_count_y += 1
     if key_code == LEFT_ARROW:
-        tile_count_x = max(tile_count_x - 1, 1)
+        m.tile_count_x = max(m.tile_count_x - 1, 1)
     if key_code == RIGHT_ARROW:
-        tile_count_x += 1
+        m.tile_count_x += 1
 
 
 # timestamp

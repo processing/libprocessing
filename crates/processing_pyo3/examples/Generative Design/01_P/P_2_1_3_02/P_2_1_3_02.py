@@ -31,33 +31,33 @@ from datetime import datetime
 
 from processing_py import *
 
-tile_count_x = 5
-tile_count_y = 5
-
 count = 10
 color_step = 20
 
-line_weight = 0
-stroke_color = 0
 
-background_color = 0.0
+class Model:
+    def __init__(self):
+        self.line_weight = 0
+        self.stroke_color = 0
 
-draw_mode = 1
+        self.background_color = 0.0
+
+        self.draw_mode = 1
 
 
 def setup():
     size(600, 600)
+    return Model()
 
 
-def draw():
-    global tile_count_x, tile_count_y, line_weight, stroke_color, background_color
+def draw(m):
     stroke_weight(0.5)
     stroke_cap(ROUND)
 
     tile_count_x = int(mouse_x) // 30 + 1
     tile_count_y = int(mouse_y) // 30 + 1
 
-    background(background_color)
+    background(m.background_color)
 
     for grid_y in range(tile_count_y + 1):
         for grid_x in range(tile_count_x + 1):
@@ -92,23 +92,23 @@ def draw():
 
                     # adjust weight and color of the line
                     if i < count // 2:
-                        line_weight += 1
-                        stroke_color += 60
+                        m.line_weight += 1
+                        m.stroke_color += 60
                     else:
-                        line_weight -= 1
-                        stroke_color -= 60
+                        m.line_weight -= 1
+                        m.stroke_color -= 60
 
                     # set colors depending on draw mode
-                    if draw_mode == 1:
-                        background_color = 1.0
+                    if m.draw_mode == 1:
+                        m.background_color = 1.0
                         stroke(0.0)
-                    elif draw_mode == 2:
-                        background_color = 1.0
+                    elif m.draw_mode == 2:
+                        m.background_color = 1.0
                         stroke(0.0)
-                        stroke_weight(line_weight)
-                    elif draw_mode == 3:
-                        background_color = 0.0
-                        stroke(stroke_color / 360)
+                        stroke_weight(m.line_weight)
+                    elif m.draw_mode == 3:
+                        m.background_color = 0.0
+                        stroke(m.stroke_color / 360)
                         stroke_weight(mouse_x // 100)
 
                     # draw the line
@@ -117,17 +117,16 @@ def draw():
             pop_matrix()
 
 
-def key_pressed():
-    global draw_mode
+def key_pressed(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        draw_mode = 1
+        m.draw_mode = 1
     if key == "2":
-        draw_mode = 2
+        m.draw_mode = 2
     if key == "3":
-        draw_mode = 3
+        m.draw_mode = 3
 
 
 # timestamp

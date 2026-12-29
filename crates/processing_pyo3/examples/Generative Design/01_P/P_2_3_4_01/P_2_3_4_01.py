@@ -36,57 +36,54 @@ from datetime import datetime
 
 from processing_py import *
 
-x = 0
-y = 0
-step_size = 5.0
-module_size = 25
 
-line_module = None
+class Model:
+    def __init__(self):
+        self.x = mouse_x
+        self.y = mouse_y
+        self.step_size = 5.0
+        self.module_size = 25
+
+        self.line_module = load_svg("data/01.svg").geometry()
 
 
 def setup():
-    global x, y, line_module
     # use full screen size
     size(display_width, display_height)
     background(1.0)
-    x = mouse_x
-    y = mouse_y
     cursor(CROSS)
-
-    line_module = load_svg("data/01.svg").geometry()
 
     # # load an image in background
     # img = load_image(select_input("select a background image"))
     # image(img, 0, 0, width, height)
 
+    return Model()
 
-def draw():
-    global x, y
+
+def draw(m):
     if mouse_is_pressed:
-        d = dist(x, y, mouse_x, mouse_y)
+        d = dist(m.x, m.y, mouse_x, mouse_y)
 
-        if d > step_size:
-            angle = atan2(mouse_y - y, mouse_x - x)
+        if d > m.step_size:
+            angle = atan2(mouse_y - m.y, mouse_x - m.x)
 
             push_matrix()
             translate(mouse_x, mouse_y)
             rotate(angle + PI)
             fill(255)
-            draw_geometry(line_module, 0, 0, d, module_size)
+            draw_geometry(m.line_module, 0, 0, d, m.module_size)
             pop_matrix()
 
-            x = x + cos(angle) * step_size
-            y = y + sin(angle) * step_size
+            m.x = m.x + cos(angle) * m.step_size
+            m.y = m.y + sin(angle) * m.step_size
 
 
-def mouse_pressed():
-    global x, y
-    x = mouse_x
-    y = mouse_y
+def mouse_pressed(m):
+    m.x = mouse_x
+    m.y = mouse_y
 
 
-def key_released():
-    global line_module
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key_code == DELETE or key_code == BACKSPACE:
@@ -94,40 +91,39 @@ def key_released():
 
     # load svg for line module
     if key == "1":
-        line_module = load_svg("data/01.svg").geometry()
+        m.line_module = load_svg("data/01.svg").geometry()
     if key == "2":
-        line_module = load_svg("data/02.svg").geometry()
+        m.line_module = load_svg("data/02.svg").geometry()
     if key == "3":
-        line_module = load_svg("data/03.svg").geometry()
+        m.line_module = load_svg("data/03.svg").geometry()
     if key == "4":
-        line_module = load_svg("data/04.svg").geometry()
+        m.line_module = load_svg("data/04.svg").geometry()
     if key == "5":
-        line_module = load_svg("data/05.svg").geometry()
+        m.line_module = load_svg("data/05.svg").geometry()
     if key == "6":
-        line_module = load_svg("data/06.svg").geometry()
+        m.line_module = load_svg("data/06.svg").geometry()
     if key == "7":
-        line_module = load_svg("data/07.svg").geometry()
+        m.line_module = load_svg("data/07.svg").geometry()
     if key == "8":
-        line_module = load_svg("data/08.svg").geometry()
+        m.line_module = load_svg("data/08.svg").geometry()
     if key == "9":
-        line_module = load_svg("data/09.svg").geometry()
+        m.line_module = load_svg("data/09.svg").geometry()
 
 
-def key_pressed():
-    global module_size, step_size
+def key_pressed(m):
     if key_code == UP_ARROW or key_code == DOWN_ARROW or key_code == LEFT_ARROW or key_code == RIGHT_ARROW:
         # module_size ctrls arrowkeys up/down
         if key_code == UP_ARROW:
-            module_size += 5
+            m.module_size += 5
         if key_code == DOWN_ARROW:
-            module_size -= 5
+            m.module_size -= 5
         # step_size ctrls arrowkeys left/right
-        step_size = max(step_size, 0.5)
+        m.step_size = max(m.step_size, 0.5)
         if key_code == LEFT_ARROW:
-            step_size -= 0.5
+            m.step_size -= 0.5
         if key_code == RIGHT_ARROW:
-            step_size += 0.5
-        print("module_size: " + str(module_size) + "  step_size: " + str(step_size))
+            m.step_size += 0.5
+        print("module_size: " + str(m.module_size) + "  step_size: " + str(m.step_size))
 
 
 def timestamp():

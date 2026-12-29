@@ -40,14 +40,17 @@ from datetime import datetime
 
 from processing_py import *
 
-col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
-line_module_size = 0
-angle = 0
-angle_speed = 1.0
-line_module = None
 
-click_pos_x = 0
-click_pos_y = 0
+class Model:
+    def __init__(self):
+        self.col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
+        self.line_module_size = 0
+        self.angle = 0
+        self.angle_speed = 1.0
+        self.line_module = None
+
+        self.click_pos_x = 0
+        self.click_pos_y = 0
 
 
 def setup():
@@ -55,45 +58,43 @@ def setup():
     size(display_width, display_height)
     background(1.0)
     cursor(CROSS)
+    return Model()
 
 
-def draw():
-    global angle
+def draw(m):
     if mouse_is_pressed:
         x = mouse_x
         y = mouse_y
         if key_is_pressed and key_code == SHIFT:
-            if abs(click_pos_x - x) > abs(click_pos_y - y):
-                y = click_pos_y
+            if abs(m.click_pos_x - x) > abs(m.click_pos_y - y):
+                y = m.click_pos_y
             else:
-                x = click_pos_x
+                x = m.click_pos_x
 
         stroke_weight(0.75)
         no_fill()
-        stroke(col)
+        stroke(m.col)
         push_matrix()
         translate(x, y)
-        rotate(radians(angle))
-        if line_module is not None:
-            draw_geometry(line_module, 0, 0, line_module_size, line_module_size)
+        rotate(radians(m.angle))
+        if m.line_module is not None:
+            draw_geometry(m.line_module, 0, 0, m.line_module_size, m.line_module_size)
         else:
-            line(0, 0, line_module_size, line_module_size)
-        angle = angle + angle_speed
+            line(0, 0, m.line_module_size, m.line_module_size)
+        m.angle = m.angle + m.angle_speed
         pop_matrix()
 
 
-def mouse_pressed():
-    global line_module_size, click_pos_x, click_pos_y
+def mouse_pressed(m):
     # create a new random color and line length
-    line_module_size = random(50, 160)
+    m.line_module_size = random(50, 160)
 
     # remember click position
-    click_pos_x = mouse_x
-    click_pos_y = mouse_y
+    m.click_pos_x = mouse_x
+    m.click_pos_y = mouse_y
 
 
-def key_released():
-    global angle, angle_speed, col, line_module
+def key_released(m):
     if key_code == DELETE or key_code == BACKSPACE:
         background(1.0)
     if key == "s" or key == "S":
@@ -101,48 +102,47 @@ def key_released():
 
     # reverse direction and mirrow angle
     if key == "d" or key == "D":
-        angle = angle + 180
-        angle_speed = angle_speed * -1
+        m.angle = m.angle + 180
+        m.angle_speed = m.angle_speed * -1
 
     # r g b alpha
     if key == " ":
-        col = color(random(1.0), random(1.0), random(1.0), random(80 / 255, 150 / 255))
+        m.col = color(random(1.0), random(1.0), random(1.0), random(80 / 255, 150 / 255))
 
     # default colors from 1 to 4
     if key == "1":
-        col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
+        m.col = color(181 / 255, 157 / 255, 0.0, 100 / 255)
     if key == "2":
-        col = color(0.0, 130 / 255, 164 / 255, 100 / 255)
+        m.col = color(0.0, 130 / 255, 164 / 255, 100 / 255)
     if key == "3":
-        col = color(87 / 255, 35 / 255, 129 / 255, 100 / 255)
+        m.col = color(87 / 255, 35 / 255, 129 / 255, 100 / 255)
     if key == "4":
-        col = color(197 / 255, 0.0, 123 / 255, 100 / 255)
+        m.col = color(197 / 255, 0.0, 123 / 255, 100 / 255)
 
     # load svg for line module
     if key == "5":
-        line_module = None
+        m.line_module = None
     if key == "6":
-        line_module = load_svg("data/02.svg").geometry()
+        m.line_module = load_svg("data/02.svg").geometry()
     if key == "7":
-        line_module = load_svg("data/03.svg").geometry()
+        m.line_module = load_svg("data/03.svg").geometry()
     if key == "8":
-        line_module = load_svg("data/04.svg").geometry()
+        m.line_module = load_svg("data/04.svg").geometry()
     if key == "9":
-        line_module = load_svg("data/05.svg").geometry()
-    if line_module is not None:
-        line_module.clear_colors()
+        m.line_module = load_svg("data/05.svg").geometry()
+    if m.line_module is not None:
+        m.line_module.clear_colors()
 
 
-def key_pressed():
-    global line_module_size, angle_speed
+def key_pressed(m):
     if key_code == UP_ARROW:
-        line_module_size += 5
+        m.line_module_size += 5
     if key_code == DOWN_ARROW:
-        line_module_size -= 5
+        m.line_module_size -= 5
     if key_code == LEFT_ARROW:
-        angle_speed -= 0.5
+        m.angle_speed -= 0.5
     if key_code == RIGHT_ARROW:
-        angle_speed += 0.5
+        m.angle_speed += 0.5
 
 
 def timestamp():

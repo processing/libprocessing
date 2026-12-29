@@ -35,33 +35,38 @@ from datetime import datetime
 
 from processing_py import *
 
-module_color_background = color(0.0)
-module_color_foreground = color(1.0)
-
-module_alpha_background = 100
-module_alpha_foreground = 100
-
-module_radius_background = 30
-module_radius_foreground = 15
-
 back_color = color(1.0)
 
 
 tile_count = 20
-act_random_seed = 0
+
+
+class Model:
+    def __init__(self):
+        self.module_color_background = color(0.0)
+        self.module_color_foreground = color(1.0)
+
+        self.module_alpha_background = 100
+        self.module_alpha_foreground = 100
+
+        self.module_radius_background = 30
+        self.module_radius_foreground = 15
+
+        self.act_random_seed = 0
 
 
 def setup():
     size(600, 600)
+    return Model()
 
 
-def draw():
+def draw(m):
     translate(width / tile_count / 2, height / tile_count / 2)
 
     background(back_color)
     no_stroke()
 
-    random_seed(act_random_seed)
+    random_seed(m.act_random_seed)
 
     for grid_y in range(tile_count):
         for grid_x in range(tile_count):
@@ -71,65 +76,61 @@ def draw():
             shift_x = random(-1, 1) * mouse_x / 20
             shift_y = random(-1, 1) * mouse_y / 20
 
-            fill(module_color_background.with_alpha(module_alpha_background / 100))
-            ellipse(pos_x + shift_x, pos_y + shift_y, module_radius_background, module_radius_background)
+            fill(m.module_color_background.with_alpha(m.module_alpha_background / 100))
+            ellipse(pos_x + shift_x, pos_y + shift_y, m.module_radius_background, m.module_radius_background)
 
     for grid_y in range(tile_count):
         for grid_x in range(tile_count):
             pos_x = width / tile_count * grid_x
             pos_y = height / tile_count * grid_y
 
-            fill(module_color_foreground.with_alpha(module_alpha_foreground / 100))
-            ellipse(pos_x, pos_y, module_radius_foreground, module_radius_foreground)
+            fill(m.module_color_foreground.with_alpha(m.module_alpha_foreground / 100))
+            ellipse(pos_x, pos_y, m.module_radius_foreground, m.module_radius_foreground)
 
 
-def mouse_pressed():
-    global act_random_seed
-    act_random_seed = int(random(100000))
+def mouse_pressed(m):
+    m.act_random_seed = int(random(100000))
 
 
-def key_released():
-    global module_color_background, module_color_foreground
-    global module_alpha_background, module_alpha_foreground
-    global module_radius_background, module_radius_foreground
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
 
     if key == "1":
-        if module_color_background == color(0.0):
-            module_color_background = hsva(273, 0.73, 0.51)
+        if m.module_color_background == color(0.0):
+            m.module_color_background = hsva(273, 0.73, 0.51)
         else:
-            module_color_background = color(0.0)
+            m.module_color_background = color(0.0)
     if key == "2":
-        if module_color_foreground == color(1.0):
-            module_color_foreground = hsva(323, 1.0, 0.77)
+        if m.module_color_foreground == color(1.0):
+            m.module_color_foreground = hsva(323, 1.0, 0.77)
         else:
-            module_color_foreground = color(1.0)
+            m.module_color_foreground = color(1.0)
 
     if key == "3":
-        if module_alpha_background == 100:
-            module_alpha_background = 50
-            module_alpha_foreground = 50
+        if m.module_alpha_background == 100:
+            m.module_alpha_background = 50
+            m.module_alpha_foreground = 50
         else:
-            module_alpha_background = 100
-            module_alpha_foreground = 100
+            m.module_alpha_background = 100
+            m.module_alpha_foreground = 100
 
     if key == "0":
-        module_color_background = color(0.0)
-        module_color_foreground = color(1.0)
-        module_alpha_background = 100
-        module_alpha_foreground = 100
-        module_radius_background = 20
-        module_radius_foreground = 10
+        m.module_color_background = color(0.0)
+        m.module_color_foreground = color(1.0)
+        m.module_alpha_background = 100
+        m.module_alpha_foreground = 100
+        m.module_radius_background = 20
+        m.module_radius_foreground = 10
 
     if key_code == UP_ARROW:
-        module_radius_background += 2
+        m.module_radius_background += 2
     if key_code == DOWN_ARROW:
-        module_radius_background = max(module_radius_background - 2, 10)
+        m.module_radius_background = max(m.module_radius_background - 2, 10)
     if key_code == LEFT_ARROW:
-        module_radius_foreground = max(module_radius_foreground - 2, 5)
+        m.module_radius_foreground = max(m.module_radius_foreground - 2, 5)
     if key_code == RIGHT_ARROW:
-        module_radius_foreground += 2
+        m.module_radius_foreground += 2
 
 
 # timestamp

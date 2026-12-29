@@ -57,20 +57,21 @@ class Tablet:
     def get_altitude(self):
         return QUARTER_PI
 
-
-tablet = None
-
-draw_mode = 1
-
 back = color(1.0)
-from_color = color(181 / 255, 157 / 255, 0.0)
-to_color = color(181 / 255, 157 / 255, 0.0)
+
+
+class Model:
+    def __init__(self):
+        self.tablet = Tablet()
+
+        self.draw_mode = 1
+
+        self.from_color = color(181 / 255, 157 / 255, 0.0)
+        self.to_color = color(181 / 255, 157 / 255, 0.0)
 
 
 def setup():
-    global tablet
     size(1280, 960)
-    tablet = Tablet()
     background(back)
     frame_rate(30)
 
@@ -78,12 +79,14 @@ def setup():
     # img = load_image(select_input("select a background image"))
     # image(img, 0, 0, width, height)
 
+    return Model()
 
-def draw():
+
+def draw(m):
     # gamma values optimized for wacom intuos 3
-    pressure = gamma(tablet.get_pressure(), 2.5)
-    angle = tablet.get_azimuth()
-    pen_length = cos(tablet.get_altitude())
+    pressure = gamma(m.tablet.get_pressure(), 2.5)
+    angle = m.tablet.get_azimuth()
+    pen_length = cos(m.tablet.get_altitude())
 
     if pressure > 0.0 and pen_length > 0.0:
         push_matrix()
@@ -94,18 +97,18 @@ def draw():
         h1 = random(10) * (1.2 + pen_length)
         h2 = (-10 + random(10)) * (1.2 + pen_length)
 
-        if draw_mode == 1:
+        if m.draw_mode == 1:
             stroke(1.0)
             stroke_weight(0.5)
             fill(0.0)
-        elif draw_mode == 2:
+        elif m.draw_mode == 2:
             stroke(1.0)
             stroke_weight(0.5)
             # no_stroke()
             white = color(1.0, 20 / 255)
-            inter_color = lerp_color(from_color, to_color, random(0, 1))
+            inter_color = lerp_color(m.from_color, m.to_color, random(0, 1))
             fill(lerp_color(white, inter_color, pressure))
-        elif draw_mode == 3:
+        elif m.draw_mode == 3:
             julia = remap(pressure, 0, 1, 0.0, 1.0)
             fill(0.0, julia)
             stroke(1.0)
@@ -147,8 +150,7 @@ def draw():
         pop_matrix()
 
 
-def key_released():
-    global draw_mode, from_color, to_color
+def key_released(m):
     if key == "s" or key == "S":
         save_frame(timestamp() + "_##.png")
     if key_code == DELETE or key_code == BACKSPACE:
@@ -156,27 +158,27 @@ def key_released():
 
     # switch drawing styles
     if key == "1":
-        draw_mode = 1
+        m.draw_mode = 1
     if key == "2":
-        draw_mode = 2
+        m.draw_mode = 2
     if key == "3":
-        draw_mode = 3
+        m.draw_mode = 3
 
     if key == "6":
-        from_color = color(181 / 255, 157 / 255, 0.0)
-        to_color = color(181 / 255, 157 / 255, 0.0)
+        m.from_color = color(181 / 255, 157 / 255, 0.0)
+        m.to_color = color(181 / 255, 157 / 255, 0.0)
     if key == "7":
-        from_color = color(0.0, 130 / 255, 164 / 255, 20 / 255)
-        to_color = color(0.0, 130 / 255, 164 / 255, 20 / 255)
+        m.from_color = color(0.0, 130 / 255, 164 / 255, 20 / 255)
+        m.to_color = color(0.0, 130 / 255, 164 / 255, 20 / 255)
     if key == "8":
-        from_color = color(87 / 255, 35 / 255, 129 / 255)
-        to_color = color(87 / 255, 35 / 255, 129 / 255)
+        m.from_color = color(87 / 255, 35 / 255, 129 / 255)
+        m.to_color = color(87 / 255, 35 / 255, 129 / 255)
     if key == "9":
-        from_color = color(197 / 255, 0.0, 123 / 255)
-        to_color = color(197 / 255, 0.0, 123 / 255)
+        m.from_color = color(197 / 255, 0.0, 123 / 255)
+        m.to_color = color(197 / 255, 0.0, 123 / 255)
     if key == "0":
-        from_color = color(0.0, 130 / 255, 164 / 255)
-        to_color = color(87 / 255, 35 / 255, 129 / 255)
+        m.from_color = color(0.0, 130 / 255, 164 / 255)
+        m.to_color = color(87 / 255, 35 / 255, 129 / 255)
 
 
 # gamma ramp, non linaer mapping ...

@@ -44,15 +44,12 @@ population = None  # Array to hold the current population
 mating_pool = None  # ArrayList which we will use for our "mating pool"
 target = None  # Target phrase
 
-display = ""
-
 
 def setup():
-    global target, population, display
+    global target, population
     size(800, 640)
     text_size(14)
     text_leading(16)
-    display = "STARTING"
 
     target = "to be or not to be"
 
@@ -63,7 +60,6 @@ def setup():
 
 
 def draw():
-    global display
     for i in range(len(population)):
         population[i].calc_fitness(target)
 
