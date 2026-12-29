@@ -11,6 +11,7 @@ mod audio;
 mod color;
 mod dmx;
 mod error;
+#[cfg(not(target_os = "ios"))]
 mod serial;
 #[cfg(feature = "video")]
 mod video;
