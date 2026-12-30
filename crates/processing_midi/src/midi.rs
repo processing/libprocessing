@@ -87,7 +87,7 @@ impl InputConnection {
         let (tx, rx) = crossbeam_channel::unbounded();
 
         let connection = input.connect(
-            &*port.0.lock(),
+            &port.0.lock(),
             name,
             move |stamp, message, _| {
                 if let &[a, b, c, ..] = message {
@@ -110,7 +110,7 @@ impl InputConnection {
 impl OutputConnection {
     fn open(port: &MidiOutputPort, name: &str) -> Result<Self, MidiError> {
         let output = MidirOutput::new(name)?;
-        let connection = output.connect(&*port.0.lock(), name)?;
+        let connection = output.connect(&port.0.lock(), name)?;
 
         Ok(Self {
             connection: MidiSync::new(connection),
@@ -236,7 +236,7 @@ pub fn open_midi_inputs(
         };
 
         let result = port
-            .ok_or_else(|| MidiError::NoInputPort)
+            .ok_or(MidiError::NoInputPort)
             .and_then(|port| InputConnection::open(port, conn_name));
 
         match result {
@@ -264,7 +264,7 @@ pub fn open_midi_outputs(
 
         let result = output
             .port
-            .ok_or_else(|| MidiError::NoOutputPort)
+            .ok_or(MidiError::NoOutputPort)
             .and_then(|port| ports.get(port).map_err(|_| MidiError::NoOutputPort))
             .and_then(|port| OutputConnection::open(port, conn_name));
 
