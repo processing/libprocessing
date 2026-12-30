@@ -1,13 +1,13 @@
-use bevy::prelude::*;
-use nannou_midi::{
-    MidiError, MidiInput, MidiInputStream, MidiOutput, MidiOutputStream, MidiPort,
-    MidiPortDirection,
-};
+pub mod components;
+pub mod events;
+mod midi;
 
+use bevy::prelude::*;
+use components::*;
 use processing_core::app_mut;
 use processing_core::error::{self, Result};
 
-pub use nannou_midi::{MidiData, MidiMessage};
+pub use components::MidiError;
 
 pub struct MidiPlugin;
 
@@ -52,7 +52,7 @@ impl Plugin for MidiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveOutput>();
         app.init_resource::<ActiveInput>();
-        app.add_plugins(nannou_midi::MidiPlugin);
+        app.add_plugins(midi::MidiPluginBackend);
     }
 }
 
@@ -63,6 +63,7 @@ fn sorted_ports(world: &mut World, direction: MidiPortDirection) -> Vec<(Entity,
         .filter(|(_, _, p)| p.direction == direction)
         .map(|(e, n, _)| (e, n.as_str().to_string()))
         .collect();
+
     ports.sort_by(|a, b| a.1.cmp(&b.1));
     ports
 }
@@ -157,6 +158,7 @@ pub fn disconnect_input(world: &mut World) -> Result<()> {
     {
         entity_mut.despawn();
     }
+
     Ok(())
 }
 
@@ -169,7 +171,7 @@ fn check_input_connected(world: &mut World) -> Result<()> {
         .ok_or(error::ProcessingError::MidiInputNotConnected)?;
     if let Some(err) = world.get::<MidiError>(entity) {
         return Err(error::ProcessingError::MidiConnectionFailed(
-            err.message.clone(),
+            err.to_string(),
         ));
     }
     Ok(())
@@ -220,6 +222,7 @@ pub fn disconnect(world: &mut World) -> Result<()> {
     {
         entity_mut.despawn();
     }
+
     Ok(())
 }
 
@@ -234,18 +237,14 @@ pub fn send_message(In(msg): In<MidiMessage>, world: &mut World) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_refresh_ports() -> error::Result<()> {
     app_mut(|app| {
         let world = app.world_mut();
-        world
-            .run_system_cached(nannou_midi::native::enumerate_midi_ports)
-            .unwrap();
+        world.run_system_cached(midi::enumerate_midi_ports).unwrap();
         Ok(())
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_list_ports() -> error::Result<Vec<String>> {
     app_mut(|app| {
         let world = app.world_mut();
@@ -253,20 +252,16 @@ pub fn midi_list_ports() -> error::Result<Vec<String>> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_connect(port: usize) -> error::Result<()> {
     app_mut(|app| {
         let world = app.world_mut();
         world.run_system_cached_with(connect, port).unwrap()?;
         // Materialize the MidiOutputStream component before the caller sends.
-        world
-            .run_system_cached(nannou_midi::native::open_midi_outputs)
-            .unwrap();
+        world.run_system_cached(midi::open_midi_outputs).unwrap();
         Ok(())
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_disconnect() -> error::Result<()> {
     app_mut(|app| {
         let world = app.world_mut();
@@ -274,7 +269,6 @@ pub fn midi_disconnect() -> error::Result<()> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_list_input_ports() -> error::Result<Vec<String>> {
     app_mut(|app| {
         let world = app.world_mut();
@@ -284,19 +278,16 @@ pub fn midi_list_input_ports() -> error::Result<Vec<String>> {
 
 /// Connect to the input port with this number in [`midi_list_input_ports`].
 /// Returns the port's name.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_connect_input(port: usize) -> error::Result<String> {
     connect_input_with(MidiPortSelector::Index(port))
 }
 
 /// Connect to the first input port whose name matches `name` (case-insensitive,
 /// exact match first, then partial), e.g. `"IAC"`. Returns the port's full name.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_connect_input_by_name(name: &str) -> error::Result<String> {
     connect_input_with(MidiPortSelector::Name(name.to_string()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn connect_input_with(selector: MidiPortSelector) -> error::Result<String> {
     app_mut(|app| {
         let world = app.world_mut();
@@ -304,15 +295,12 @@ fn connect_input_with(selector: MidiPortSelector) -> error::Result<String> {
             .run_system_cached_with(connect_input, selector)
             .unwrap()?;
         // Open the connection now so a failure is reported here, not on first read.
-        world
-            .run_system_cached(nannou_midi::native::open_midi_inputs)
-            .unwrap();
+        world.run_system_cached(midi::open_midi_inputs).unwrap();
         check_input_connected(world)?;
         Ok(name)
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_disconnect_input() -> error::Result<()> {
     app_mut(|app| {
         let world = app.world_mut();
@@ -321,20 +309,18 @@ pub fn midi_disconnect_input() -> error::Result<()> {
 }
 
 /// Every MIDI message received on the connected input since the last call.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_read() -> error::Result<Vec<MidiMessage>> {
     app_mut(|app| {
         let world = app.world_mut();
         // Pull anything still waiting in the channel from midir's callback thread.
         world
-            .run_system_cached(nannou_midi::native::receive_midi_messages)
+            .run_system_cached(midi::receive_midi_messages)
             .unwrap();
         world.run_system_cached(read_messages).unwrap()
     })
 }
 
 /// A MIDI data byte: 0 to 127.
-#[cfg(not(target_arch = "wasm32"))]
 fn data_byte(name: &str, value: u8) -> error::Result<u8> {
     if value > 127 {
         return Err(error::ProcessingError::InvalidArgument(format!(
@@ -344,7 +330,6 @@ fn data_byte(name: &str, value: u8) -> error::Result<u8> {
     Ok(value)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_note_on(note: u8, velocity: u8) -> error::Result<()> {
     let note = data_byte("note", note)?;
     let velocity = data_byte("velocity", velocity)?;
@@ -353,14 +338,11 @@ pub fn midi_note_on(note: u8, velocity: u8) -> error::Result<()> {
         world
             .run_system_cached_with(send_message, MidiMessage::from([NOTE_ON, note, velocity]))
             .unwrap()?;
-        world
-            .run_system_cached(nannou_midi::native::send_midi_messages)
-            .unwrap();
+        world.run_system_cached(midi::send_midi_messages).unwrap();
         Ok(())
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_note_off(note: u8) -> error::Result<()> {
     let note = data_byte("note", note)?;
     app_mut(|app| {
@@ -368,14 +350,11 @@ pub fn midi_note_off(note: u8) -> error::Result<()> {
         world
             .run_system_cached_with(send_message, MidiMessage::from([NOTE_OFF, note, 0]))
             .unwrap()?;
-        world
-            .run_system_cached(nannou_midi::native::send_midi_messages)
-            .unwrap();
+        world.run_system_cached(midi::send_midi_messages).unwrap();
         Ok(())
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
     let note = data_byte("note", note)?;
     app_mut(|app| {
@@ -383,9 +362,7 @@ pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
         world
             .run_system_cached_with(send_message, MidiMessage::from([NOTE_ON, note, 127]))
             .unwrap()?;
-        world
-            .run_system_cached(nannou_midi::native::send_midi_messages)
-            .unwrap();
+        world.run_system_cached(midi::send_midi_messages).unwrap();
         Ok(())
     })?;
 
@@ -396,9 +373,7 @@ pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
         world
             .run_system_cached_with(send_message, MidiMessage::from([NOTE_OFF, note, 127]))
             .unwrap()?;
-        world
-            .run_system_cached(nannou_midi::native::send_midi_messages)
-            .unwrap();
+        world.run_system_cached(midi::send_midi_messages).unwrap();
         Ok(())
     })
 }
@@ -407,7 +382,8 @@ pub fn midi_play_notes(note: u8, duration: u64) -> error::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn data_bytes_stop_at_127() {
         assert_eq!(data_byte("note", 0).unwrap(), 0);
         assert_eq!(data_byte("note", 127).unwrap(), 127);
@@ -415,7 +391,8 @@ mod tests {
         assert!(data_byte("velocity", 255).is_err());
     }
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn sends_reject_data_bytes_above_127() {
         let invalid = |result: error::Result<()>| {
             matches!(result, Err(error::ProcessingError::InvalidArgument(_)))
@@ -430,7 +407,8 @@ mod tests {
         midi_message_kind(&MidiMessage::from(bytes))
     }
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn decodes_message_kinds() {
         assert_eq!(kind([0x90, 60, 100]), MidiMessageKind::NoteOn);
         assert_eq!(kind([0x80, 60, 0]), MidiMessageKind::NoteOff);
@@ -452,7 +430,8 @@ mod tests {
         find_port(ports(names), &selector).ok().map(|(_, n)| n)
     }
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn finds_ports_by_index_and_name() {
         let names = ["IAC Driver Bus 1", "IAC Driver Bus 12", "nanoKONTROL2"];
         let by_name = |n: &str| found(&names, MidiPortSelector::Name(n.to_string()));
@@ -475,7 +454,8 @@ mod tests {
         );
     }
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn name_not_found_lists_available_ports() {
         let err =
             find_port(ports(&["A", "B"]), &MidiPortSelector::Name("C".to_string())).unwrap_err();
@@ -487,10 +467,25 @@ mod tests {
         assert!(err.to_string().ends_with("available ports: none"));
     }
 
-    #[test]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
     fn kind_ignores_channel() {
         assert_eq!(kind([0x9F, 60, 100]), MidiMessageKind::NoteOn);
         assert_eq!(kind([0xB5, 7, 127]), MidiMessageKind::ControlChange);
         assert_eq!(MidiMessage::from([0x9F, 60, 100]).channel(), 15);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn initializes_midi_plugin() {
+        let mut app = App::new();
+        app.add_plugins(MidiPlugin);
+
+        assert!(app.world().contains_resource::<ActiveInput>());
+        assert!(app.world().contains_resource::<ActiveOutput>());
+        assert!(
+            app.world()
+                .contains_resource::<midi::PortEnumerationTimer>()
+        );
     }
 }
